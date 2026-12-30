@@ -17,6 +17,15 @@ pub struct ListIcon {
     id: ui.ImageId
 }
 
+/// A key, or a plugin from the list, on its way to another key.
+pub struct Drag {
+    from: Option<u64>
+    plugin: str = ""
+    x: f32
+    y: f32
+    over: Option<u64>
+}
+
 pub struct State {
     config: blooddeck.config.Config
     profile: u64 = 0
@@ -46,6 +55,10 @@ pub struct State {
     settings_error: str = ""
     /// Whether the next key clicked trades places with the one in the form.
     moving: bool = false
+    /// What is being dragged, once it moved.
+    drag: Option<Drag> = .None
+    /// The steps recorded so far, while a macro is recorded.
+    recorder: Option<blooddeck.macros.Recorder> = .None
     /// The open deck, or -1 while it is unplugged.
     deck: i32 = -1
     /// The virtual keyboard, or -1 until a config uses a hotkey.
@@ -111,6 +124,11 @@ pub fn State.list_icon(s: State, name: str) -> Option<ui.ImageId> {
         if icon.name == name && icon.id.raw != 0 { return .Some(icon.id) }
     }
     .None
+}
+
+/// Whether a plugin's drawing covers all of the key.
+pub fn State.is_whole(s: State, key: u64) -> bool {
+    if s.icon_on(key) is .Some(i) { s.icons[i].whole } else { false }
 }
 
 /// The background colour of a key, or empty for the usual one.

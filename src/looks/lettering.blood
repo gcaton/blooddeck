@@ -1,0 +1,113 @@
+/// Text in thin lines, and other parts of the drawings that fill a key. They use a 72 by 72 grid.
+namespace blooddeck.lettering
+
+pub const SIDE: f64 = 72.0
+pub const MIDDLE: f64 = 36.0
+/// The widest a line of text gets.
+pub const WIDEST: f64 = 62.0
+
+pub fn n(x: f64) -> str { std.text.fmt_f64_fixed(x, 2) }
+
+/// A whole key's drawing around `inside`, which is drawn in lines unless it says otherwise.
+pub fn sheet(inside: str) -> str {
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 72'><g fill='none' stroke='currentColor' stroke-linecap='round' stroke-linejoin='round'>$inside</g></svg>"
+}
+
+/// A part of a ring around (`x`, `y`), from `from` to `to`, where 0 is the top and 1 is once around clockwise.
+pub fn arc(x: f64, y: f64, r: f64, from: f64, to: f64) -> str {
+    if to <= from { return "" }
+    let (s1, c1) = std.f64.sin_cos(from * 2.0 * std.f64.PI)
+    let (s2, c2) = std.f64.sin_cos(std.num.min(to, from + 0.9999) * 2.0 * std.f64.PI)
+    "M${n(x + s1 * r)} ${n(y - c1 * r)}A${n(r)} ${n(r)} 0 ${if to - from > 0.5 { "1" } else { "0" }} 1 ${n(x + s2 * r)} ${n(y - c2 * r)}"
+}
+
+/// A line of text and how tall its letters are.
+pub struct Row {
+    text: str
+    height: f64
+}
+
+/// Lines of text centred on the key. Empty ones take no room.
+pub fn rows(list: Vec<Row>) -> str { rows_between(list, 0.0, SIDE) }
+
+pub fn rows_between(list: Vec<Row>, top: f64, bottom: f64) -> str {
+    let gap: f64 = 6.5
+    let height: f64 = 0.0 - gap
+    for r in list {
+        if !r.text.is_empty() { height += r.height + gap }
+    }
+    let y = top + (bottom - top - height) / 2.0
+    let out = ""
+    for r in list {
+        if r.text.is_empty() { continue }
+        out.push(line(r.text, MIDDLE, y, r.height, WIDEST))
+        y += r.height + gap
+    }
+    out
+}
+
+/// One line of text around `middle`, its letters `height` tall unless it has to shrink to fit `widest`.
+pub fn line(text: str, middle: f64, top: f64, height: f64, widest: f64) -> str {
+    let shapes = ""
+    let at: f64 = 0.0
+    // Letters are 6 units tall with 1.7 between them.
+    for c in std.bytes.of_str(std.text.upper(text)) {
+        let (path, width) = letter(c)
+        if !path.is_empty() { shapes.push("<path transform='translate(${n(at)} 0)' d='$path'/>") }
+        at += width + 1.7
+    }
+    let wide = at - 1.7
+    if wide <= 0.0 { return "" }
+    let scale = std.num.min(height / 6.0, widest / wide)
+    let weight = if height > 14.0 { 0.95 } else { 0.85 }
+    "<g transform='translate(${n(middle - wide * scale / 2.0)} ${n(top + (height - scale * 6.0) / 2.0)}) scale(${std.text.fmt_f64_fixed(scale, 4)})' stroke-width='${n(weight)}'>$shapes</g>"
+}
+
+/// The strokes of a letter and its width. Anything else is a gap.
+fn letter(c: u8) -> (str, f64) {
+    match c {
+        '0' | 'O' => ("M0 2a2 2 0 0 1 4 0v2a2 2 0 0 1-4 0z", 4.0)
+        '1' => ("M.9 1.2L2.5 0v6", 4.0)
+        '2' => ("M.1 1.8A1.95 1.95 0 0 1 4 2C4 3.6 0 4.4 0 6h4", 4.0)
+        '3' => ("M.2 0H3.8L1.9 2.4A1.8 1.8 0 1 1 .1 4.7", 4.0)
+        '4' => ("M3 6V0L0 4.3h4", 4.0)
+        '5' => ("M3.7 0H.6L.3 2.7A1.95 1.95 0 1 1 .1 4.9", 4.0)
+        '6' => ("M3 0C1.2 1.2 .1 2.6 .1 4.1a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 0 0-3.8 0", 4.0)
+        '7' => ("M0 0h4L1.4 6", 4.0)
+        '8' => ("M2 2.8a1.4 1.4 0 1 0 0-2.8a1.4 1.4 0 0 0 0 2.8a1.6 1.6 0 1 0 0 3.2a1.6 1.6 0 0 0 0-3.2", 4.0)
+        '9' => ("M1 6C2.8 4.8 3.9 3.4 3.9 1.9a1.9 1.9 0 1 0-3.8 0a1.9 1.9 0 0 0 3.8 0", 4.0)
+        ':' => ("M0 1.6v.1M0 4.4v.1", 0.4)
+        '/' => ("M2.6 0L0 6", 2.6)
+        '-' => ("M0 3h2", 2.0)
+        '\'' => ("M0 0v1.2", 0.2)
+        '%' => ("M3.9 .3L.7 5.7M1 .2a.9 1 0 1 0 0 2a.9 1 0 0 0 0-2M3.6 3.8a.9 1 0 1 0 0 2a.9 1 0 0 0 0-2", 4.6)
+        '.' => ("M0 5.9v.1", 0.4)
+        0xB0 => ("M.9 0a.9 .9 0 1 0 0 1.8a.9 .9 0 0 0 0-1.8", 1.8)
+        'A' => ("M0 6L2 0l2 6M.7 4h2.6", 4.0)
+        'B' => ("M0 3h2.3a1.5 1.5 0 0 1 0 3H0V0h2a1.5 1.5 0 0 1 0 3", 3.8)
+        'C' => ("M4 1.4A2 2 0 0 0 0 2v2a2 2 0 0 0 4 .6", 4.0)
+        'D' => ("M0 0v6h1.5A2.5 2.5 0 0 0 4 3.5v-1A2.5 2.5 0 0 0 1.5 0z", 4.0)
+        'E' => ("M3.5 0H0v6h3.5M0 3h3", 3.5)
+        'F' => ("M3.5 0H0v6M0 3h3", 3.5)
+        'G' => ("M4 1.4A2 2 0 0 0 0 2v2a2 2 0 0 0 4 0V3.3H2.4", 4.0)
+        'H' => ("M0 0v6M4 0v6M0 3h4", 4.0)
+        'I' => ("M0 0v6", 0.2)
+        'J' => ("M3 0v4.4a1.5 1.5 0 0 1-3 0", 3.0)
+        'K' => ("M0 0v6M3.8 0L0 3.8M1.4 2.6L4 6", 4.0)
+        'L' => ("M0 0v6h3.3", 3.3)
+        'M' => ("M0 6V0l2.3 3.6L4.6 0v6", 4.6)
+        'N' => ("M0 6V0l4 6V0", 4.0)
+        'P' => ("M0 6V0h2.2a1.7 1.7 0 0 1 0 3.4H0", 3.9)
+        'Q' => ("M0 2a2 2 0 0 1 4 0v2a2 2 0 0 1-4 0zM2.6 4.4L4.2 6.2", 4.2)
+        'R' => ("M0 6V0h2.2a1.7 1.7 0 0 1 0 3.4H0M2 3.4L4 6", 4.0)
+        'S' => ("M3.6 1.1A1.6 1.5 0 0 0 2 0h-.4a1.5 1.5 0 0 0 0 3h.8a1.5 1.5 0 0 1 0 3H2A1.7 1.5 0 0 1 .1 4.9", 3.9)
+        'T' => ("M0 0h4M2 0v6", 4.0)
+        'U' => ("M0 0v4a2 2 0 0 0 4 0V0", 4.0)
+        'V' => ("M0 0l2 6 2-6", 4.0)
+        'W' => ("M0 0l1.4 6 1.4-4.6L4.2 6 5.6 0", 5.6)
+        'X' => ("M0 0l4 6M4 0L0 6", 4.0)
+        'Y' => ("M0 0l2 3 2-3M2 3v3", 4.0)
+        'Z' => ("M0 0h4L0 6h4", 4.0)
+        _ => ("", 1.6)
+    }
+}

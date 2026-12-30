@@ -1,0 +1,265 @@
+/// The ways a measured amount can look on a key. Each is an SVG that fills it.
+namespace blooddeck.meters
+
+/// How visible the parts are that aren't lit.
+const UNLIT: str = "0.12"
+/// How many measurements the chart shows, and how many the bars.
+pub const HISTORY: u64 = 30
+const BARS: u64 = 10
+
+/// Something measured.
+pub struct Reading {
+    /// What it is, in a few letters, and how much, as text.
+    name: str
+    value: str
+    /// How much, from 0 to 100.
+    percent: u64
+    /// The last measurements, newest last, on the same scale.
+    history: Vec<u64> = []
+    /// Its parts on the same scale, such as the cores of a processor.
+    parts: Vec<u64> = []
+    /// Whether little is worse than much, as with a battery.
+    scarce: bool = false
+    /// How often it was measured, which moves the waves.
+    tick: u64 = 0
+    /// The icon to go with it, one of `glyphs`.
+    icon: str = ""
+}
+
+/// Every look: what it's called in the settings, and in the window.
+pub const LOOKS: [(str, str); 12] = [
+    ("icon", "Icon"),
+    ("fill", "Fill"),
+    ("drop", "Blood"),
+    ("chart", "Chart"),
+    ("bars", "Bars"),
+    ("ring", "Ring"),
+    ("dial", "Dial"),
+    ("blocks", "Blocks"),
+    ("cores", "Cores"),
+    ("thermometer", "Tube"),
+    ("cell", "Cell"),
+    ("number", "Number"),
+]
+
+/// Every way to colour them. The first follows the amount.
+pub const COLORS: [(str, str); 4] = [("levels", "Levels"), ("plain", "Plain"), ("red", "Red"), ("blue", "Blue")]
+
+/// The picture for a look, or `.None` if there is no such look.
+pub fn draw(look: str, r: Reading, picked: str) -> Option<str> {
+    let color = if picked.is_empty() { "levels" } else { picked.clone() }
+    let ink = r.ink(color, r.percent)
+    let inside = match look {
+        "icon" => with_icon(r)
+        "fill" => fill(r, ink)
+        "drop" => drop(r, ink)
+        "chart" => chart(r, ink)
+        "bars" => bars(r, color)
+        "ring" => ring(r, ink)
+        "dial" => dial(r, color)
+        "blocks" => blocks(r, color)
+        "cores" => cores(r, color)
+        "thermometer" => thermometer(r, ink)
+        "cell" => cell(r, ink)
+        "number" => blooddeck.lettering.rows([row(r.name, 9.0), row(r.value, 21.0)])
+        _ => return .None
+    }
+    .Some(blooddeck.lettering.sheet(inside))
+}
+
+/// Green, amber or red for an amount, or the one colour that was picked.
+fn Reading.ink(r: Reading, color: str, percent: u64) -> str {
+    match color {
+        "plain" => "currentColor"
+        "red" => "#d42a35"
+        "blue" => "#2f7de1"
+        _ => {
+            let bad = if r.scarce { 100 - std.num.min(percent, 100) } else { percent }
+            level(bad)
+        }
+    }
+}
+
+/// Green while all is well, then amber, then red.
+pub fn level(bad: u64) -> str {
+    if bad >= 85 { "#f0484d" } else if bad >= 60 { "#e8a317" } else { "#2eab62" }
+}
+
+fn n(x: f64) -> str { blooddeck.lettering.n(x) }
+
+fn row(text: str, height: f64) -> blooddeck.lettering.Row { blooddeck.lettering.Row { text: text.clone(), height } }
+
+fn share(percent: u64) -> f64 { std.num.min(percent, 100).to_f64() / 100.0 }
+
+/// The name and the amount on one line.
+fn Reading.caption(r: Reading, top: f64) -> str {
+    blooddeck.lettering.line("${r.name} ${r.value}", 36.0, top, 8.5, blooddeck.lettering.WIDEST)
+}
+
+/// The name over the amount, as on most of the looks.
+fn Reading.heading(r: Reading) -> str {
+    let name = blooddeck.lettering.line(r.name, 36.0, 6.0, 7.0, blooddeck.lettering.WIDEST)
+    "$name${blooddeck.lettering.line(r.value, 36.0, 17.5, 13.0, blooddeck.lettering.WIDEST)}"
+}
+
+fn with_icon(r: Reading) -> str {
+    "<g transform='translate(17 5) scale(1.58)' stroke-width='2'>${blooddeck.glyphs.shapes(r.icon)}</g>${blooddeck.lettering.line(r.value, 36.0, 53.0, 11.0, blooddeck.lettering.WIDEST)}"
+}
+
+/// The key fills up from below like a glass.
+fn fill(r: Reading, ink: str) -> str {
+    let top = 73.0 - share(r.percent) * 74.0
+    // Never a wave on an empty or a full one.
+    let wave = std.num.min(std.num.min(share(r.percent), 1.0 - share(r.percent)) * 40.0, 3.0)
+    let left = if r.tick % 2 == 0 { -36.0 } else { -18.0 }
+    let body = "M${n(left)} ${n(top)}q9 ${n(0.0 - wave * 2.0)} 18 0t18 0t18 0t18 0t18 0t18 0t18 0V74H${n(left)}z"
+    "<path stroke='none' fill='$ink' fill-opacity='0.72' d='$body'/>${blooddeck.lettering.rows([row(r.name, 9.0), row(r.value, 18.0)])}"
+}
+
+/// Half the width of a drop of blood at height `y`. Its tip is at 4 and its foot at 56.
+fn drop_half(y: f64) -> f64 {
+    let r: f64 = 18.0
+    let dy = y - 38.0
+    if dy > -8.0 { return std.f64.sqrt(std.num.max(r * r - dy * dy, 0.0)) }
+    // From where the round part ends, in to the tip.
+    let part = (y - 4.0) / 26.0
+    16.12 * std.f64.pow(std.num.max(part, 0.0), 1.25)
+}
+
+/// The outline of a drop from `top` down.
+fn drop_path(top: f64) -> str {
+    let right = ""
+    let left = ""
+    let start = std.num.max(top, 4.0)
+    let steps: u64 = 40
+    for i in 0..steps + 1 {
+        let y = start + (56.0 - start) * i.to_f64() / steps.to_f64()
+        let half = drop_half(y)
+        right.push("${if i == 0 { "M" } else { "L" }}${n(36.0 + half)} ${n(y)}")
+        let back = 56.0 - (56.0 - start) * i.to_f64() / steps.to_f64()
+        left.push("L${n(36.0 - drop_half(back))} ${n(back)}")
+    }
+    "$right${left}z"
+}
+
+fn drop(r: Reading, ink: str) -> str {
+    let blood = if ink == level(0) || ink == level(60) || ink == level(99) { "#d42a35" } else { ink }
+    let full = if r.percent == 0 { "" } else { "<path stroke='none' fill='$blood' d='${drop_path(56.0 - 52.0 * share(r.percent))}'/>" }
+    "<path stroke='none' fill='currentColor' fill-opacity='$UNLIT' d='${drop_path(4.0)}'/>$full<path stroke-width='2' d='${drop_path(4.0)}'/>${r.caption(60.0)}"
+}
+
+/// The last minute as a line, newest on the right.
+fn chart(r: Reading, ink: str) -> str {
+    let line = ""
+    let first = HISTORY - std.num.min(r.history.len(), HISTORY)
+    let skip = r.history.len() - std.num.min(r.history.len(), HISTORY)
+    let start: f64 = 0.0
+    for i in skip..r.history.len() {
+        let x = (first + i - skip).to_f64() * 74.0 / (HISTORY - 1).to_f64() - 1.0
+        if i == skip { start = x }
+        line.push("${if i == skip { "M" } else { "L" }}${n(x)} ${n(70.0 - share(r.history[i]) * 34.0)}")
+    }
+    let area = if r.history.len() < 2 { "" } else { "<path stroke='none' fill='$ink' fill-opacity='0.35' d='${line}V74H${n(start)}z'/><path stroke='$ink' stroke-width='2.2' d='$line'/>" }
+    "<path stroke-width='1' stroke-opacity='$UNLIT' d='M0 36H72M0 53H72'/>$area${r.heading()}"
+}
+
+/// The last measurements as columns, each in its own colour.
+fn bars(r: Reading, color: str) -> str {
+    let out = r.heading()
+    for i in 0..BARS {
+        let x = 5.4 + i.to_f64() * 6.8
+        let back = BARS - 1 - i
+        if back >= r.history.len() {
+            out.push("<path stroke-width='4.6' stroke-opacity='$UNLIT' d='M${n(x)} 66v.1'/>")
+            continue
+        }
+        let amount = r.history[r.history.len() - 1 - back]
+        out.push("<path stroke='${r.ink(color, amount)}' stroke-width='4.6' d='M${n(x)} 66V${n(65.9 - share(amount) * 26.0)}'/>")
+    }
+    out
+}
+
+fn ring(r: Reading, ink: str) -> str {
+    let lit = blooddeck.lettering.arc(36.0, 36.0, 31.0, 0.0, share(r.percent))
+    let on = if lit.is_empty() { "" } else { "<path stroke='$ink' stroke-width='5.5' d='$lit'/>" }
+    "<circle cx='36' cy='36' r='31' stroke-width='5.5' stroke-opacity='$UNLIT'/>$on${blooddeck.lettering.line(r.name, 36.0, 21.0, 7.5, 34.0)}${blooddeck.lettering.line(r.value, 36.0, 34.0, 14.0, 46.0)}"
+}
+
+/// A gauge with a needle, from lower left over the top to lower right.
+fn dial(r: Reading, color: str) -> str {
+    let start: f64 = -0.33
+    let round = 0.66
+    let out = ""
+    if color == "levels" {
+        // The limits of `level`.
+        let zones: [(f64, f64, u64); 3] = [(0.0, 0.58, 0), (0.62, 0.83, 60), (0.87, 1.0, 99)]
+        for part in zones {
+            let from = if r.scarce { 1.0 - part.1 } else { part.0 }
+            let to = if r.scarce { 1.0 - part.0 } else { part.1 }
+            out.push("<path stroke='${level(part.2)}' stroke-width='5' d='${blooddeck.lettering.arc(36.0, 35.0, 29.0, start + from * round, start + to * round)}'/>")
+        }
+    } else {
+        out.push("<path stroke-width='5' stroke-opacity='$UNLIT' d='${blooddeck.lettering.arc(36.0, 35.0, 29.0, start, start + round)}'/>")
+        let lit = blooddeck.lettering.arc(36.0, 35.0, 29.0, start, start + round * share(r.percent))
+        if !lit.is_empty() { out.push("<path stroke='${r.ink(color, r.percent)}' stroke-width='5' d='$lit'/>") }
+    }
+    let (s, c) = std.f64.sin_cos((start + round * share(r.percent)) * 2.0 * std.f64.PI)
+    out.push("<path stroke-width='3' d='M${n(36.0 - s * 4.0)} ${n(35.0 + c * 4.0)}L${n(36.0 + s * 20.0)} ${n(35.0 - c * 20.0)}'/><circle cx='36' cy='35' r='3.4' stroke='none' fill='currentColor'/>")
+    "$out${r.caption(59.0)}"
+}
+
+/// Lamps on top of each other, like the level on a mixing desk.
+fn blocks(r: Reading, color: str) -> str {
+    let out = ""
+    let lit = (std.num.min(r.percent, 100) + 5) / 10
+    for i in 0..10u64 {
+        let y = 65.0 - i.to_f64() * 6.4
+        let on = i < lit
+        let shade = if on { "stroke='${r.ink(color, if r.scarce { r.percent } else { i * 10 + 5 })}'" } else { "stroke-opacity='$UNLIT'" }
+        out.push("<path $shade stroke-width='4.2' d='M50 ${n(y)}H65'/>")
+    }
+    "$out${blooddeck.lettering.line(r.name, 24.0, 21.0, 8.0, 36.0)}${blooddeck.lettering.line(r.value, 24.0, 37.0, 13.0, 37.0)}"
+}
+
+/// A column for each part, or for the whole if it has none.
+fn cores(r: Reading, color: str) -> str {
+    let whole = [r.percent]
+    let count = std.num.max(r.parts.len(), 1)
+    let step = 64.0 / count.to_f64()
+    let weight = std.num.max(step * 0.66, 0.8)
+    let out = blooddeck.lettering.line("${r.name} ${r.value}", 36.0, 6.0, 8.5, blooddeck.lettering.WIDEST)
+    for i in 0..count {
+        let amount = if r.parts.is_empty() { whole[0] } else { r.parts[i] }
+        let x = 4.0 + step * (i.to_f64() + 0.5)
+        out.push("<path stroke-linecap='butt' stroke-width='${n(weight)}' stroke-opacity='$UNLIT' d='M${n(x)} 67V21'/><path stroke-linecap='butt' stroke='${r.ink(color, amount)}' stroke-width='${n(weight)}' d='M${n(x)} 67V${n(66.0 - share(amount) * 45.0)}'/>")
+    }
+    out
+}
+
+fn thermometer(r: Reading, ink: str) -> str {
+    let top = 46.0 - share(r.percent) * 35.0
+    let glass = "M12 46V13a6 6 0 0 1 12 0V46a10 10 0 1 1-12 0z"
+    "<path stroke-width='2' d='$glass'/><circle cx='18' cy='54' r='6.6' stroke='none' fill='$ink'/><path stroke='$ink' stroke-width='5.4' d='M18 54V${n(top)}'/><path stroke-width='1.4' stroke-opacity='0.6' d='M28 15h4M28 25h4M28 35h4'/>${blooddeck.lettering.line(r.name, 50.0, 41.0, 7.5, 32.0)}${blooddeck.lettering.line(r.value, 50.0, 54.0, 12.0, 34.0)}"
+}
+
+/// A battery lying down.
+fn cell(r: Reading, ink: str) -> str {
+    let wide = share(r.percent) * 48.0
+    let level = if r.percent == 0 { "" } else { "<rect x='10' y='23' width='${n(wide)}' height='26' rx='2.5' stroke='none' fill='$ink' fill-opacity='0.85'/>" }
+    "<rect x='6' y='19' width='56' height='34' rx='6' stroke-width='2.4'/><path stroke-width='4' d='M66.5 31v10'/>$level${blooddeck.lettering.line(r.value, 34.0, 29.5, 13.0, 44.0)}"
+}
+
+/// What several temperatures are, one under the other, each in the colour of how hot it is.
+pub fn list(items: Vec<Reading>) -> str {
+    let count = std.num.min(items.len(), 4)
+    if count == 0 { return blooddeck.lettering.sheet(blooddeck.lettering.rows([row("no", 10.0), row("sensor", 10.0)])) }
+    let step = 60.0 / count.to_f64()
+    let tall = std.num.min(step - 7.0, 12.0)
+    let out = ""
+    for i in 0..count {
+        let y = 6.0 + step * i.to_f64() + (step - tall) / 2.0
+        out.push(blooddeck.lettering.line(items[i].name, 20.0, y, tall, 28.0))
+        out.push("<g stroke='${level(items[i].percent)}'>${blooddeck.lettering.line(items[i].value, 53.0, y, tall, 29.0)}</g>")
+    }
+    blooddeck.lettering.sheet(out)
+}

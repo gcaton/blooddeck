@@ -1,0 +1,80 @@
+namespace blooddeck.measuring
+
+test "processor time" {
+    assert cpu_times("cpu  10 20 30 400 50 6 7 8 9 9") == (81, 531)
+    assert share((10, 100), (60, 200)) == 50 && share((10, 100), (10, 100)) == 0 && share((50, 100), (10, 200)) == 0
+}
+
+test "memory, sizes and disks" {
+    assert memory_of("MemTotal:       1000 kB\nMemFree:  10 kB\nMemAvailable:    250 kB\n") == (1024000, 256000)
+    assert memory_of("") == (0, 0)
+    assert size(999, 1000) == "999 B" && size(1400, 1000) == "1 kB" && size(169000000000, 1000) == "169 GB" && size(5000000000000, 1000) == "5 TB"
+    assert disk_of("  1B-blocks   Avail\n 1000  181\n") == (1000, 181) && disk_of("") == (0, 0)
+}
+
+test "containers don't count twice" {
+    let table = "Inter-| Receive\n face |bytes\n    lo: 500 1 0 0 0 0 0 0 9\n  eth0: 1200 3 4 0 0 0 0 0 70\nveth1:30 1 0 0 0 0 0 0 5\n"
+    assert carried(table, ["eth0"], false) == 1200 && carried(table, ["eth0"], true) == 70
+    assert carried(table, [], false) == 1230
+}
+
+test "amounts keep a history on one scale" {
+    let m = Meter.new("network", .Null)
+    for x in [50u64, 200, 100] {
+        m.put("Down", "", "", x, 0)
+    }
+    assert m.reading.history == [25, 100, 50] && m.reading.percent == 50
+    for _ in 0..50 {
+        m.put("Down", "", "", 1, 0)
+    }
+    assert m.raw.len() == blooddeck.meters.HISTORY
+}
+
+/// A computer with two processor sensors, two memory modules and a mouse.
+fn computer() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = [
+        ("hwmon/hwmon10/name", "coretemp"), ("hwmon/hwmon10/temp1_input", "81000"), ("hwmon/hwmon10/temp1_label", "Package id 0")
+        ("hwmon/hwmon10/temp2_input", "76000"), ("hwmon/hwmon10/temp2_label", "Core 0")
+        ("hwmon/hwmon7/name", "spd5118"), ("hwmon/hwmon7/temp1_input", "55750"), ("hwmon/hwmon8/name", "spd5118"), ("hwmon/hwmon8/temp1_input", "90000")
+        ("hwmon/hwmon9/name", "asus"), ("hwmon/hwmon9/fan1_input", "2300"), ("hwmon/hwmon9/fan1_label", "cpu_fan"), ("hwmon/hwmon9/temp1_input", "")
+        ("power_supply/a/type", "Battery"), ("power_supply/a/scope", "Device"), ("power_supply/a/capacity", "20"), ("power_supply/a/model_name", "Good Mouse")
+        ("power_supply/b/type", "Battery"), ("power_supply/b/scope", "System"), ("power_supply/b/capacity", "81")
+    ]
+    for f in files {
+        std.sys.Fs.make_dir_all(std.path.parent("/sys/class/${f.0}") ?? "/")?
+        std.sys.write_text("/sys/class/${f.0}", "${f.1}\n")?
+    }
+}
+
+test "temperatures say what they are of" {
+    provide { std.sys.MemFs } {
+        computer()?
+        let list = blooddeck.sensors.temperatures()
+        assert [s.title.clone() for s in list] == ["CPU", "RAM", "RAM 2", "Core 0"]
+        assert [s.id.clone() for s in list] == ["coretemp/Package id 0", "spd5118/temp1", "spd5118 2/temp1", "coretemp/Core 0"]
+        let m = Meter.new("temperature", .Null)
+        m.temperature("", "")
+        assert m.label == "CPU 81°C" && m.reading.percent == 76
+        m.temperature("hottest", "f")
+        assert m.label == "RAM 2 194°F"
+        m.temperature("coretemp/Core 0", "")
+        assert m.label == "CORE 0 76°C"
+        m.temperature("gone", "")
+        assert m.label == "No sensor" && m.reading.percent == 0
+        assert [r.value.clone() for r in overview("")] == ["81°", "56°"]
+    }
+}
+
+test "fans and batteries, the computer's before a mouse's" {
+    provide { std.sys.MemFs } {
+        computer()?
+        let m = Meter.new("fan", .Null)
+        m.fan("")
+        assert m.label == "2300 rpm" && m.reading.name == "CPU FAN" && m.reading.percent == 46
+        assert [s.id.clone() for s in blooddeck.sensors.batteries()] == ["b", "Good Mouse"]
+        m.battery("")
+        assert m.label == "81%"
+        m.battery("Good Mouse")
+        assert m.label == "Mouse 20%"
+    }
+}

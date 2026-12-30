@@ -1,0 +1,53 @@
+namespace blooddeck.meters
+
+fn some(percent: u64) -> Reading {
+    Reading { name: "CPU", value: "$percent%", percent, history: [0, 50, 100, percent], parts: [0, 100, percent], icon: "cpu" }
+}
+
+test "every look draws, empty, full and in between" {
+    for look in LOOKS {
+        for color in COLORS {
+            for percent in [0u64, 1, 50, 99, 100] {
+                let icon = blooddeck.icons.picture("x", draw(look.0, some(percent), color.0) ?? "", "#ffffff")?
+                let inked: u64 = 0
+                for i in 0..icon.window.pixels.len() / 4 {
+                    if icon.window.pixels[i * 4 + 3] > 20 { inked += 1 }
+                }
+                assert inked > 1500
+            }
+        }
+    }
+    assert draw("cube", some(5), "").is_none()
+}
+
+/// How far down a full column in the middle of a picture is painted, in 256ths of the key.
+fn painted(percent: u64) -> u64 fails { image.Error } {
+    let r = Reading { name: "", value: "", percent }
+    let icon = blooddeck.icons.picture("x", draw("fill", r, "red") ?? "", "#ffffff")?
+    let count: u64 = 0
+    for y in 0..256u64 {
+        if icon.window.pixels[(y * 256 + 5) * 4 + 3] > 100 { count += 1 }
+    }
+    count
+}
+
+test "the key fills up as far as the amount says" {
+    assert painted(0)? < 6 && painted(100)? == 256
+    let half = painted(50)?
+    assert half > 110 && half < 146
+}
+
+test "more is worse, except where it is scarce" {
+    let r = some(90)
+    assert r.ink("", 90) == level(99) && r.ink("levels", 10) == level(0) && r.ink("blue", 90) == "#2f7de1"
+    r.scarce = true
+    assert r.ink("", 90) == level(0) && r.ink("", 5) == level(99)
+}
+
+test "without a history or parts there is still something to see" {
+    let r = Reading { name: "CPU", value: "5%", percent: 5 }
+    for look in ["chart", "bars", "cores"] {
+        assert draw(look, r, "").is_some()
+    }
+    assert list([]).contains("<path") && list([some(40), some(90)]).contains(level(99))
+}

@@ -1,0 +1,145 @@
+/// Finds what this computer can measure, to pick from in the form of a key.
+namespace blooddeck.sensors
+
+/// Something that can be measured.
+pub struct Sensor {
+    /// Names it in the key's settings. Stays the same between starts.
+    id: str
+    /// What to call it in the form, and in a few letters on a key.
+    title: str
+    short: str
+    /// The file or device to read.
+    at: str
+    /// What it says now.
+    now: u64 = 0
+}
+
+const HWMON: str = "/sys/class/hwmon"
+const POWER: str = "/sys/class/power_supply"
+
+fn word(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(path) ?? "").trim() }
+
+pub fn whole(path: str) -> u64 needs { std.sys.Fs } { std.num.parse_u64(word(path)) ?? 0 }
+
+/// The names in a folder, in order, with `hwmon2` before `hwmon10`.
+fn names(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let list = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return [] }
+    let out = [e.name.clone() for e in list]
+    out.sort_by { a, b => if a.len() == b.len() { a.cmp(b) } else { a.len().cmp(b.len()) } }
+    out
+}
+
+/// What a chip measures, in words, from its driver's name.
+fn part(driver: str) -> str {
+    match driver {
+        "coretemp" | "k10temp" | "zenpower" | "cpu_thermal" => "CPU"
+        "amdgpu" | "radeon" | "nouveau" | "i915" | "xe" => "GPU"
+        "nvme" => "SSD"
+        "drivetemp" => "Disk"
+        "spd5118" | "jc42" => "RAM"
+        "acpitz" => "Board"
+        _ => if driver.starts_with("iwlwifi") || driver.starts_with("mt7") || driver.starts_with("ath") { "Wi-Fi" } else { driver.clone() }
+    }
+}
+
+/// Every temperature sensor that answers. The processor's own comes first if there is one.
+pub fn temperatures() -> Vec<Sensor> needs { std.sys.Fs } {
+    let main: Vec<Sensor> = []
+    let rest: Vec<Sensor> = []
+    // How many chips of a kind there were so far.
+    let seen: Map<str, u64> = Map.new()
+    for chip in names(HWMON) {
+        let driver = word("$HWMON/$chip/name")
+        let what = part(driver)
+        let count = (seen.lookup(driver) ?? 0) + 1
+        seen.insert(driver.clone(), count)
+        let which = if count > 1 { " $count" } else { "" }
+        for file in names("$HWMON/$chip") {
+            if !file.starts_with("temp") || !file.ends_with("_input") { continue }
+            let at = "$HWMON/$chip/$file"
+            let now = (whole(at) + 500) / 1000
+            if now == 0 || now > 200 { continue }
+            let own = file[0..file.len() - "_input".len()]
+            let label = word("$HWMON/$chip/${own}_label")
+            // The chip as a whole goes without a label.
+            let plain = label.starts_with("Package") || label == "Tctl" || label == "Composite" || label == "edge" || (label.is_empty() && own == "temp1")
+            let name = if plain { "" } else if label.starts_with("Sensor ") { " ${label[7..label.len()]}" } else if label.is_empty() { " ${own[4..own.len()]}" } else { " $label" }
+            let core = if label.starts_with("Core ") { " ${label[5..label.len()]}" } else { "" }
+            let s = Sensor {
+                id: "$driver$which/${if label.is_empty() { own } else { label }}", title: if core.is_empty() { "$what$which$name" } else { "Core$core" }, at: move at, now
+                short: if plain { "$what$which" } else if !core.is_empty() { "Core$core" } else { "$what$which$name" }
+            }
+            if main.is_empty() && what == "CPU" && plain { main.push(move s) } else { rest.push(move s) }
+        }
+    }
+    for s in rest {
+        main.push(s.clone())
+    }
+    main
+}
+
+/// Every fan that turns, in turns per minute.
+pub fn fans() -> Vec<Sensor> needs { std.sys.Fs } {
+    let out: Vec<Sensor> = []
+    for chip in names(HWMON) {
+        for file in names("$HWMON/$chip") {
+            if !file.starts_with("fan") || !file.ends_with("_input") { continue }
+            let at = "$HWMON/$chip/$file"
+            let text = word(at)
+            if text.is_empty() { continue }
+            let own = file[0..file.len() - "_input".len()]
+            let label = word("$HWMON/$chip/${own}_label").replace("_", " ")
+            let title = if label.is_empty() { "Fan ${out.len() + 1}" } else { label.clone() }
+            out.push(Sensor { id: "${word("$HWMON/$chip/name")}/$own", title: move title, short: if label.is_empty() { "Fan" } else { label.clone() }, at: move at, now: std.num.parse_u64(text) ?? 0 })
+        }
+    }
+    out
+}
+
+/// Every battery: the computer's first, then those of wireless devices.
+pub fn batteries() -> Vec<Sensor> needs { std.sys.Fs } {
+    let own: Vec<Sensor> = []
+    let others: Vec<Sensor> = []
+    for name in names(POWER) {
+        if word("$POWER/$name/type") != "Battery" { continue }
+        let at = "$POWER/$name/capacity"
+        let text = word(at)
+        if text.is_empty() { continue }
+        let model = word("$POWER/$name/model_name")
+        let device = word("$POWER/$name/scope") == "Device"
+        let lower = std.text.lower(model)
+        let short = if !device { "Battery" } else if lower.contains("mouse") { "Mouse" } else if lower.contains("keyboard") { "Keys" } else if lower.contains("head") { "Headset" } else { "Device" }
+        // The names of wireless ones change with the order they connect in, the models don't.
+        let s = Sensor {
+            id: if device && !model.is_empty() { model.clone() } else { name.clone() }
+            title: if device && !model.is_empty() { model.clone() } else if device { name.clone() } else { "This computer" }
+            short: move short, at: move at, now: std.num.parse_u64(text) ?? 0
+        }
+        if device { others.push(move s) } else { own.push(move s) }
+    }
+    for s in others {
+        own.push(s.clone())
+    }
+    own
+}
+
+/// Every mounted disk, once: what `df` should be asked about.
+pub fn disks() -> Vec<Sensor> needs { std.sys.Fs } {
+    let out: Vec<Sensor> = []
+    let devices: Set<str> = Set.new()
+    for line in (std.sys.Fs.read_text("/proc/mounts") ?? "").lines() {
+        let words = line.split(" ")
+        if words.len() < 3 || !words[0].starts_with("/dev/") || words[0].starts_with("/dev/loop") { continue }
+        if !devices.insert(words[0].clone()) { continue }
+        let at = words[1].replace("\\040", " ")
+        let short = std.path.normalize(at).split("/")
+        let name = short[short.len() - 1].clone()
+        out.push(Sensor { id: at.clone(), title: at.clone(), short: if name.is_empty() { "Disk" } else { move name }, at: move at })
+    }
+    out
+}
+
+/// The network adapters. Those of containers and bridges only pass on what these carry.
+pub fn adapters() -> Vec<Sensor> needs { std.sys.Fs } {
+    [Sensor { id: name.clone(), title: name.clone(), short: "Net", at: name.clone() } for name in names("/sys/class/net") if std.sys.Fs.exists("/sys/class/net/$name/device") ?? false]
+}

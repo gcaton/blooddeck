@@ -42,17 +42,13 @@ fn dim(mut s: blooddeck.state.State) needs { std.os.Libc } {
 }
 
 /// Creates the virtual keyboard the first time a config needs it.
-fn ready_keyboard(mut s: blooddeck.state.State) needs { std.sys.Net, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+fn ready_keyboard(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     if s.keyboard >= 0 || !uses_hotkeys(s.config) { return }
     try {
-        let raw = std.os.into_raw(std.sys.Fs.open("/dev/uinput", .WriteOnly)?)
-        s.keyboard = raw
-        blooddeck.hotkey.create(raw)?
+        s.keyboard = blooddeck.hotkey.open(false)?
     } catch {
         std.sys.IoError { .. } => { s.status = "Hotkeys need write access to /dev/uinput" }
         std.os.Errno { code } => {
-            std.sys.Net.close_quiet(std.os.from_raw(s.keyboard))
-            s.keyboard = -1
             s.status = "Could not create the virtual keyboard: errno $code"
         }
     }

@@ -2,10 +2,6 @@
 /// `currentColor` for whatever suits the key's background.
 namespace blooddeck.faces
 
-const SIDE: f64 = 72.0
-const MIDDLE: f64 = 36.0
-/// The widest a line of text gets.
-const WIDEST: f64 = 62.0
 const RED: str = "#f0484d"
 /// How visible the parts are that aren't lit.
 const UNLIT: str = "0.12"
@@ -38,7 +34,7 @@ pub const STYLES: [(str, str); 9] = [
 pub fn draw(style: str, at: Shown) -> Option<str> {
     let inside = match style {
         "icon" => with_icon(at)
-        "digital" => rows([Row { text: at.time(), height: if at.seconds { 16.0 } else { 23.0 } }, Row { text: at.extra(false), height: 9.0 }])
+        "digital" => blooddeck.lettering.rows([blooddeck.lettering.Row { text: at.time(), height: if at.seconds { 16.0 } else { 23.0 } }, blooddeck.lettering.Row { text: at.extra(false), height: 9.0 }])
         "stacked" => stacked(at)
         "segments" => segments(at)
         "analog" => dial(at, false)
@@ -48,10 +44,8 @@ pub fn draw(style: str, at: Shown) -> Option<str> {
         "binary" => binary(at)
         _ => return .None
     }
-    .Some("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 72'><g fill='none' stroke='currentColor' stroke-linecap='round' stroke-linejoin='round'>$inside</g></svg>")
+    .Some(blooddeck.lettering.sheet(inside))
 }
-
-fn n(x: f64) -> str { std.text.fmt_f64_fixed(x, 2) }
 
 fn two(x: u64) -> str { if x < 10 { "0$x" } else { "$x" } }
 
@@ -85,103 +79,15 @@ pub fn Shown.label(at: Shown) -> str {
 fn stacked(at: Shown) -> str {
     let small = at.extra(true)
     let height: f64 = if small.is_empty() { 25.0 } else { 20.5 }
-    rows([Row { text: two(at.shown_hour()), height }, Row { text: two(at.minute), height }, Row { text: small, height: 7.5 }])
-}
-
-/// A line of text and how tall its letters are.
-struct Row {
-    text: str
-    height: f64
-}
-
-/// Lines of text centred on the key. Empty ones take no room.
-fn rows(list: Vec<Row>) -> str { rows_between(list, 0.0, SIDE) }
-
-fn rows_between(list: Vec<Row>, top: f64, bottom: f64) -> str {
-    let gap: f64 = 6.5
-    let height: f64 = 0.0 - gap
-    for r in list {
-        if !r.text.is_empty() { height += r.height + gap }
-    }
-    let y = top + (bottom - top - height) / 2.0
-    let out = ""
-    for r in list {
-        if r.text.is_empty() { continue }
-        out.push(line(r.text, MIDDLE, y, r.height, WIDEST))
-        y += r.height + gap
-    }
-    out
-}
-
-/// One line of text around `middle`, its letters `height` tall unless it has to shrink to fit `widest`.
-fn line(text: str, middle: f64, top: f64, height: f64, widest: f64) -> str {
-    let shapes = ""
-    let at: f64 = 0.0
-    // Letters are 6 units tall with 1.7 between them.
-    for c in std.bytes.of_str(std.text.upper(text)) {
-        let (path, width) = letter(c)
-        if !path.is_empty() { shapes.push("<path transform='translate(${n(at)} 0)' d='$path'/>") }
-        at += width + 1.7
-    }
-    let wide = at - 1.7
-    if wide <= 0.0 { return "" }
-    let scale = std.num.min(height / 6.0, widest / wide)
-    let weight = if height > 14.0 { 0.95 } else { 0.85 }
-    "<g transform='translate(${n(middle - wide * scale / 2.0)} ${n(top + (height - scale * 6.0) / 2.0)}) scale(${std.text.fmt_f64_fixed(scale, 4)})' stroke-width='${n(weight)}'>$shapes</g>"
-}
-
-/// The strokes of a letter and its width. Anything else is a gap.
-fn letter(c: u8) -> (str, f64) {
-    match c {
-        '0' | 'O' => ("M0 2a2 2 0 0 1 4 0v2a2 2 0 0 1-4 0z", 4.0)
-        '1' => ("M.9 1.2L2.5 0v6", 4.0)
-        '2' => ("M.1 1.8A1.95 1.95 0 0 1 4 2C4 3.6 0 4.4 0 6h4", 4.0)
-        '3' => ("M.2 0H3.8L1.9 2.4A1.8 1.8 0 1 1 .1 4.7", 4.0)
-        '4' => ("M3 6V0L0 4.3h4", 4.0)
-        '5' => ("M3.7 0H.6L.3 2.7A1.95 1.95 0 1 1 .1 4.9", 4.0)
-        '6' => ("M3 0C1.2 1.2 .1 2.6 .1 4.1a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 0 0-3.8 0", 4.0)
-        '7' => ("M0 0h4L1.4 6", 4.0)
-        '8' => ("M2 2.8a1.4 1.4 0 1 0 0-2.8a1.4 1.4 0 0 0 0 2.8a1.6 1.6 0 1 0 0 3.2a1.6 1.6 0 0 0 0-3.2", 4.0)
-        '9' => ("M1 6C2.8 4.8 3.9 3.4 3.9 1.9a1.9 1.9 0 1 0-3.8 0a1.9 1.9 0 0 0 3.8 0", 4.0)
-        ':' => ("M0 1.6v.1M0 4.4v.1", 0.4)
-        '/' => ("M2.6 0L0 6", 2.6)
-        '-' => ("M0 3h2", 2.0)
-        '\'' => ("M0 0v1.2", 0.2)
-        'A' => ("M0 6L2 0l2 6M.7 4h2.6", 4.0)
-        'B' => ("M0 3h2.3a1.5 1.5 0 0 1 0 3H0V0h2a1.5 1.5 0 0 1 0 3", 3.8)
-        'C' => ("M4 1.4A2 2 0 0 0 0 2v2a2 2 0 0 0 4 .6", 4.0)
-        'D' => ("M0 0v6h1.5A2.5 2.5 0 0 0 4 3.5v-1A2.5 2.5 0 0 0 1.5 0z", 4.0)
-        'E' => ("M3.5 0H0v6h3.5M0 3h3", 3.5)
-        'F' => ("M3.5 0H0v6M0 3h3", 3.5)
-        'G' => ("M4 1.4A2 2 0 0 0 0 2v2a2 2 0 0 0 4 0V3.3H2.4", 4.0)
-        'H' => ("M0 0v6M4 0v6M0 3h4", 4.0)
-        'I' => ("M0 0v6", 0.2)
-        'J' => ("M3 0v4.4a1.5 1.5 0 0 1-3 0", 3.0)
-        'K' => ("M0 0v6M3.8 0L0 3.8M1.4 2.6L4 6", 4.0)
-        'L' => ("M0 0v6h3.3", 3.3)
-        'M' => ("M0 6V0l2.3 3.6L4.6 0v6", 4.6)
-        'N' => ("M0 6V0l4 6V0", 4.0)
-        'P' => ("M0 6V0h2.2a1.7 1.7 0 0 1 0 3.4H0", 3.9)
-        'Q' => ("M0 2a2 2 0 0 1 4 0v2a2 2 0 0 1-4 0zM2.6 4.4L4.2 6.2", 4.2)
-        'R' => ("M0 6V0h2.2a1.7 1.7 0 0 1 0 3.4H0M2 3.4L4 6", 4.0)
-        'S' => ("M3.6 1.1A1.6 1.5 0 0 0 2 0h-.4a1.5 1.5 0 0 0 0 3h.8a1.5 1.5 0 0 1 0 3H2A1.7 1.5 0 0 1 .1 4.9", 3.9)
-        'T' => ("M0 0h4M2 0v6", 4.0)
-        'U' => ("M0 0v4a2 2 0 0 0 4 0V0", 4.0)
-        'V' => ("M0 0l2 6 2-6", 4.0)
-        'W' => ("M0 0l1.4 6 1.4-4.6L4.2 6 5.6 0", 5.6)
-        'X' => ("M0 0l4 6M4 0L0 6", 4.0)
-        'Y' => ("M0 0l2 3 2-3M2 3v3", 4.0)
-        'Z' => ("M0 0h4L0 6h4", 4.0)
-        _ => ("", 1.6)
-    }
+    blooddeck.lettering.rows([blooddeck.lettering.Row { text: two(at.shown_hour()), height }, blooddeck.lettering.Row { text: two(at.minute), height }, blooddeck.lettering.Row { text: small, height: 7.5 }])
 }
 
 /// The usual clock icon over the time, with room for a date.
 fn with_icon(at: Shown) -> str {
     let small = at.extra(false)
     let size: f64 = if small.is_empty() { 38.0 } else { 27.0 }
-    let clock = "<g transform='translate(${n(MIDDLE - size / 2.0)} 5) scale(${n(size / 24.0)})' stroke-width='2'><circle cx='12' cy='12' r='10'/><path d='M12 6.5V12l3.5 2'/></g>"
-    "$clock${rows_between([Row { text: at.time(), height: 11.0 }, Row { text: small, height: 8.0 }], 5.0 + size, SIDE - 1.0)}"
+    let clock = "<g transform='translate(${blooddeck.lettering.n(blooddeck.lettering.MIDDLE - size / 2.0)} 5) scale(${blooddeck.lettering.n(size / 24.0)})' stroke-width='2'><circle cx='12' cy='12' r='10'/><path d='M12 6.5V12l3.5 2'/></g>"
+    "$clock${blooddeck.lettering.rows_between([blooddeck.lettering.Row { text: at.time(), height: 11.0 }, blooddeck.lettering.Row { text: small, height: 8.0 }], 5.0 + size, blooddeck.lettering.SIDE - 1.0)}"
 }
 
 /// Which of the seven bars each digit lights: top, upper right, lower right, bottom, lower left,
@@ -201,50 +107,50 @@ fn bars(digit: Option<u64>, left: f64, top: f64, width: f64, height: f64, weight
     for i in 0..7u64 {
         let (x1, y1, x2, y2) = ends[i]
         let lit = if digit is .Some(d) { BARS[d].byte(i) == '1' } else { false }
-        out.push("<path d='M${n(left + x1)} ${n(top + y1)}L${n(left + x2)} ${n(top + y2)}'${if lit { "" } else { " stroke-opacity='$UNLIT'" }}/>")
+        out.push("<path d='M${blooddeck.lettering.n(left + x1)} ${blooddeck.lettering.n(top + y1)}L${blooddeck.lettering.n(left + x2)} ${blooddeck.lettering.n(top + y2)}'${if lit { "" } else { " stroke-opacity='$UNLIT'" }}/>")
     }
-    "<g stroke-width='${n(weight)}'>$out</g>"
+    "<g stroke-width='${blooddeck.lettering.n(weight)}'>$out</g>"
 }
 
 fn segments(at: Shown) -> str {
     let small = at.extra(false)
     let height: f64 = 27.0
     let below: f64 = (if at.seconds { 19.0 } else { 0.0 }) + (if small.is_empty() { 0.0 } else { 14.0 })
-    let top = (SIDE - height - below) / 2.0
+    let top = (blooddeck.lettering.SIDE - height - below) / 2.0
     let hour = at.shown_hour()
     let tens: Option<u64> = if at.twelve && hour < 10 { .None } else { .Some(hour / 10) }
     let out = bars(tens, 6.0, top, 10.0, height, 3.2)
     out.push(bars(.Some(hour % 10), 21.0, top, 10.0, height, 3.2))
     out.push(bars(.Some(at.minute / 10), 41.0, top, 10.0, height, 3.2))
     out.push(bars(.Some(at.minute % 10), 56.0, top, 10.0, height, 3.2))
-    out.push("<path stroke-width='3.4' d='M36 ${n(top + 8.5)}v.1M36 ${n(top + 18.5)}v.1'/>")
+    out.push("<path stroke-width='3.4' d='M36 ${blooddeck.lettering.n(top + 8.5)}v.1M36 ${blooddeck.lettering.n(top + 18.5)}v.1'/>")
     let next = top + height + 7.0
     if at.seconds {
         out.push(bars(.Some(at.second / 10), 28.5, next, 5.0, 12.0, 1.9))
         out.push(bars(.Some(at.second % 10), 38.5, next, 5.0, 12.0, 1.9))
         next += 19.0
     }
-    if !small.is_empty() { out.push(line(small, MIDDLE, next, 8.0, WIDEST)) }
+    if !small.is_empty() { out.push(blooddeck.lettering.line(small, blooddeck.lettering.MIDDLE, next, 8.0, blooddeck.lettering.WIDEST)) }
     out
 }
 
 /// A line along a clock hand at `turn` (0 to 1, clockwise from the top), from `from` to `to`.
 fn spoke(middle_y: f64, turn: f64, from: f64, to: f64) -> str {
     let (s, c) = std.f64.sin_cos(turn * 2.0 * std.f64.PI)
-    "M${n(MIDDLE + s * from)} ${n(middle_y - c * from)}L${n(MIDDLE + s * to)} ${n(middle_y - c * to)}"
+    "M${blooddeck.lettering.n(blooddeck.lettering.MIDDLE + s * from)} ${blooddeck.lettering.n(middle_y - c * from)}L${blooddeck.lettering.n(blooddeck.lettering.MIDDLE + s * to)} ${blooddeck.lettering.n(middle_y - c * to)}"
 }
 
 fn dial(at: Shown, numerals: bool) -> str {
     let dated = !at.date.is_empty()
     let r: f64 = if dated { 26.5 } else { 32.0 }
-    let y: f64 = if dated { 29.5 } else { MIDDLE }
-    let out = "<circle cx='36' cy='${n(y)}' r='${n(r)}' stroke-width='2'/>"
+    let y: f64 = if dated { 29.5 } else { blooddeck.lettering.MIDDLE }
+    let out = "<circle cx='36' cy='${blooddeck.lettering.n(y)}' r='${blooddeck.lettering.n(r)}' stroke-width='2'/>"
     if numerals {
         for hour in 1..13u64 {
             let (s, c) = std.f64.sin_cos(hour.to_f64() / 6.0 * std.f64.PI)
             let far = r * 0.77
             let tall = r * 0.2
-            out.push(line("$hour", MIDDLE + s * far, y - c * far - tall / 2.0, tall, SIDE))
+            out.push(blooddeck.lettering.line("$hour", blooddeck.lettering.MIDDLE + s * far, y - c * far - tall / 2.0, tall, blooddeck.lettering.SIDE))
         }
     } else {
         let long = ""
@@ -260,25 +166,21 @@ fn dial(at: Shown, numerals: bool) -> str {
     let hour = ((at.hour % 12).to_f64() + at.minute.to_f64() / 60.0) / 12.0
     out.push("<path stroke-width='4' d='${spoke(y, hour, 0.0, r * 0.46 * reach)}'/><path stroke-width='2.8' d='${spoke(y, minute, 0.0, r * 0.7 * reach)}'/>")
     if at.seconds { out.push("<path stroke='$RED' stroke-width='1.4' d='${spoke(y, at.second.to_f64() / 60.0, r * -0.16, r * 0.76)}'/>") }
-    out.push("<circle cx='36' cy='${n(y)}' r='1.6' stroke='none' fill='${if at.seconds { RED } else { "currentColor" }}'/>")
-    if dated { out.push(line(at.date, MIDDLE, 61.0, 8.0, WIDEST)) }
+    out.push("<circle cx='36' cy='${blooddeck.lettering.n(y)}' r='1.6' stroke='none' fill='${if at.seconds { RED } else { "currentColor" }}'/>")
+    if dated { out.push(blooddeck.lettering.line(at.date, blooddeck.lettering.MIDDLE, 61.0, 8.0, blooddeck.lettering.WIDEST)) }
     out
 }
 
 /// The time inside a ring that fills up with the seconds if they show, or else with the minutes.
 fn ring(at: Shown) -> str {
-    let r: f64 = 31.5
     let part = (if at.seconds { at.second } else { at.minute }).to_f64() / 60.0
     let out = "<circle cx='36' cy='36' r='31.5' stroke-width='4' stroke-opacity='$UNLIT'/>"
-    if part > 0.0 {
-        let (s, c) = std.f64.sin_cos(part * 2.0 * std.f64.PI)
-        out.push("<path stroke-width='4' d='M36 4.5A31.5 31.5 0 ${if part > 0.5 { "1" } else { "0" }} 1 ${n(MIDDLE + s * r)} ${n(MIDDLE - c * r)}'/>")
-    }
+    if part > 0.0 { out.push("<path stroke-width='4' d='${blooddeck.lettering.arc(blooddeck.lettering.MIDDLE, blooddeck.lettering.MIDDLE, 31.5, 0.0, part)}'/>") }
     let plain = Shown { hour: at.hour, minute: at.minute, second: 0, twelve: at.twelve }
     let small = at.extra(false)
     let top: f64 = if small.is_empty() { 28.5 } else { 23.5 }
-    out.push(line(plain.time(), MIDDLE, top, 15.0, 45.0))
-    out.push(line(small, MIDDLE, 45.0, 7.0, 38.0))
+    out.push(blooddeck.lettering.line(plain.time(), blooddeck.lettering.MIDDLE, top, 15.0, 45.0))
+    out.push(blooddeck.lettering.line(small, blooddeck.lettering.MIDDLE, 45.0, 7.0, 38.0))
     out
 }
 
@@ -306,9 +208,9 @@ fn spoken(hour: u64, minute: u64) -> Vec<str> {
 }
 
 fn words(at: Shown) -> str {
-    let list = [Row { text: w.clone(), height: if at.date.is_empty() { 13.0 } else { 10.5 } } for w in spoken(at.hour, at.minute)]
-    list.push(Row { text: at.date.clone(), height: 7.0 })
-    rows(list)
+    let list = [blooddeck.lettering.Row { text: w.clone(), height: if at.date.is_empty() { 13.0 } else { 10.5 } } for w in spoken(at.hour, at.minute)]
+    list.push(blooddeck.lettering.Row { text: at.date.clone(), height: 7.0 })
+    blooddeck.lettering.rows(list)
 }
 
 /// Each digit as a column of dots worth 8, 4, 2 and 1.
@@ -323,15 +225,21 @@ fn binary(at: Shown) -> str {
     let across: f64 = if at.seconds { 10.6 } else { 15.0 }
     let down: f64 = if dated { 13.0 } else { 15.0 }
     let r = if at.seconds { 3.7 } else { 4.8 }
-    let left = MIDDLE - across * (digits.len() - 1).to_f64() / 2.0
-    let top = if dated { 9.0 } else { MIDDLE - down * 1.5 }
+    let left = blooddeck.lettering.MIDDLE - across * (digits.len() - 1).to_f64() / 2.0
+    let top = if dated { 9.0 } else { blooddeck.lettering.MIDDLE - down * 1.5 }
     let out = ""
     for i in 0..digits.len() {
         for row in 0..4u64 {
             let lit = digits[i] >> (3 - row) & 1 == 1
-            out.push("<circle cx='${n(left + across * i.to_f64())}' cy='${n(top + down * row.to_f64())}' r='${n(r)}' stroke='none' fill='currentColor'${if lit { "" } else { " fill-opacity='$UNLIT'" }}/>")
+            out.push("<circle cx='${blooddeck.lettering.n(left + across * i.to_f64())}' cy='${blooddeck.lettering.n(top + down * row.to_f64())}' r='${blooddeck.lettering.n(r)}' stroke='none' fill='currentColor'${if lit { "" } else { " fill-opacity='$UNLIT'" }}/>")
         }
     }
-    if dated { out.push(line(at.date, MIDDLE, 60.0, 8.0, WIDEST)) }
+    if dated { out.push(blooddeck.lettering.line(at.date, blooddeck.lettering.MIDDLE, 60.0, 8.0, blooddeck.lettering.WIDEST)) }
     out
+}
+
+/// A page of a tear-off calendar.
+pub fn page(month: str, day: str, weekday: str) -> str {
+    let text = blooddeck.lettering.line(month, 36.0, 10.5, 8.0, 50.0)
+    blooddeck.lettering.sheet("<rect x='7' y='5' width='58' height='62' rx='7' stroke-width='2'/><path stroke='none' fill='$RED' d='M8 24V12a6 6 0 0 1 6-6H58a6 6 0 0 1 6 6V24z'/><g stroke='#ffffff'>$text</g>${blooddeck.lettering.line(day, 36.0, 30.0, 18.0, 48.0)}${blooddeck.lettering.line(weekday, 36.0, 54.0, 6.5, 48.0)}")
 }

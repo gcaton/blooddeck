@@ -17,8 +17,12 @@ pub struct Setting {
     caption: str = ""
     /// What a number starts as.
     start: u64 = 0
-    /// What to pick from, the usual one first. Empty if it is a number to type.
+    /// What to pick from, the usual one first. Empty if it is a number or text to type.
     picks: Vec<Pick> = []
+    /// Whether it is text to type.
+    words: bool = false
+    /// What this computer has that adds to the picks, one of `SOURCES`. Empty if nothing does.
+    source: str = ""
 }
 
 pub struct Pick {
@@ -27,6 +31,66 @@ pub struct Pick {
     title: str
     /// An example of what it looks like, as an SVG. Empty if it has none.
     picture: str = ""
+}
+
+/// Picks that depend on the computer.
+pub struct Found {
+    source: str
+    picks: Vec<Pick>
+}
+
+pub const SOURCES: [str; 5] = ["temperatures", "fans", "batteries", "disks", "adapters"]
+
+fn found_pick(s: blooddeck.sensors.Sensor, unit: str) -> Pick {
+    Pick { value: (std.json.Value.Str { value: s.id.clone() }).encode(), title: if unit.is_empty() { s.title.clone() } else { "${s.title}, ${s.now}$unit" } }
+}
+
+/// Looks at what the computer has now. The processor as a whole is the usual pick already.
+pub fn look_around() -> Vec<Found> needs { std.sys.Fs } {
+    [
+        Found { source: "temperatures", picks: [found_pick(s, "°") for s in blooddeck.sensors.temperatures() if s.title != "CPU"] }
+        Found { source: "fans", picks: [found_pick(s, " rpm") for s in blooddeck.sensors.fans()] }
+        Found { source: "batteries", picks: [found_pick(s, "%") for s in blooddeck.sensors.batteries()] }
+        Found { source: "disks", picks: [found_pick(s, "") for s in blooddeck.sensors.disks()] }
+        Found { source: "adapters", picks: [found_pick(s, "") for s in blooddeck.sensors.adapters()] }
+    ]
+}
+
+/// The looks in `names` for a plugin that shows an amount, each drawn with `r`, and the colours.
+fn looks(names: Vec<str>, r: blooddeck.meters.Reading) -> Vec<Setting> {
+    let picks: Vec<Pick> = []
+    for l in blooddeck.meters.LOOKS {
+        if names.contains(l.0) { picks.push(Pick { value: "\"${l.0}\"", title: l.1.clone(), picture: blooddeck.meters.draw(l.0, r, "levels") ?? "" }) }
+    }
+    let colors = [pick("\"${c.0}\"", c.1) for c in blooddeck.meters.COLORS]
+    [Setting { name: "style", caption: "Look", picks: move picks }, Setting { name: "color", caption: "Colour of the amount", picks: move colors }]
+}
+
+/// An amount for the examples, with a past that goes up and down.
+fn example(name: str, value: str, percent: u64, icon: str) -> blooddeck.meters.Reading {
+    blooddeck.meters.Reading {
+        name: name.clone(), value: value.clone(), percent, icon: icon.clone()
+        history: [30, 34, 28, 40, 52, 47, 60, 72, 66, 58, 44, 39, 48, 63, 77, 90, 82, 70, 61, 66, 54, 42, 50, 58, 71, 64, 52, 59, 66, percent]
+        parts: [62, 35, 88, 20, 47, 71, 15, 54]
+    }
+}
+
+/// `first` and then `rest`.
+fn both(move first: Vec<Setting>, rest: Vec<Setting>) -> Vec<Setting> {
+    for s in rest {
+        first.push(s.clone())
+    }
+    first
+}
+
+fn setting(name: str, caption: str, picks: Vec<Pick>) -> Setting { Setting { name: name.clone(), caption: caption.clone(), picks: picks.clone() } }
+
+/// A setting whose picks are `usual` and then what the computer has.
+fn sensor(caption: str, usual: Vec<Pick>, source: str) -> Setting { Setting { name: "sensor", caption: caption.clone(), picks: usual.clone(), source: source.clone() } }
+
+fn volume_options() -> Vec<Setting> {
+    let v = example("Volume", "58%", 58, "mute")
+    looks(["icon", "fill", "ring", "dial", "blocks", "number"], v)
 }
 
 fn count(name: str, caption: str, start: u64) -> Vec<Setting> { [Setting { name: name.clone(), caption: caption.clone(), start }] }
@@ -54,24 +118,59 @@ fn clock_options() -> Vec<Setting> {
 pub fn all() -> Vec<Entry> {
     [
         Entry { name: "clock", title: "Clock", about: "Shows the time, and the date if you like. Comes in nine looks.", options: clock_options() }
-        Entry { name: "date", title: "Date", about: "Shows the weekday and day of the month." }
-        Entry { name: "timer", title: "Timer", about: "Counts down. Press to start, press again to stop.", options: count("minutes", "Minutes", 5) }
-        Entry { name: "counter", title: "Counter", about: "Counts how often you press the key.", options: count("step", "Add this much per press", 1) }
-        Entry { name: "mute", title: "Mute", about: "Turns the sound off and on, and shows the volume." }
-        Entry { name: "volume-up", title: "Volume up", about: "Makes the sound louder.", options: count("percent", "Percent per press", 5) }
-        Entry { name: "volume-down", title: "Volume down", about: "Makes the sound quieter.", options: count("percent", "Percent per press", 5) }
-        Entry { name: "play-pause", title: "Play or pause", about: "Controls the music or video that is playing." }
+        Entry { name: "date", title: "Date", about: "Shows the date, also as a calendar page.", options: [
+            setting("style", "Look", [
+                Pick { value: "\"icon\"", title: "Icon", picture: blooddeck.meters.draw("icon", example("", "Wed 30", 0, "date"), "") ?? "" }
+                Pick { value: "\"page\"", title: "Page", picture: blooddeck.faces.page("Dec", "30", "Wednesday") }
+                Pick { value: "\"number\"", title: "Text", picture: blooddeck.lettering.sheet(blooddeck.lettering.rows([blooddeck.lettering.Row { text: "Wed 30", height: 17.0 }])) }
+            ])
+            setting("date", "Format, except on the page", [pick("\"${d.0}\"", d.1) for d in DATES])
+        ] }
+        Entry { name: "timer", title: "Timer", about: "Counts down. Press to start, press again to stop.", options: both(both([Setting { name: "minutes", caption: "Minutes", start: 5 }], looks(["icon", "fill", "drop", "ring", "dial", "blocks", "number"], example("Timer", "3:12", 64, "timer"))), [
+            setting("then", "At the end", [pick("\"\"", "Say done"), pick("\"blink\"", "Blink"), pick("\"again\"", "Start again")])
+        ]) }
+        Entry { name: "counter", title: "Counter", about: "Counts how often you press the key.", options: both(both([Setting { name: "step", caption: "Add this much per press", start: 1 }], looks(["icon", "fill", "ring", "number"], example("Count", "7", 70, "counter"))), [
+            setting("way", "Count", [pick("\"\"", "Up"), pick("\"down\"", "Down")])
+            Setting { name: "goal", caption: "Goal, which fills the key, or 0", start: 0 }
+            setting("hold", "Hold the key for a second", [pick("\"\"", "Nothing"), pick("\"zero\"", "Back to zero")])
+        ]) }
+        Entry { name: "mute", title: "Mute", about: "Turns the sound off and on, and shows the volume.", options: volume_options() }
+        Entry { name: "volume-up", title: "Volume up", about: "Makes the sound louder.", options: both(both(count("percent", "Percent per press", 5), volume_options()), [
+            setting("limit", "Loudest", [pick("\"\"", "100%"), pick("\"150\"", "150%")])
+        ]) }
+        Entry { name: "volume-down", title: "Volume down", about: "Makes the sound quieter.", options: both(count("percent", "Percent per press", 5), volume_options()) }
+        Entry { name: "play-pause", title: "Play or pause", about: "Controls the music or video that is playing.", options: [setting("shows", "Shows", [pick("\"\"", "Play or pause"), pick("\"title\"", "The title")])] }
         Entry { name: "next-track", title: "Next track", about: "Skips to the next song or video." }
         Entry { name: "previous-track", title: "Previous track", about: "Goes back to the last song or video." }
-        Entry { name: "cpu", title: "Processor", about: "Shows how busy the processor is." }
-        Entry { name: "memory", title: "Memory", about: "Shows how much memory is in use." }
-        Entry { name: "microphone", title: "Microphone", about: "Turns the microphone off and on for every app." }
-        Entry { name: "stopwatch", title: "Stopwatch", about: "Press to start, to stop, and to go back to zero." }
-        Entry { name: "lock", title: "Lock screen", about: "Locks the screen." }
-        Entry { name: "temperature", title: "Temperature", about: "Shows how hot the processor is." }
-        Entry { name: "network", title: "Network", about: "Shows how fast data comes in." }
-        Entry { name: "disk", title: "Disk", about: "Shows how much room is left for your files." }
-        Entry { name: "battery", title: "Battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard." }
+        Entry { name: "cpu", title: "Processor", about: "Shows how busy the processor is.", options: looks(["icon", "fill", "drop", "chart", "bars", "ring", "dial", "blocks", "cores", "number"], example("CPU", "62%", 62, "cpu")) }
+        Entry { name: "memory", title: "Memory", about: "Shows how much memory is in use.", options: both(looks(["icon", "fill", "drop", "chart", "bars", "ring", "dial", "blocks", "number"], example("RAM", "62%", 62, "memory")), [
+            setting("shows", "Number", [pick("\"\"", "Percent"), pick("\"used\"", "In use"), pick("\"free\"", "Free")])
+        ]) }
+        Entry { name: "microphone", title: "Microphone", about: "Turns the microphone off and on for every app.", options: [setting("press", "A press", [pick("\"\"", "Turns it off or on"), pick("\"talk\"", "Hold to talk")])] }
+        Entry { name: "stopwatch", title: "Stopwatch", about: "Press to start, to stop, and to go back to zero.", options: [
+            looks(["icon", "ring", "number"], example("Running", "0:37", 62, "stopwatch"))[0].clone()
+            setting("shows", "Shows", [pick("\"\"", "Seconds"), pick("\"tenths\"", "Tenths too")])
+        ] }
+        Entry { name: "lock", title: "Lock screen", about: "Locks the screen or puts the computer to sleep.", options: [setting("does", "A press", [pick("\"\"", "Locks the screen"), pick("\"sleep\"", "Puts it to sleep")])] }
+        Entry { name: "temperature", title: "Temperature", about: "Shows how hot any part with a sensor is, such as the processor, one core, the SSD or memory.", options: both([sensor("Measure", [pick("\"\"", "Processor"), pick("\"hottest\"", "Hottest")], "temperatures"), setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])], looks(["icon", "fill", "drop", "chart", "bars", "ring", "dial", "blocks", "thermometer", "number"], example("CPU", "68°", 60, "temperature"))) }
+        Entry { name: "network", title: "Network", about: "Shows how fast data comes in or goes out.", options: both([
+            setting("shows", "Direction", [pick("\"\"", "Down"), pick("\"up\"", "Up")])
+            sensor("Adapter", [pick("\"\"", "All")], "adapters")
+            setting("unit", "Unit", [pick("\"\"", "Bytes"), pick("\"bits\"", "Bits")])
+        ], looks(["icon", "fill", "chart", "bars", "number"], example("Down", "12 MB", 66, "network"))) }
+        Entry { name: "disk", title: "Disk", about: "Shows how much room is left for your files.", options: both([
+            sensor("Disk", [pick("\"\"", "Your files")], "disks")
+            setting("shows", "Number", [pick("\"\"", "Free"), pick("\"used\"", "In use"), pick("\"percent\"", "Percent")])
+        ], looks(["icon", "fill", "drop", "ring", "dial", "blocks", "number"], example("Free", "181 GB", 62, "disk"))) }
+        Entry { name: "battery", title: "Battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard.", options: both([sensor("Battery of", [pick("\"\"", "The first one")], "batteries")], looks(["icon", "fill", "drop", "ring", "dial", "blocks", "cell", "number"], blooddeck.meters.Reading { name: "Battery", value: "62%", percent: 62, scarce: true, icon: "battery" })) }
+        Entry { name: "temperatures", title: "All temperatures", about: "Lists how hot the processor, graphics, SSD and memory are.", options: [setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])] }
+        Entry { name: "gpu", title: "Graphics", about: "Shows how busy the graphics chip is.", options: looks(["icon", "fill", "drop", "chart", "bars", "ring", "dial", "blocks", "number"], example("GPU", "62%", 62, "gpu")) }
+        Entry { name: "fan", title: "Fan", about: "Shows how fast a fan turns.", options: both([sensor("Fan", [pick("\"\"", "The first one")], "fans")], looks(["icon", "fill", "chart", "bars", "ring", "dial", "number"], example("Fan", "2300", 46, "fan"))) }
+        Entry { name: "macro", title: "Macro", about: "Plays keystrokes and mouse clicks that you record or write.", options: [
+            Setting { name: "steps", caption: "Steps", words: true }
+            setting("repeat", "A press plays them", [pick("\"\"", "Once"), pick("\"hold\"", "While held"), pick("\"toggle\"", "Until pressed")])
+            setting("speed", "Waits", [pick("\"\"", "As recorded"), pick("\"fast\"", "Skip them")])
+        ] }
         Entry { name: "discord", title: "Discord", about: "Mutes your microphone or deafens you in Discord.", options: [Setting { name: "action", picks: [pick("\"mute\"", "Mute"), pick("\"deafen\"", "Deafen")] }] }
     ]
 }

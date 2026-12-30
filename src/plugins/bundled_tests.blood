@@ -10,31 +10,30 @@ test "volume labels" {
 test "times" {
     assert countdown(299) == "4:59"
     assert countdown(61) == "1:01"
+    assert countdown(3725) == "1:02:05"
 }
 
-test "memory and processor use" {
-    assert memory_label("MemTotal:       1000 kB\nMemFree:  10 kB\nMemAvailable:    250 kB\n") == "RAM 75%"
-    assert memory_label("") == "RAM"
-    assert cpu_times("cpu  10 20 30 400 50 6 7 8 9 9\ncpu0 1\n") == (81, 531)
-    assert cpu_times("") == (0, 0)
-}
-
-test "microphone, sizes, disk and network" {
+test "microphone and counting" {
     assert microphone_label("Volume: 1.00\n") == "Mic on" && microphone_label("Volume: 1.00 [MUTED]\n") == "Muted" && microphone_label("") == "No mic"
-    assert size_label(999) == "999 B" && size_label(1500) == "1 kB" && size_label(169000000000) == "169 GB" && size_label(5000000000000) == "5 TB"
-    assert disk_label("       Avail\n181000000000\n") == "181 GB" && disk_label("") == "Disk"
-    assert received("Inter-| Receive\n face |bytes\n    lo: 500 1\n  eth0: 1200 3 4\nwlan0:30 1\n") == 1230
+    assert counted(5, 2, false) == 7 && counted(5, 2, true) == 3 && counted(1, 2, true) == 0
 }
 
-test "a computer's battery comes before a mouse's" {
-    provide { std.sys.MemFs } {
-        for part in [("a", "Device", "20"), ("b", "System", "81")] {
-            std.sys.Fs.make_dir_all("/sys/class/power_supply/${part.0}")?
-            std.sys.write_text("/sys/class/power_supply/${part.0}/type", "Battery\n")?
-            std.sys.write_text("/sys/class/power_supply/${part.0}/scope", "${part.1}\n")?
-            std.sys.write_text("/sys/class/power_supply/${part.0}/capacity", "${part.2}\n")?
-        }
-        assert charge() == .Some(81)
-        assert hottest().is_none()
-    }
+test "the title of what is playing" {
+    assert title_of("{\"type\":\"a{sv}\",\"data\":{\"xesam:title\":{\"type\":\"s\",\"data\":\"Red\"}}}") == "Red"
+    assert title_of("{\"type\":\"a{sv}\",\"data\":{\"xesam:title\":{\"type\":\"s\",\"data\":\"A very long title of a song\"}}}") == "A very long tit…"
+    assert title_of("") == "" && title_of("{\"data\":{}}") == ""
+}
+
+fn timer(then: str, style: str) -> std.json.Value { std.json.Value.parse("{\"minutes\":1,\"then\":\"$then\",\"style\":\"$style\"}") ?? .Null }
+
+test "a timer counts down, blinks or starts again" {
+    let none: Vec<u64> = Vec.filled(4, 0)
+    let p = Plugin { name: "timer", ends: none.clone(), since: none.clone(), lap: none.clone(), down: none.clone() }
+    assert p.timer_face(0, timer("", ""), 100 * SECOND).label == "1 min"
+    p.ends[0] = 160 * SECOND
+    assert p.timer_face(0, timer("", ""), 130 * SECOND).label == "0:30"
+    assert p.timer_face(0, timer("", "fill"), 130 * SECOND).icon.starts_with("<svg")
+    assert p.timer_face(0, timer("", ""), 170 * SECOND).label == "Done"
+    assert p.timer_face(0, timer("blink", ""), 170 * SECOND).icon != p.timer_face(0, timer("blink", ""), 170 * SECOND + SECOND / 2).icon
+    assert p.timer_face(0, timer("again", ""), 170 * SECOND).label == "0:50" && p.ends[0] == 220 * SECOND
 }

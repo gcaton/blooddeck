@@ -1,0 +1,54 @@
+namespace blooddeck.macros
+
+fn why(steps: str) -> str {
+    try {
+        let _ = parse(steps, false)?
+        "ok"
+    } catch { Bad { reason } => reason }
+}
+
+test "steps turn into key events that all end" {
+    let list = parse("ctrl+c, 300ms, \"Hi\", click, scrolldown", false)?
+    assert [s.code for s in list] == [29, 46, 46, 29, 42, 35, 35, 42, 23, 23, 272, 272, 8]
+    assert [s.value for s in list][0..12].to_vec() == [1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0]
+    assert list[4].wait == 308 && list[12].value == std.u32.MAX
+    assert parse("ctrl+c, 300ms, \"Hi\"", true)?[4].wait == 8
+    assert parse("", false)?.is_empty() && parse(" , ", false)?.is_empty()
+}
+
+test "commas in quotes are typed" {
+    assert parse("\"a, b\"", false)?.len() == 8
+}
+
+test "mistakes are explained" {
+    assert why("\"abc") == "a \" is missing"
+    assert why("ctrl+nope") == "unknown step: ctrl+nope"
+    assert why("99999999ms") == "that wait is too long: 99999999ms"
+    assert why("xms") == "unknown step: xms"
+    assert why("\"é\"").starts_with("only letters")
+}
+
+test "what is recorded can be played" {
+    let r = Recorder {}
+    let t: u64 = 5000 * MILLI
+    r.type_text("H", t)
+    r.type_text("i, ", t + 100 * MILLI)
+    r.type_text("\"", t + 150 * MILLI)
+    r.add("ctrl+shift+t", t + 200 * MILLI)
+    r.add("click", t + 1234 * MILLI)
+    r.type_text("x", t + 1300 * MILLI)
+    r.type_text("y", t + 1900 * MILLI)
+    assert r.text() == "\"Hi, \", shift+apostrophe, ctrl+shift+t, 1030ms, click, \"x\", 600ms, \"y\""
+    assert !parse(r.text(), false)?.is_empty()
+}
+
+test "keys are called what a hotkey calls them" {
+    assert key_step(.Char { ch: 99 }, ui.Mods { cmd: true }) == .Some("ctrl+c")
+    assert key_step(.Char { ch: 99 }, ui.Mods { ctrl: true }) == .Some("super+c")
+    assert key_step(.F { n: 5 }, ui.Mods {}) == .Some("f5")
+    assert key_step(.Tab, ui.Mods { opt: true, shift: true }) == .Some("alt+shift+tab")
+    assert key_step(.Char { ch: 960 }, ui.Mods {}).is_none()
+    for word in ["enter", "esc", "backspace", "space", "insert", "delete", "home", "end", "pageup", "pagedown", "left", "right", "up", "down", "f12", "tab", "super+alt+shift+ctrl+a"] {
+        assert blooddeck.hotkey.codes(word).is_some()
+    }
+}

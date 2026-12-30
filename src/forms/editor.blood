@@ -17,7 +17,7 @@ pub enum Field {
     Secret
 }
 
-/// Something to set up, and what it is set to: a number that is typed, or the index of a pick.
+/// Something to set up, and what it is set to: a number or text that is typed, or the index of a pick.
 pub struct Chosen {
     setting: blooddeck.catalog.Setting
     number: ui.TextField = ui.TextField {}
@@ -40,6 +40,8 @@ pub struct Editor {
     first_settings: str = ""
     /// For a bundled plugin, what can be set up about it, used instead of `settings`.
     options: Vec<Chosen> = []
+    /// What the computer has that some of them can be set to.
+    found: Vec<blooddeck.catalog.Found> = []
     /// The user's Discord app. The secret is only here while it is being typed.
     app_id: ui.TextField = ui.TextField {}
     secret: ui.TextField = ui.TextField {}
@@ -53,9 +55,10 @@ pub struct Editor {
 }
 
 /// A form filled in from the config.
-pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor {
+/// `found` is what the computer has to pick from.
+pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64, found: Vec<blooddeck.catalog.Found>) -> Editor {
     let p = c.profiles[profile]
-    let e = Editor { profile: p.name.clone(), key }
+    let e = Editor { profile: p.name.clone(), key, found: found.clone() }
     for k in p.keys {
         if k.key != key { continue }
         e.label.value = k.label.clone()
@@ -127,7 +130,13 @@ fn Editor.find_options(mut e: Editor, c: blooddeck.config.Config) {
     let .Some(entry) = blooddeck.catalog.meant(c, e.value.value) else { return }
     for setting in entry.options {
         let o = Chosen { setting: setting.clone() }
-        o.number.value = "${setting.start}"
+        o.number.value = if setting.words { "" } else { "${setting.start}" }
+        for f in e.found {
+            if f.source != setting.source { continue }
+            for p in f.picks {
+                o.setting.picks.push(p.clone())
+            }
+        }
         e.options.push(move o)
     }
 }
@@ -137,11 +146,38 @@ fn Editor.read_options(mut e: Editor, settings: std.json.Value) {
     for o in mut e.options {
         let .Some(v) = settings.get_view(o.setting.name) else { continue }
         let text = v.encode()
+        if o.setting.words {
+            o.number.value = v.as_str() ?? ""
+            continue
+        }
         if o.setting.picks.is_empty() { o.number.value = text.clone() }
+        let known = false
+        for i in 0..o.setting.picks.len() {
+            if o.setting.picks[i].value == text { known = true }
+        }
+        // A sensor or disk that is away for now shouldn't be forgotten.
+        if !known && !o.setting.source.is_empty() { o.setting.picks.push(blooddeck.catalog.Pick { value: text.clone(), title: "${v.as_str() ?? text} (not here)" }) }
         for i in 0..o.setting.picks.len() {
             if o.setting.picks[i].value == text { o.pick = i }
         }
     }
+}
+
+/// Puts recorded steps in the form.
+pub fn Editor.set_words(mut e: Editor, text: str) {
+    for o in mut e.options {
+        if !o.setting.words { continue }
+        o.number = ui.TextField {}
+        o.number.value = text.clone()
+    }
+}
+
+/// The JSON that the option called `name` is set to, or empty if there is no such one.
+pub fn Editor.picked(e: Editor, name: str) -> str {
+    for o in e.options {
+        if o.setting.name == name && o.pick < o.setting.picks.len() { return o.setting.picks[o.pick].value.clone() }
+    }
+    ""
 }
 
 /// Picks another value for one of the options.
@@ -244,6 +280,11 @@ fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Inv
 /// What to save for it.
 fn Chosen.value(o: Chosen) -> std.json.Value fails { blooddeck.config.Invalid } {
     if o.pick < o.setting.picks.len() { return std.json.Value.parse(o.setting.picks[o.pick].value) ?? .Null }
+    if o.setting.words {
+        let text = o.number.value.trim().clone()
+        let _ = blooddeck.macros.parse(text, false) catch { blooddeck.macros.Bad { reason } => fail blooddeck.config.Invalid { reason } }
+        return .Str { value: text }
+    }
     let number = std.num.parse_u64(o.number.value.trim()) catch {
         std.Malformed { .. } => fail blooddeck.config.Invalid { reason: "${o.setting.caption}: type a whole number" }
         std.Overflow { .. } => fail blooddeck.config.Invalid { reason: "${o.setting.caption}: that number is too big" }

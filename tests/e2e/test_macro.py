@@ -1,0 +1,95 @@
+"""Recording and playing macros. What is played goes to a file, see the harness."""
+import struct
+import time
+
+from harness import Session, Window, until
+
+RECORD, PAD, STOP = (47, 430), (170, 505), (60, 430)
+
+with Session() as s:
+    typed = s.folder / "typed"
+
+    def played():
+        """The key and mouse events so far, as (code, value)."""
+        data = typed.read_bytes()
+        return [(code, value) for _, _, kind, code, value in struct.iter_unpack("<QQHHi", data[:len(data) // 24 * 24]) if kind]
+
+    key = lambda n, **settings: {"key": n, "plugin": "macro", "settings": settings}
+    s.save({"profiles": [{"name": "main", "keys": [
+        {"key": 0, "hotkey": "ctrl+shift+t"}, key(1, steps='ctrl+c, 1200ms, "Hi", click, scrolldown'), key(2, steps="a, 50ms", repeat="hold"),
+        key(3, steps="b", repeat="toggle"), key(4, steps="shift, 5000ms, c"), {"key": 14, "profile": "more"}]}, {"name": "more", "keys": []}],
+        "plugins": [{"name": "macro"}]})
+    deck = s.plug_in()
+    app = s.start()
+    w = Window(s, app)
+    until(lambda: len(deck.drawn) == 15)
+    time.sleep(1)
+
+    deck.tap(0)
+    s.check("a hotkey is pressed and let go", until(lambda: len(played()) == 6) and played() == [(29, 1), (42, 1), (20, 1), (20, 0), (42, 0), (29, 0)], played())
+    typed.write_bytes(b"")
+    deck.tap(1)
+    time.sleep(0.2)
+    s.check("waits are kept", len(played()) == 4, played())
+    expected = [(29, 1), (46, 1), (46, 0), (29, 0), (42, 1), (35, 1), (35, 0), (42, 0), (23, 1), (23, 0), (272, 1), (272, 0), (8, -1)]
+    s.check("a macro plays its keys, text, click and scroll", until(lambda: len(played()) == 13) and played() == expected, played())
+
+    typed.write_bytes(b"")
+    deck.hold(2)
+    time.sleep(0.8)
+    deck.hold()
+    time.sleep(0.2)
+    count = len(played())
+    time.sleep(0.4)
+    s.check("one can repeat while the key is held", count > 8 and len(played()) == count, (count, len(played())))
+    typed.write_bytes(b"")
+    deck.tap(3)
+    time.sleep(0.5)
+    deck.tap(3)
+    time.sleep(0.2)
+    count = len(played())
+    time.sleep(0.4)
+    s.check("or until the next press", count > 6 and len(played()) == count, (count, len(played())))
+    downs = lambda: sum(1 if v else -1 for _, v in played())
+    s.check("and no key stays down", downs() == 0, played()[-4:])
+    typed.write_bytes(b"")
+    deck.tap(3)
+    time.sleep(0.3)
+    deck.tap(14)
+    time.sleep(0.3)
+    count = len(played())
+    time.sleep(0.4)
+    s.check("switching the profile stops it", len(played()) == count and downs() == 0, played()[-4:])
+
+    w.click(round(w.width - w.side() - 250), 37)  # Previous
+    time.sleep(0.3)
+    w.click_key(7)
+    w.in_side(100, 327)
+    w.type("macro")
+    time.sleep(0.3)
+    w.in_side(-37, 375)
+    until(lambda: (s.entry(7) or {}).get("plugin") == "macro")
+    time.sleep(0.5)
+    w.shot("form.png")
+    w.in_side(*RECORD)
+    time.sleep(0.4)
+    w.shot("recording.png")
+    w.type("Ab")
+    w.press("c", w.CONTROL)
+    w.press("Return")
+    time.sleep(0.6)
+    w.in_side(*PAD)
+    time.sleep(0.2)
+    w.shot("recorded.png")
+    w.in_side(*STOP)
+    steps = lambda: s.entry(7)["settings"].get("steps", "")
+    until(steps)
+    words = steps().split(", ")
+    s.check("keys, text and clicks are recorded", words[:3] == ['"Ab"', "ctrl+c", "enter"] and words[-1] == "click", steps())
+    s.check("with the pause between them", len(words) == 5 and 500 <= int(words[3][:-2]) <= 1200, steps())
+    typed.write_bytes(b"")
+    w.type("x")
+    time.sleep(0.2)
+    s.check("nothing is recorded after that", steps().split(", ") == words, steps())
+    deck.tap(7)
+    s.check("and it plays", until(lambda: played()[-2:] == [(272, 1), (272, 0)]), played())

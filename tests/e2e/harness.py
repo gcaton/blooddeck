@@ -4,7 +4,7 @@ Each Session has its own folders, D-Bus session bus, tray host and headless GNOM
 nothing shows on the real desktop and nothing touches the real config or deck. The deck is a pty
 that the app opens because BLOODDECK_DEVICE names it.
 
-Never put a working hotkey in a test config: the virtual keyboard types into the real desktop.
+What hotkeys and macros type goes to a file, since a virtual keyboard would type into the real desktop.
 """
 import collections
 import ctypes as C
@@ -297,6 +297,21 @@ class Window:
         self._send(5, 8, x, y, 1, 256)
         time.sleep(0.25)
 
+    def drag(self, start, end, shot=None):
+        """Presses at `start`, moves to `end` in steps and lets go there."""
+        (x, y), (to_x, to_y) = start, end
+        self._send(6, 64, x, y)
+        time.sleep(0.05)
+        self._send(4, 4, x, y, 1)
+        for i in range(1, 9):
+            time.sleep(0.03)
+            self._send(6, 64, round(x + (to_x - x) * i / 8), round(y + (to_y - y) * i / 8), state=256)
+        time.sleep(0.15)
+        if shot:
+            self.shot(shot)
+        self._send(5, 8, to_x, to_y, 1, 256)
+        time.sleep(0.25)
+
     def resize(self, width, height):
         """Asks for a new size, as dragging the window's corner does. Coordinates below follow it."""
         self.x.XResizeWindow(self.display, C.c_ulong(self.id), width, height)
@@ -378,11 +393,12 @@ class Session:
         (folder / "run").chmod(0o700)
         self.config = folder / "config/blooddeck/config.json"
         self.device = folder / "deck"
+        (folder / "typed").touch()
         real_cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
         self.env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "BLOODDECK_SOCKET")}
         self.env.update(HOME=str(folder / "home"), XDG_CONFIG_HOME=str(folder / "config"), XDG_DATA_HOME=str(folder / "data"),
                         XDG_RUNTIME_DIR=str(folder / "run"), XDG_CACHE_HOME=real_cache, GSETTINGS_BACKEND="memory",
-                        BLOODDECK_DEVICE=str(self.device), BLOODDECK_PRODUCT=self.model.product)
+                        BLOODDECK_DEVICE=str(self.device), BLOODDECK_UINPUT=str(folder / "typed"), BLOODDECK_PRODUCT=self.model.product)
         try:
             self.desktop = Desktop(folder, self.env)
         except BaseException:

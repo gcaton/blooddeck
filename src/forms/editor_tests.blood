@@ -13,10 +13,10 @@ fn reason(e: Editor) -> str {
 
 test "opening then saving changes nothing" {
     let c = blooddeck.config.parse(TEXT)?
-    let once = Editor.open(c, 0, 5).apply(TEXT)?
+    let once = Editor.open(c, 0, 5, []).apply(TEXT)?
     let back = blooddeck.config.parse(once)?
     assert back.profiles[0].keys.len() == 2
-    let e = Editor.open(back, 0, 5)
+    let e = Editor.open(back, 0, 5, [])
     assert e.label.value == "E"
     assert e.value.value == "x \"y z\""
     assert back.plugins[0].name == "p"
@@ -25,7 +25,7 @@ test "opening then saving changes nothing" {
 
 test "a new key is added and a blank one removed" {
     let c = blooddeck.config.parse(TEXT)?
-    let e = Editor.open(c, 1, 14)
+    let e = Editor.open(c, 1, 14, [])
     e.label.value = "New"
     let added = e.apply(TEXT)?
     assert blooddeck.config.parse(added)?.profiles[1].keys[0].label == "New"
@@ -34,7 +34,7 @@ test "a new key is added and a blank one removed" {
 }
 
 test "changing the action drops the old value" {
-    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5)
+    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5, [])
     e.pick(3)
     assert e.value.value == ""
     assert reason(e) == "fill in: Keys, such as ctrl+shift+t"
@@ -46,7 +46,7 @@ test "changing the action drops the old value" {
 }
 
 test "mistakes are explained and nothing is produced" {
-    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5)
+    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5, [])
     e.value.value = "a 'b"
     assert reason(e) == "the command has an unclosed quote"
     e.pick(2)
@@ -58,12 +58,12 @@ test "mistakes are explained and nothing is produced" {
 }
 
 test "plugin settings survive an edit" {
-    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5)
+    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5, [])
     e.pick(4)
     e.value.value = "p"
     e.settings.value = "{\"step\": 5, \"deep\": [1, {\"a\": null}]}"
     let saved = e.apply(TEXT)?
-    let again = Editor.open(blooddeck.config.parse(saved)?, 0, 5)
+    let again = Editor.open(blooddeck.config.parse(saved)?, 0, 5, [])
     assert again.settings.value == "{\"step\":5,\"deep\":[1,{\"a\":null}]}"
     again.label.value = "Z"
     assert again.apply(saved)?.contains("\"step\": 5")
@@ -72,13 +72,13 @@ test "plugin settings survive an edit" {
 }
 
 test "saving the form keeps newer settings from the plugin" {
-    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5)
+    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5, [])
     e.pick(4)
     e.value.value = "p"
     e.settings.value = "{\"n\":1}"
     let old = e.apply(TEXT)?
     let c = blooddeck.config.parse(old)?
-    let again = Editor.open(c, 0, 5)
+    let again = Editor.open(c, 0, 5, [])
     c.put_settings(blooddeck.config.KeySettings { profile: "a", key: 5, plugin: "p", settings: std.json.Value.parse("{\"n\":2}")? })
     let newer = blooddeck.config.format(c)?
     again.label.value = "Z"
@@ -90,7 +90,7 @@ test "saving the form keeps newer settings from the plugin" {
 test "using a bundled plugin installs it and sets its number" {
     let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"label\":\"x\",\"run\":[\"y\"]}]}]}"
     let c = blooddeck.config.parse(text)?
-    let e = Editor.open(c, 0, 2)
+    let e = Editor.open(c, 0, 2, [])
     e.use_plugin(c, "timer")
     assert e.options[0].number.value == "5" && e.options[0].setting.caption == "Minutes"
     e.options[0].number.value = "25"
@@ -98,8 +98,8 @@ test "using a bundled plugin installs it and sets its number" {
     assert saved.plugins.len() == 1 && saved.plugins[0].name == "timer"
     let k = saved.profiles[0].keys[0]
     assert k.plugin == "timer" && k.run.is_empty()
-    assert k.settings is .Some(v) && v.encode() == "{\"minutes\":25}"
-    let again = Editor.open(saved, 0, 2)
+    assert k.settings is .Some(v) && v.get_view("minutes") is .Some(n) && n.as_u64() == .Some(25)
+    let again = Editor.open(saved, 0, 2, [])
     assert again.options[0].number.value == "25"
     again.options[0].number.value = "soon"
     assert reason(again) == "Minutes: type a whole number"
@@ -109,17 +109,17 @@ test "using a bundled plugin installs it and sets its number" {
 
 test "changing the step keeps the count" {
     let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"plugin\":\"counter\",\"settings\":{\"count\":7}}]}],\"plugins\":[{\"name\":\"counter\"}]}"
-    let e = Editor.open(blooddeck.config.parse(text)?, 0, 2)
+    let e = Editor.open(blooddeck.config.parse(text)?, 0, 2, [])
     assert e.options[0].number.value == "1"
     e.options[0].number.value = "3"
     let saved = blooddeck.config.parse(e.apply(text)?)?
-    assert saved.profiles[0].keys[0].settings is .Some(v) && v.encode() == "{\"count\":7,\"step\":3}"
+    assert saved.profiles[0].keys[0].settings is .Some(v) && v.encode().starts_with("{\"count\":7,") && v.encode().contains("\"step\":3")
 }
 
 test "a Discord key keeps what it does, and the app stays out of the config" {
     let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}]}"
     let c = blooddeck.config.parse(text)?
-    let e = Editor.open(c, 0, 2)
+    let e = Editor.open(c, 0, 2, [])
     assert !e.wants_app()
     e.use_plugin(c, "discord")
     assert e.wants_app() && e.new_app()?.is_none()
@@ -130,7 +130,7 @@ test "a Discord key keeps what it does, and the app stays out of the config" {
     assert e.new_app()? is .Some(app) && app.id == "123" && app.secret == "hush"
     let saved = e.apply(text)?
     assert !saved.contains("hush") && !saved.contains("123")
-    let again = Editor.open(blooddeck.config.parse(saved)?, 0, 2)
+    let again = Editor.open(blooddeck.config.parse(saved)?, 0, 2, [])
     assert again.options[0].pick == 1
     again.show_app("123")
     assert again.new_app()?.is_none()
@@ -138,7 +138,7 @@ test "a Discord key keeps what it does, and the app stays out of the config" {
 
 test "a form knows what would be lost" {
     let c = blooddeck.config.parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"label\":\"x\"}]}]}")?
-    let e = Editor.open(c, 0, 2)
+    let e = Editor.open(c, 0, 2, [])
     assert !e.is_changed() && !(Editor {}).is_changed()
     e.pick(1)
     assert !e.is_changed()
@@ -156,7 +156,7 @@ test "a form knows what would be lost" {
 
 test "a clock from before it had looks keeps its hours, and what it is set to is read back" {
     let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"plugin\":\"clock\",\"settings\":{\"hours\":12}}]}],\"plugins\":[{\"name\":\"clock\"}]}"
-    let e = Editor.open(blooddeck.config.parse(text)?, 0, 2)
+    let e = Editor.open(blooddeck.config.parse(text)?, 0, 2, [])
     assert [o.pick for o in e.options] == [0, 0, 1, 0]
     e.choose(0, 4)
     e.choose(1, 2)
@@ -164,5 +164,27 @@ test "a clock from before it had looks keeps its hours, and what it is set to is
     assert e.is_changed()
     let saved = blooddeck.config.parse(e.apply(text)?)?
     assert saved.profiles[0].keys[0].settings is .Some(v) && v.encode() == "{\"style\":\"analog\",\"date\":\"%d %b\",\"hours\":12,\"seconds\":true}"
-    assert [o.pick for o in Editor.open(saved, 0, 2).options] == [4, 2, 1, 1]
+    assert [o.pick for o in Editor.open(saved, 0, 2, []).options] == [4, 2, 1, 1]
+}
+
+test "sensors of this computer can be picked, and one that is gone is kept" {
+    let found: Vec<blooddeck.catalog.Found> = [blooddeck.catalog.Found { source: "temperatures", picks: [blooddeck.catalog.Pick { value: "\"nvme/Composite\"", title: "SSD, 47°" }] }]
+    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"plugin\":\"temperature\",\"settings\":{\"sensor\":\"gone\"}}]}],\"plugins\":[{\"name\":\"temperature\"}]}"
+    let e = Editor.open(blooddeck.config.parse(text)?, 0, 2, found)
+    assert [p.title.clone() for p in e.options[0].setting.picks] == ["Processor", "Hottest", "SSD, 47°", "gone (not here)"]
+    assert e.picked("sensor") == "\"gone\"" && e.apply(text)?.contains("\"sensor\": \"gone\"")
+    e.choose(0, 2)
+    assert e.apply(text)?.contains("\"sensor\": \"nvme/Composite\"")
+}
+
+test "the steps of a macro are checked before they are saved" {
+    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}]}"
+    let c = blooddeck.config.parse(text)?
+    let e = Editor.open(c, 0, 2, [])
+    e.use_plugin(c, "macro")
+    e.set_words("ctrl+c, \"a, b\"")
+    let saved = e.apply(text)?
+    assert Editor.open(blooddeck.config.parse(saved)?, 0, 2, []).options[0].number.value == "ctrl+c, \"a, b\""
+    e.set_words("ctrl+nope")
+    assert reason(e) == "unknown step: ctrl+nope"
 }

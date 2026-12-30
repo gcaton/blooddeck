@@ -39,12 +39,6 @@ test "looks change with the time, and with the second only if it shows" {
     }
 }
 
-test "every letter that dates and words need exists" {
-    for c in std.bytes.of_str("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/-'") {
-        assert !letter(c).0.is_empty()
-    }
-}
-
 test "labels on a 12-hour and a 24-hour clock" {
     assert (Shown { hour: 0, minute: 5, second: 0, twelve: true }).label() == "12:05 am"
     assert (Shown { hour: 13, minute: 45, second: 7, twelve: true, seconds: true }).label() == "1:45:07 pm"

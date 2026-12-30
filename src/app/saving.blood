@@ -78,6 +78,7 @@ fn save_key(mut s: blooddeck.state.State, text: str, config_path: str) -> Option
 /// went well; if not, the form stays and says why.
 fn leave_key(mut s: blooddeck.state.State, mut text: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     s.moving = false
+    s.recorder = .None
     if (s.panel != .EditKey && s.panel != .PickIcon) || !s.editor.is_changed() { return true }
     if save_key(mut s, text, at.config) is .Some(next) {
         text = next
@@ -89,12 +90,12 @@ fn leave_key(mut s: blooddeck.state.State, mut text: str, at: Places) -> bool ne
     false
 }
 
-/// Makes the edited key trade places with key `to`, or clears it.
-fn rearrange(mut s: blooddeck.state.State, to: Option<u64>, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+/// Makes key `from` of a profile trade places with key `to`, or clears it.
+fn rearrange(mut s: blooddeck.state.State, profile: str, from: u64, to: Option<u64>, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
     try {
         .Some(save(s.config_error, text, config_path) { text =>
             let c = blooddeck.config.parse_explained(text)?
-            if to is .Some(other) { c.swap_keys(s.editor.profile, s.editor.key, other)? } else { c.clear_key(s.editor.profile, s.editor.key)? }
+            if to is .Some(other) { c.swap_keys(profile, from, other)? } else { c.clear_key(profile, from)? }
             blooddeck.config.format(c)?
         }?)
     } catch {
@@ -103,9 +104,52 @@ fn rearrange(mut s: blooddeck.state.State, to: Option<u64>, text: str, config_pa
     }
 }
 
+/// Opens the form of a key that was clicked, or puts there the key that is being moved.
+fn select_key(mut s: blooddeck.state.State, key: u64, mut text: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let moving = s.moving && s.panel == .EditKey && s.editor.profile == s.profile_name() && s.editor.key != key
+    if !leave_key(mut s, mut text, at) { return false }
+    if moving {
+        let .Some(next) = rearrange(mut s, s.editor.profile, s.editor.key, .Some(key), text, at.config) else { return false }
+        text = next
+        use_config(mut s, text, s.profile_name(), at)
+    }
+    edit_key(mut s, key)
+    true
+}
+
+/// Lets go of what was dragged. A key trades places with the one it lands on; a plugin only lands on
+/// a key that does nothing yet.
+fn drop(mut s: blooddeck.state.State, move drag: blooddeck.state.Drag, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let .Some(to) = drag.over else { return }
+    if drag.from == .Some(to) || !leave_key(mut s, mut text, at) { return }
+    let editing = s.panel == .EditKey
+    if drag.from is .Some(from) {
+        let .Some(next) = rearrange(mut s, s.profile_name(), from, .Some(to), text, at.config) else {
+            s.status = "Not moved: ${s.editor.error}"
+            return
+        }
+        text = next
+        use_config(mut s, text, s.profile_name(), at)
+        if editing { edit_key(mut s, to) }
+        return
+    }
+    for k in s.config.profiles[s.profile].keys {
+        if k.key == to && !(k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty()) {
+            s.status = "Key $to already does something. Clear it first, or drop the plugin on another key."
+            return
+        }
+    }
+    edit_key(mut s, to)
+    s.editor.use_plugin(s.config, drag.plugin)
+    if save_key(mut s, text, at.config) is .Some(next) {
+        text = next
+        use_config(mut s, text, s.profile_name(), at)
+    }
+}
+
 /// Opens the form for a key of the profile that is showing.
 fn edit_key(mut s: blooddeck.state.State, key: u64) needs { std.sys.Env, std.sys.Fs } {
-    s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key)
+    s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key, blooddeck.catalog.look_around())
     if blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
     s.search = ui.TextField {}
     s.drop_choices()

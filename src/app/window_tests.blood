@@ -12,9 +12,9 @@ fn example() -> blooddeck.state.State fails { std.json.Bad, blooddeck.config.Inv
     blooddeck.state.State.new(blooddeck.config.parse(blooddeck.config.EXAMPLE)?)
 }
 
-fn grid() -> ui.Id { ui.key("root").child("deck").child("middle").child("grid") }
+fn grid() -> ui.Id { ui.key("all").child("root").child("deck").child("middle").child("grid") }
 
-fn side() -> ui.Id { ui.key("root").child("side") }
+fn side() -> ui.Id { ui.key("all").child("root").child("side") }
 
 /// Where a node is. A node that isn't there fails the test.
 fn place(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect fails { NotFound } {
@@ -48,7 +48,7 @@ test "keys fill the space at every size and never touch the side panel" {
 
 test "the key form's buttons and errors stay in view in the smallest window" {
     let s = example()?
-    s.editor = blooddeck.editor.Editor.open(s.config, 0, 0)
+    s.editor = blooddeck.editor.Editor.open(s.config, 0, 0, [])
     s.editor.pick(4)
     s.editor.error = "something is wrong"
     s.panel = .EditKey

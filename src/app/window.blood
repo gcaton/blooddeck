@@ -239,15 +239,49 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         }
                     }
                     .Select { key } => {
-                        let moving = s.moving && s.panel == .EditKey && s.editor.profile == s.profile_name() && s.editor.key != key
-                        if !leave_key(mut s, mut config_text, at) { return }
-                        if moving {
-                            let .Some(next) = rearrange(mut s, .Some(key), config_text, at.config) else { return }
-                            config_text = next
-                            use_config(mut s, config_text, s.profile_name(), at)
+                        if !select_key(mut s, key, mut config_text, at) { return }
+                        cmds.focus(ui.key("all").child("root").child("side").child("form").child("label"))
+                    }
+                    .Drag { from, plugin, moment, over } => {
+                        match moment.kind {
+                            .Start => { s.drag = .None }
+                            .Move => {
+                                // A click can shake a little.
+                                let far = std.f32.abs(moment.dx) + std.f32.abs(moment.dy) > 8.0
+                                if far || s.drag.is_some() { s.drag = .Some(blooddeck.state.Drag { from, plugin, x: moment.x, y: moment.y, over }) }
+                            }
+                            .Cancel => { s.drag = .None }
+                            .End => {
+                                let was = std.mem.replace(mut s.drag, .None)
+                                if move was is .Some(drag) {
+                                    drop(mut s, move drag, mut config_text, at)
+                                    // Keeps Escape and typing working in the form.
+                                    if s.panel == .EditKey { cmds.focus(ui.key("all").child("root").child("side").child("form").child("label")) }
+                                } else if from is .Some(key) {
+                                    if select_key(mut s, key, mut config_text, at) { cmds.focus(ui.key("all").child("root").child("side").child("form").child("label")) }
+                                }
+                            }
                         }
-                        edit_key(mut s, key)
-                        cmds.focus(ui.key("root").child("side").child("form").child("label"))
+                    }
+                    .Record => {
+                        if s.recorder.is_some() {
+                            s.recorder = .None
+                            if save_key(mut s, config_text, at.config) is .Some(next) {
+                                config_text = next
+                                use_config(mut s, config_text, s.profile_name(), at)
+                            }
+                        } else {
+                            s.recorder = .Some(blooddeck.macros.Recorder {})
+                            cmds.focus(ui.key("all").child("root").child("side").child("form").child("pad"))
+                        }
+                    }
+                    .Recorded { step, typed, at } => {
+                        let was = std.mem.replace(mut s.recorder, .None)
+                        if move was is .Some(r) {
+                            if typed { r.type_text(step, at) } else { r.add(step, at) }
+                            s.editor.set_words(r.text())
+                            s.recorder = .Some(move r)
+                        }
                     }
                     .Turn { by } => {
                         let count = s.config.profiles.len().to_i64()
@@ -260,7 +294,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         s.drop_choices()
                         s.profile_form = blooddeck.profiles.Form.open(s.profile_name())
                         s.panel = .EditProfile
-                        cmds.focus(ui.key("root").child("side").child("form").child("name"))
+                        cmds.focus(ui.key("all").child("root").child("side").child("form").child("name"))
                     }
                     .ProfileName { change } => {
                         let _ = s.profile_form.name.apply_change(change)
@@ -293,7 +327,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         s.choices = blooddeck.browse.scan(at.config_dir, blooddeck.icons.data_dirs())
                         s.search = ui.TextField {}
                         s.panel = .PickIcon
-                        cmds.focus(ui.key("root").child("side").child("form").child("search"))
+                        cmds.focus(ui.key("all").child("root").child("side").child("form").child("search"))
                     }
                     .PickIcon { icon } => {
                         s.editor.icon = ui.TextField {}
@@ -352,7 +386,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             s.editor.error = "Press Clear again to empty this key."
                             return
                         }
-                        let .Some(next) = rearrange(mut s, .None, config_text, at.config) else { return }
+                        let .Some(next) = rearrange(mut s, s.editor.profile, s.editor.key, .None, config_text, at.config) else { return }
                         config_text = next
                         use_config(mut s, config_text, s.profile_name(), at)
                         s.panel = .Plugins
@@ -419,7 +453,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
 
 pub fn main() -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc } {
     let args = std.os.args()
-    if args.len() == 2 && args[0] == "--plugin" { return blooddeck.bundled.run(args[1]) }
+    if args.len() == 2 && args[0] == "--plugin" { return provide { blooddeck.hotkey.Uinput } { blooddeck.bundled.run(args[1]) } }
     provide { ui.WindowHost, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv } {
         try { run(std.os.args().contains("--hidden"))? } catch {
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("io error: $path: $kind")

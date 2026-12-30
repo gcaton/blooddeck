@@ -1,0 +1,299 @@
+/// The plugin that plays keystrokes and mouse clicks, and how to write them down. Steps are separated
+/// by commas: `ctrl+c, 300ms, "hello", enter, click, scrolldown`.
+namespace blooddeck.macros
+
+const MILLI: u64 = 1000000
+/// Between two events, so that programs keep up.
+const BEAT: u64 = 8
+/// Between two rounds when a key repeats its steps.
+const REST: u64 = 50
+/// A shorter pause than this while recording is just typing.
+const PAUSE: u64 = 300
+const LONGEST: u64 = 60000
+const EV_KEY: u16 = 1
+const EV_REL: u16 = 2
+const REL_WHEEL: u16 = 8
+
+/// Why steps can't be played.
+@derive(Show)
+pub struct Bad { reason: str }
+
+/// One input event, and how many milliseconds to wait before it.
+@derive(Copy, Eq, Show)
+pub struct Stroke {
+    wait: u64
+    kind: u16
+    code: u16
+    value: u32
+}
+
+fn split(steps: str) -> Vec<str> fails { Bad } {
+    let out: Vec<str> = []
+    let word = ""
+    let quoted = false
+    for i in 0..steps.len() {
+        let b = steps.byte(i)
+        if b == '"' { quoted = !quoted }
+        if b == ',' && !quoted {
+            out.push(word.trim().clone())
+            word = ""
+        } else { word.push(steps[i..i + 1]) }
+    }
+    if quoted { fail Bad { reason: "a \" is missing" } }
+    out.push(word.trim().clone())
+    out.retain { w => !w.is_empty() }
+    out
+}
+
+/// What to play for some steps. `fast` leaves out the waits.
+pub fn parse(steps: str, fast: bool) -> Vec<Stroke> fails { Bad } {
+    for b in std.bytes.of_str(steps) {
+        if b > 126 { fail Bad { reason: "only letters and signs on a US keyboard can be typed" } }
+    }
+    let out: Vec<Stroke> = []
+    let wait: u64 = 0
+    for word in split(steps)? {
+        if word.ends_with("ms") {
+            let time = std.num.parse_u64(word[0..word.len() - 2].trim()) catch {
+                std.Malformed { .. } => fail Bad { reason: "unknown step: $word" }
+                std.Overflow { .. } => fail Bad { reason: "that wait is too long: $word" }
+            }
+            if time > LONGEST { fail Bad { reason: "that wait is too long: $word" } }
+            if !fast { wait += time }
+            continue
+        }
+        let from = out.len()
+        if word.starts_with("\"") {
+            if !word.ends_with("\"") || word.len() < 2 { fail Bad { reason: "unknown step: $word" } }
+            for i in 1..word.len() - 1 {
+                let .Some(key) = blooddeck.hotkey.typed(word.byte(i)) else { fail Bad { reason: "can't type ${word[i..i + 1]}" } }
+                push_keys(mut out, if key.1 { [blooddeck.hotkey.SHIFT, key.0] } else { [key.0] })
+            }
+        } else if button(word) is .Some(code) {
+            push_keys(mut out, [code])
+        } else if word == "scrollup" || word == "scrolldown" {
+            out.push(Stroke { wait: BEAT, kind: EV_REL, code: REL_WHEEL, value: if word == "scrollup" { 1 } else { std.u32.MAX } })
+        } else {
+            let .Some(codes) = blooddeck.hotkey.codes(word) else { fail Bad { reason: "unknown step: $word" } }
+            push_keys(mut out, codes)
+        }
+        if from < out.len() { out[from] = Stroke { wait: out[from].wait + wait, kind: out[from].kind, code: out[from].code, value: out[from].value } }
+        wait = 0
+    }
+    out
+}
+
+fn button(word: str) -> Option<u16> {
+    match word {
+        "click" => .Some(272)
+        "rightclick" => .Some(273)
+        "middleclick" => .Some(274)
+        _ => .None
+    }
+}
+
+/// Presses the keys in order, then lets them go in reverse.
+fn push_keys(mut out: Vec<Stroke>, codes: Vec<u16>) {
+    for c in codes {
+        out.push(Stroke { wait: BEAT, kind: EV_KEY, code: c, value: 1 })
+    }
+    for i in 0..codes.len() {
+        out.push(Stroke { wait: BEAT, kind: EV_KEY, code: codes[codes.len() - 1 - i], value: 0 })
+    }
+}
+
+/// Steps while they are recorded in the window.
+pub struct Recorder {
+    steps: Vec<str> = []
+    last: u64 = 0
+}
+
+/// Adds a step that happened at `now`, in nanoseconds, after the pause before it if that was long.
+fn Recorder.pause(mut r: Recorder, now: u64) -> bool {
+    let gap = if r.last == 0 || now < r.last { 0 } else { (now - r.last) / MILLI }
+    r.last = now
+    if gap < PAUSE { return false }
+    r.steps.push("${std.num.min(gap / 10 * 10, LONGEST)}ms")
+    true
+}
+
+pub fn Recorder.add(mut r: Recorder, step: str, now: u64) {
+    let _ = r.pause(now)
+    r.steps.push(step.clone())
+}
+
+/// Adds typed text, to the end of what was typed just before.
+pub fn Recorder.type_text(mut r: Recorder, text: str, now: u64) {
+    let paused = r.pause(now)
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '"' {
+            r.steps.push("shift+apostrophe")
+            continue
+        }
+        // Nothing else can be played.
+        if blooddeck.hotkey.typed(c).is_none() { continue }
+        let at = r.steps.len()
+        if at > 0 && !(paused && i == 0) && r.steps[at - 1].starts_with("\"") {
+            let before = r.steps[at - 1][0..r.steps[at - 1].len() - 1].clone()
+            r.steps[at - 1] = "$before${text[i..i + 1]}\""
+        } else { r.steps.push("\"${text[i..i + 1]}\"") }
+    }
+}
+
+pub fn Recorder.text(r: Recorder) -> str { std.text.join(r.steps, ", ") }
+
+/// The step for a key that isn't text, or `.None` for one that has no name here.
+pub fn key_step(key: ui.KeyIn, mods: ui.Mods) -> Option<str> {
+    let name = match key {
+        .Tab => "tab"
+        .Enter => "enter"
+        .Escape => "esc"
+        .Backspace => "backspace"
+        .Space => "space"
+        .Insert => "insert"
+        .Delete => "delete"
+        .Home => "home"
+        .End => "end"
+        .PageUp => "pageup"
+        .PageDown => "pagedown"
+        .Left => "left"
+        .Right => "right"
+        .Up => "up"
+        .Down => "down"
+        .F { n } => "f$n"
+        .Char { ch } => {
+            if ch > 126 { return .None }
+            let .Some(found) = blooddeck.hotkey.typed(ch.to_u8()) else { return .None }
+            blooddeck.hotkey.name_of(found.0)
+        }
+        .Hotkey { .. } => return .None
+    }
+    let held: Vec<str> = []
+    // On Linux pkg/ui reports Ctrl as `cmd`, the main modifier, and Super as `ctrl`.
+    if mods.cmd { held.push("ctrl") }
+    if mods.ctrl { held.push("super") }
+    if mods.opt { held.push("alt") }
+    if mods.shift { held.push("shift") }
+    held.push(name)
+    .Some(std.text.join(held, "+"))
+}
+
+/// Steps being played for a key of the deck.
+struct Playing {
+    key: u64
+    strokes: Vec<Stroke>
+    next: u64 = 0
+    due: u64
+    again: bool
+    /// Keys and buttons that are down now.
+    down: Vec<u16> = []
+}
+
+fn Playing.release(mut p: Playing, raw: i32) needs { std.os.Libc } fails { std.os.Errno } {
+    for code in p.down {
+        blooddeck.hotkey.strike(raw, EV_KEY, code, 0)?
+    }
+    p.down = []
+}
+
+/// Plays what is due. Returns whether there is more to come.
+fn Playing.play(mut p: Playing, raw: i32, now: u64) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    while p.next < p.strokes.len() && p.due <= now {
+        let s = p.strokes[p.next]
+        blooddeck.hotkey.strike(raw, s.kind, s.code, s.value)?
+        if s.kind == EV_KEY {
+            p.down.retain { c => c != s.code }
+            if s.value == 1 { p.down.push(s.code) }
+        }
+        p.next += 1
+        if p.next == p.strokes.len() && p.again {
+            p.next = 0
+            p.due = now + REST * MILLI
+        }
+        if p.next < p.strokes.len() { p.due = std.num.max(p.due, now) + p.strokes[p.next].wait * MILLI }
+    }
+    p.next < p.strokes.len()
+}
+
+struct Shown {
+    key: u64
+    settings: std.json.Value
+}
+
+priv fn label(k: Shown, playing: bool, open: bool) -> str {
+    if !open { return "No access" }
+    if blooddeck.measuring.text(k.settings, "steps").trim().is_empty() { return "No steps" }
+    if playing { "Playing" } else { "Macro" }
+}
+
+/// Runs the plugin until the app closes the connection.
+pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, blooddeck.hotkey.Uinput } fails { std.sys.IoError, std.os.Errno } {
+    let fd = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.hello("macro")))?
+    // Closing it, however this ends, lets go of every key.
+    let raw = blooddeck.hotkey.open(true) catch {
+        std.sys.IoError { .. } => -1
+        std.os.Errno { .. } => -1
+    }
+    let peer = blooddeck.plugins.Peer { fd: 0 }
+    let keys: Vec<Shown> = []
+    let playing: Vec<Playing> = []
+    loop {
+        let now = std.sys.Clock.now()
+        let left: Vec<Playing> = []
+        for p in mut playing {
+            if p.play(raw, now)? { left.push(p.clone()) } else { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(p.key, "Macro")))? }
+        }
+        playing = move left
+        let wait: u64 = 1000
+        for p in playing {
+            wait = std.num.min(wait, if p.due > now { (p.due - now) / MILLI + 1 } else { 0 })
+        }
+        let batch = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
+        if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), wait.to_i32())? == 0 { continue }
+        let chunk = std.bytes.Bytes.new()
+        if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
+        for m in peer.receive(chunk.view_of()) {
+            if m.event == "appear" {
+                // Another profile, or other steps: nothing may keep running unseen.
+                for p in mut playing {
+                    p.release(raw)?
+                }
+                playing = []
+                keys = [Shown { key: k.key, settings: k.settings.clone() } for k in m.keys]
+                for k in keys {
+                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}macro")))?
+                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, label(k, false, raw >= 0))))?
+                }
+            }
+            for k in keys {
+                if k.key != m.key || raw < 0 { continue }
+                let repeat = blooddeck.measuring.text(k.settings, "repeat")
+                let busy = false
+                for p in playing {
+                    if p.key == k.key { busy = true }
+                }
+                if (m.event == "key_down" && busy) || (m.event == "key_up" && busy && repeat == "hold") {
+                    for p in mut playing {
+                        if p.key == k.key { p.release(raw)? }
+                    }
+                    playing.retain { p => p.key != k.key }
+                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, "Macro")))?
+                } else if m.event == "key_down" {
+                    let strokes = parse(blooddeck.measuring.text(k.settings, "steps"), blooddeck.measuring.text(k.settings, "speed") == "fast") catch {
+                        Bad { reason } => {
+                            std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, reason)))?
+                            continue
+                        }
+                    }
+                    if strokes.is_empty() { continue }
+                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, "Playing")))?
+                    let due = std.sys.Clock.now() + strokes[0].wait * MILLI
+                    playing.push(Playing { key: k.key, strokes: move strokes, due, again: !repeat.is_empty() })
+                }
+            }
+        }
+    }
+}

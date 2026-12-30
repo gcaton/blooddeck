@@ -49,7 +49,7 @@ with Session() as s:
     w.clear()
     w.type("5")
     w.in_side(*SAVE)
-    s.check("its number is saved", until(lambda: s.entry(6)["settings"] == {"step": 5}), s.entry(6))
+    s.check("its number is saved", until(lambda: s.entry(6)["settings"]["step"] == 5), s.entry(6))
     time.sleep(0.3)
     deck.tap(6)
     deck.tap(6)
