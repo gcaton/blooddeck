@@ -1,0 +1,30 @@
+/// Key pictures drawn in code.
+namespace blooddeck.art
+
+/// A 72x72 blood drop on a dark key, as a JPEG turned 180 degrees the way the MK.2 expects.
+pub fn drop_jpeg(lit: bool) -> Vec<u8> fails { image.Error } {
+    let n: i64 = blooddeck.protocol.KEY_SIZE.to_i64()
+    let pixels: Vec<u8> = []
+    for row in 0..n {
+        for col in 0..n {
+            let inside = in_drop(n - 1 - col, n - 1 - row)
+            let red: u8 = if inside { if lit { 255 } else { 170 } } else if lit { 70 } else { 18 }
+            let rest: u8 = if inside { if lit { 60 } else { 10 } } else { 18 }
+            pixels.push(red)
+            pixels.push(rest)
+            pixels.push(rest)
+            pixels.push(255)
+        }
+    }
+    let size = blooddeck.protocol.KEY_SIZE
+    image.jpeg_encode(image.Image { w: size, h: size, pixels: pixels }, 90)?
+}
+
+/// A circle centred at (36, 44) with a tip reaching up to y = 10.
+pub fn in_drop(x: i64, y: i64) -> bool {
+    let dx = x - 36
+    let dy = y - 44
+    if dx * dx + dy * dy <= 324 { return true }
+    let half = (y - 10) / 2
+    y >= 10 && y < 44 && dx <= half && -dx <= half
+}

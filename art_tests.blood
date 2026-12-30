@@ -1,0 +1,14 @@
+namespace blooddeck.art
+
+test "drop points up" {
+    assert in_drop(36, 12)
+    assert !in_drop(20, 12)
+    assert in_drop(36, 60)
+    assert !in_drop(36, 66)
+}
+
+test "encodes a JPEG" {
+    let jpeg = drop_jpeg(false)?
+    assert jpeg[0] == 255
+    assert jpeg[1] == 216
+}

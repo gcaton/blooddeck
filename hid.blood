@@ -1,0 +1,54 @@
+/// Linux hidraw access, using only the C calls `std` already declares.
+namespace blooddeck.hid
+
+/// `_IOC(READ|WRITE, 'H', nr, 32)`: HIDIOCSFEATURE is nr 6, HIDIOCGFEATURE nr 7.
+const SET_FEATURE_32: u64 = 0xC0204806
+const GET_FEATURE_32: u64 = 0xC0204807
+
+/// The `/dev/hidraw*` path of the first MK.2 found, if any.
+pub fn find_mk2() -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for entry in std.sys.Fs.list("/sys/class/hidraw")? {
+        let uevent = std.sys.Fs.read_text("/sys/class/hidraw/${entry.name}/device/uevent")?
+        if blooddeck.protocol.is_mk2_uevent(uevent) {
+            return .Some("/dev/${entry.name}")
+        }
+    }
+    .None
+}
+
+pub fn set_brightness(fd: std.os.Fd, percent: u8) needs { std.os.Libc } fails { std.os.Errno } {
+    let report = blooddeck.protocol.brightness_report(percent)
+    let value = std.os.SockValue { bytes: [0; 128] }
+    for i in 0..report.len() {
+        value.bytes[i] = report[i]
+    }
+    let _ = std.os.Libc.ioctl(fd.borrow().raw_fd(), SET_FEATURE_32, mut value)?
+}
+
+/// The firmware version (feature report 5).
+pub fn firmware(fd: std.os.Fd) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    let value = std.os.SockValue { bytes: [0; 128] }
+    value.bytes[0] = 5
+    let _ = std.os.Libc.ioctl(fd.borrow().raw_fd(), GET_FEATURE_32, mut value)?
+    let text = ""
+    for i in 6..blooddeck.protocol.FEATURE_REPORT_LEN {
+        let b = value.bytes[i]
+        if b >= 32 && b < 127 { text.push(std.text.from_utf8([b]) ?? "") }
+    }
+    text
+}
+
+pub fn draw(fd: std.os.Fd, key: u8, jpeg: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    for report in blooddeck.protocol.image_reports(key, jpeg) {
+        let _ = std.os.Libc.write(fd.borrow().raw_fd(), report)?
+    }
+}
+
+/// Waits up to `timeout_ms` for key states; `.None` on timeout or a non-key report.
+pub fn read_keys(fd: std.os.Fd, timeout_ms: i32) -> Option<Vec<bool>> needs { std.os.Libc } fails { std.os.Errno } {
+    let batch = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
+    if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), timeout_ms)? == 0 { return .None }
+    let buf: Vec<u8> = Vec.filled(blooddeck.protocol.INPUT_REPORT_LEN, 0u8)
+    let n = fd.read(mut buf)?
+    blooddeck.protocol.key_states(buf.view_of()[0..n])
+}

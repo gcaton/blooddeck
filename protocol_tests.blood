@@ -1,0 +1,59 @@
+namespace blooddeck.protocol
+
+test "recognises only the MK.2" {
+    assert is_mk2_uevent("HID_ID=0003:00000FD9:00000080\n")
+    assert !is_mk2_uevent("HID_ID=0003:00000FD9:0000006C\n")
+    assert !is_mk2_uevent("HID_ID=0003:0000046D:00000080\n")
+}
+
+test "brightness report is capped" {
+    let r = brightness_report(200)
+    assert r.len() == 32
+    assert r[0] == 3
+    assert r[1] == 8
+    assert r[2] == 100
+}
+
+test "image spans pages and marks the last" {
+    let jpeg: Vec<u8> = Vec.filled(1017, 9u8)
+    let r = image_reports(4, jpeg)
+    assert r.len() == 2
+    assert r[0].len() == 1024
+    assert r[0][2] == 4
+    assert r[0][3] == 0
+    assert r[0][4] == 248
+    assert r[0][5] == 3
+    assert r[0][8] == 9
+    assert r[1][3] == 1
+    assert r[1][4] == 1
+    assert r[1][6] == 1
+    assert r[1][8] == 9
+    assert r[1][9] == 0
+}
+
+test "exact page is also the last page" {
+    let jpeg: Vec<u8> = Vec.filled(1016, 9u8)
+    let r = image_reports(0, jpeg)
+    assert r.len() == 1
+    assert r[0][3] == 1
+}
+
+test "decodes key states" {
+    let report: Vec<u8> = Vec.filled(512, 0u8)
+    report[0] = 1
+    report[4] = 1
+    report[18] = 1
+    let .Some(keys) = key_states(report) else { assert false
+        return }
+    assert keys.len() == 15
+    assert keys[0]
+    assert !keys[1]
+    assert keys[14]
+}
+
+test "rejects short and foreign reports" {
+    let short: Vec<u8> = Vec.filled(8, 1u8)
+    assert key_states(short).is_none()
+    let other: Vec<u8> = Vec.filled(512, 0u8)
+    assert key_states(other).is_none()
+}

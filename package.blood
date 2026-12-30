@@ -1,0 +1,8 @@
+Package {
+    name: "blooddeck"
+    version: "0.1.0"
+    entry: "blooddeck.main"
+    toolchain: "0.0.26"
+    deps: [Dep { name: "image", source: .Blood, caps: [] }]
+    ffi: Ffi {}
+}
