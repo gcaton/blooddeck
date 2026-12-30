@@ -293,12 +293,64 @@ enum Way {
     Remove
 }
 
+/// An import starts a new deck. Do not let pending changes from one deck follow the other.
+fn flush_deck(mut s: blooddeck.state.State, mut text: str, path: str) -> bool needs { std.sys.Fs } {
+    if save_settings(mut s, text, path) is .Some(next) { text = next }
+    if save_brightness(mut s, text, path) is .Some(next) { text = next }
+    s.unsaved.is_empty() && !s.brightness_unsaved
+}
+
+fn restore_backup(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    if s.panel != .Settings || s.transfer.stage != .Preview { return }
+    if !flush_deck(mut s, mut text, at.config) {
+        s.transfer.error = "Save the current changes before importing."
+        return
+    }
+    let show = ""
+    let pictures = !s.transfer.report.staged.is_empty()
+    let next = save(s.config_error, text, at.config) { _ =>
+        let c = blooddeck.config.parse_explained(s.transfer.report.text)?
+        show = c.profiles[c.start_index()].name.clone()
+        blooddeck.backup.install(s.transfer.folder, at.config_dir, s.transfer.report.staged)?
+        s.transfer.report.text.clone()
+    } catch {
+        blooddeck.config.Invalid { reason } => {
+            let clean = blooddeck.backup.rollback(s.transfer.folder, at.config_dir, s.transfer.report.staged)
+            clear_transfer(mut s)
+            s.transfer.error = if clean { reason } else { "$reason Some pictures remain in the icons folder." }
+            return
+        }
+    }
+    clear_transfer(mut s)
+    if next == text {
+        if pictures {
+            s.forget_drawn()
+            use_config(mut s, text, s.profile_name(), at)
+            s.transfer.note = "Restored missing pictures."
+        } else { s.transfer.note = "This configuration is already in use." }
+        return
+    }
+    let home = s.profile_name()
+    s.remember(text, "")
+    s.history[s.history.len() - 1].restore_profile = .Some(move home)
+    s.bindings.clear()
+    s.chosen = .None
+    s.forget_drawn()
+    text = next
+    use_config(mut s, text, show, at)
+    s.transfer.note = "Configuration imported. Undo restores the previous deck."
+}
+
 /// Takes back the last change the user made in the window.
 fn undo(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     // What was just typed counts too, unless it can't be used.
     if (s.panel == .EditKey || s.panel == .PickIcon) && s.editor.is_changed() { let _ = save_form(mut s, mut text, "", at) }
     s.recorder = .None
     s.typed = 0
+    if !s.history.is_empty() && s.history[s.history.len() - 1].restore_profile.is_some() && !flush_deck(mut s, mut text, at.config) {
+        s.status = "Undo needs to save the current changes first."
+        return
+    }
     let before = s.history.pop() catch { NotFound { .. } => return }
     s.history_field = ""
     let next = save(s.config_error, text, at.config) { _ => before.text.clone() } catch {
@@ -310,7 +362,12 @@ fn undo(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys
     }
     s.bindings = before.bindings.clone()
     text = next
-    use_config(mut s, text, s.profile_name(), at)
+    if before.restore_profile is .Some(profile) {
+        s.show_profile(s.profile)
+        s.forget_drawn()
+        use_config(mut s, text, profile, at)
+        s.transfer.note = "Restored the previous configuration."
+    } else { use_config(mut s, text, s.profile_name(), at) }
     refresh(mut s)
 }
 
@@ -398,8 +455,11 @@ fn save_brightness(mut s: blooddeck.state.State, text: str, config_path: str) ->
             return .None
         }
     }
-    for old in mut s.history {
-        old.text = with_brightness(old.text, s.config.brightness) ?? old.text.clone()
+    let i = s.history.len()
+    while i > 0 {
+        i -= 1
+        if s.history[i].restore_profile.is_some() { break }
+        s.history[i].text = with_brightness(s.history[i].text, s.config.brightness) ?? s.history[i].text.clone()
     }
     s.brightness_unsaved = false
     .Some(next)

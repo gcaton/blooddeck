@@ -8,6 +8,9 @@ pub struct Config {
     @std.Json(default: true) plugins: Vec<PluginSpec>
     /// The deck's brightness in percent. Left as it is if not given.
     @std.Json(default: true, omit_empty: true) brightness: Option<u64>
+    /// Empty follows the first profile, even if the profiles are rearranged.
+    @std.Json(omit_empty: true) startup_profile: str = ""
+    @std.Json(omit_empty: true) quit_on_close: Option<bool> = .None
 }
 
 @derive(std.Json)
@@ -96,6 +99,7 @@ pub const EXAMPLE: str = """
 pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
     let c = std.json.decode<Config>(text)?
     if c.profiles.is_empty() { fail Invalid { reason: "there are no profiles" } }
+    if !c.startup_profile.is_empty() { let _ = c.find_profile(c.startup_profile)? }
     for profile in c.profiles {
         let seen: Set<u64> = Set.new()
         for k in profile.keys {
@@ -293,6 +297,12 @@ fn Config.find_profile(c: Config, name: str) -> u64 fails { Invalid } {
     fail Invalid { reason: "the profile $name no longer exists" }
 }
 
+/// The profile to show on launch or when restoring a backup.
+pub fn Config.start_index(c: Config) -> u64 {
+    if c.startup_profile.is_empty() { return 0 }
+    c.find_profile(c.startup_profile) ?? 0
+}
+
 fn Config.check_new_name(c: Config, name: str) fails { Invalid } {
     if name.is_empty() { fail Invalid { reason: "Type a name." } }
     for p in c.profiles {
@@ -313,6 +323,7 @@ pub fn Config.rename_profile(mut c: Config, old: str, name: str) fails { Invalid
     if name == old { fail Invalid { reason: "Type a new name first." } }
     c.check_new_name(name)?
     c.profiles[place].name = name.clone()
+    if c.startup_profile == old && !old.is_empty() { c.startup_profile = name.clone() }
     c.retarget { step => if step.profile == old { Step { profile: name.clone(), key: step.key } } else { step.clone() } }
     for p in mut c.profiles {
         for k in mut p.keys {
@@ -332,6 +343,7 @@ pub fn Config.delete_profile(mut c: Config, name: str) fails { Invalid } {
         }
     }
     c.profiles.retain { p => p.name != name }
+    if c.startup_profile == name { c.startup_profile = "" }
 }
 
 /// Like `parse`, with bad JSON put into words too.

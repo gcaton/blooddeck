@@ -1,0 +1,97 @@
+/// The desktop's file chooser, on the same session bus as the tray. The selected file may be
+/// exposed through the documents portal, so this also works inside a Flatpak.
+namespace blooddeck.tray
+
+pub struct Chooser {
+    serial: u32 = 0
+    sender: str = ""
+    handle: str = ""
+}
+
+pub fn Tray.choose(mut t: Tray, exporting: bool) -> bool needs { std.os.Libc } {
+    if t.fd < 0 { return false }
+    t.serial += 1
+    let body = blooddeck.dbus.Writer {}
+    body.text("")
+    body.text(if exporting { "Export blooddeck configuration" } else { "Import blooddeck configuration" })
+    body.array(8) { mut w =>
+        w.entry_text("handle_token", "s", "blooddeck_${t.serial}")
+        if exporting { w.entry_text("current_name", "s", "blooddeck.json") }
+    }
+    let head = blooddeck.dbus.Head {
+        kind: blooddeck.dbus.CALL, serial: t.serial, destination: "org.freedesktop.portal.Desktop"
+        path: "/org/freedesktop/portal/desktop", interface: "org.freedesktop.portal.FileChooser"
+        member: if exporting { "SaveFile" } else { "OpenFile" }, signature: "ssa{sv}"
+    }
+    t.write(blooddeck.dbus.encode(head, body)) catch { std.os.Errno { .. } => return false }
+    t.chooser = Chooser { serial: t.serial }
+    true
+}
+
+/// Close an outstanding desktop dialog when the user cancels in the panel or leaves Settings.
+pub fn Tray.dismiss_chooser(mut t: Tray) needs { std.os.Libc } {
+    let c = t.chooser
+    if t.fd < 0 || c.serial == 0 || c.handle.is_empty() { return }
+    t.serial += 1
+    let head = blooddeck.dbus.Head {
+        kind: blooddeck.dbus.CALL, serial: t.serial, destination: c.sender.clone(), path: c.handle.clone()
+        interface: "org.freedesktop.portal.Request", member: "Close"
+    }
+    t.write(blooddeck.dbus.encode(head, blooddeck.dbus.Writer {})) catch { std.os.Errno { .. } => return }
+}
+
+/// Ignore stale dialogs and signals from anyone except the portal that returned this handle.
+fn Chooser.receive(mut c: Chooser, m: blooddeck.dbus.Message) -> Option<Event> {
+    if c.serial == 0 { return .None }
+    if m.reply_to == c.serial && c.handle.is_empty() {
+        if m.kind == blooddeck.dbus.REPLY && !m.sender.is_empty() {
+            if (try blooddeck.dbus.text_at(m.body, 0)) is .Ok(reply) {
+                if reply.0.starts_with("/org/freedesktop/portal/desktop/request/") {
+                    c.sender = m.sender.clone()
+                    c.handle = reply.0.clone()
+                    return .None
+                }
+            }
+        }
+        c.serial = 0
+        return .Some(.NoChooser)
+    }
+    if m.kind != 4 || m.interface != "org.freedesktop.portal.Request" || m.member != "Response" { return .None }
+    if c.handle.is_empty() || c.handle != m.path || c.sender != m.sender { return .None }
+    c.serial = 0
+    .Some(file_response(m.body) ?? .NoChooser)
+}
+
+/// A Response is a status followed by a dictionary of variants. Only a single local file is useful.
+fn file_response(b: [u8]) -> Event fails { std.Malformed } {
+    let code = blooddeck.dbus.u32_at(b, 0)?
+    if code == 1 { return .Picked { path: "" } }
+    if code != 0 || blooddeck.dbus.u32_at(b, 4)?.to_u64() + 8 != b.len() { return .NoChooser }
+    let at: u64 = 8
+    while at < b.len() {
+        let (name, pos) = blooddeck.dbus.text_at(b, (at + 7) / 8 * 8)?
+        if pos >= b.len() { return .NoChooser }
+        let end = pos + 1 + b[pos].to_u64()
+        if end >= b.len() { return .NoChooser }
+        let sig = std.text.from_utf8_slice(b[pos + 1..end])?
+        at = (end + 4) / 4 * 4
+        if name == "uris" && sig == "as" {
+            let len = blooddeck.dbus.u32_at(b, at)?.to_u64()
+            let (uri, next) = blooddeck.dbus.text_at(b, at + 4)?
+            if next != at + 4 + len || !uri.starts_with("file:///") || uri.contains("?") || uri.contains("#") { return .NoChooser }
+            let path = ""
+            std.enc.push_percent_decode(mut path, uri[7..uri.len()])?
+            if path.contains("\0") { return .NoChooser }
+            return .Picked { path: move path }
+        }
+        // Other optional responses, when present, need not follow the URI.
+        if sig == "(sa(us))" {
+            let (_, after) = blooddeck.dbus.text_at(b, (at + 7) / 8 * 8)?
+            at = (after + 3) / 4 * 4
+        }
+        if sig == "b" { at += 4 } else if sig == "a(ss)" || sig == "(sa(us))" {
+            at = (at + 11) / 8 * 8 + blooddeck.dbus.u32_at(b, at)?.to_u64()
+        } else { return .NoChooser }
+    }
+    .NoChooser
+}

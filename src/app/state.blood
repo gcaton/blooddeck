@@ -65,6 +65,28 @@ pub struct Drag {
     stuck: bool = false
 }
 
+@derive(Copy, Eq)
+pub enum Stage {
+    Idle
+    Choosing
+    Manual
+    Selected
+    Working
+    Preview
+}
+
+/// One transfer in Settings, from choosing a file through confirming an import.
+pub struct Transfer {
+    stage: Stage = .Idle
+    exporting: bool = false
+    path: ui.TextField = ui.TextField {}
+    folder: str = ""
+    pid: i32 = 0
+    report: blooddeck.backup.Report = blooddeck.backup.Report {}
+    note: str = ""
+    error: str = ""
+}
+
 pub struct State {
     config: blooddeck.config.Config
     profile: u64 = 0
@@ -92,6 +114,7 @@ pub struct State {
     at_login: bool = false
     sandboxed: bool = false
     settings_error: str = ""
+    transfer: Transfer = Transfer {}
     /// The key that was clicked, on the profile that is showing.
     chosen: Option<u64> = .None
     /// The looks to pick from for the key in the form, and the amounts to draw them with.
@@ -164,7 +187,7 @@ pub struct State {
 pub fn State.new(move config: blooddeck.config.Config) -> State {
     let s = State { config: move config, held: Vec.filled(blooddeck.devices.MOST_KEYS, false), labels: [] }
     s.bind_keys()
-    s.show_profile(0)
+    s.show_profile(s.config.start_index())
     s
 }
 
@@ -315,20 +338,20 @@ pub fn State.reading(s: State, key: u64) -> Option<blooddeck.meters.Reading> {
 }
 
 /// A plugin can supply choices only for its own form, including one that is already open.
-pub fn State.set_devices(mut s: State, name: str, devices: Vec<blooddeck.plugins.Device>) {
+pub fn State.set_devices(mut s: State, name: str, option: str, devices: Vec<blooddeck.plugins.Device>) {
     let .Some(entry) = blooddeck.catalog.meant(s.config, name) else { return }
     let found = blooddeck.catalog.Found {
-        source: name.clone()
-        picks: [blooddeck.catalog.Pick { value: std.json.encode(d.id), title: d.title.clone() } for d in devices]
+        source: name.clone(), option: option.clone()
+        picks: [blooddeck.catalog.Pick { value: std.json.encode(d.id), title: d.title.clone(), supports: [std.json.encode(choice) for choice in d.supports] } for d in devices]
     }
     let used = false
     for setting in entry.options {
-        if setting.source != name { continue }
+        if setting.source != name || (!option.is_empty() && setting.name != option) { continue }
         used = true
         if s.editor.plugin == name { s.editor.update_found(setting, found) }
     }
     if !used { return }
-    s.discovered.retain { f => f.source != name }
+    s.discovered.retain { f => f.source != name || f.option != option }
     s.discovered.push(move found)
 }
 

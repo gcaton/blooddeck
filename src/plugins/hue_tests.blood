@@ -1,0 +1,176 @@
+namespace blooddeck.hue
+
+const DESK: str = "11111111-2222-3333-4444-555555555555"
+const OFFICE: str = "00000000-0000-0000-0000-111111111111"
+
+fn json(raw: str) -> std.json.Value fails { std.json.Bad } { std.json.Value.parse(raw)? }
+
+fn lamp(options: str) -> std.json.Value fails { std.json.Bad } {
+    json("{\"light\":\"$DESK\",$options}")?
+}
+
+test "Hue pairs only with a local address and a usable credential" {
+    assert valid_address("192.168.2.3") && valid_address("10.2.30.1") && valid_address("172.16.0.1")
+    for address in ["", "0.0.0.0", "10.0.0.1/api", "http://1.2.3.4", "172.32.0.1", "10.0.0.1:123", "-I", "127.1", "8.8.8.8"] {
+        assert !valid_address(address)
+    }
+    let ad = "=;eth0;IPv4;Philips;_hue._tcp;local;hue.local;10.1.2.3;443;"
+    assert addresses("$ad\n$ad\n${ad.replace("_hue", "_elg").replace("10.1.2.3", "10.2.3.4")}") == ["10.1.2.3"]
+    let id = "001788fffe030405"
+    assert paired("10.0.0.1", "$id\n[{\"error\":{\"type\":101}}]").1 == "button"
+    let ok = "$id\n[{\"success\":{\"username\":\"test-secret\"}}]"
+    assert paired("10.0.0.1", ok).0.valid()
+    assert !paired("10.0.0.1", ok.replace("test-secret", "no\\nheader")).0.valid()
+    assert !paired("10.0.0.1", "untrusted").0.valid()
+    assert !paired("10.0.0.1", ok.replace(id, "host")).0.valid()
+    assert result("{\"errors\":[{}],\"data\":[{\"rid\":\"$DESK\"}]}") == .Null
+}
+
+test "Hue never constructs a request from a bad target or unsupported action" {
+    let r = Resource { id: DESK, kind: "light", on: .Some(false) }
+    for raw in [
+        "\"action\":\"unknown\"", "\"action\":null", "\"action\":\"brightness\",\"brightness\":0"
+        "\"action\":\"dimmer\",\"step\":101", "\"action\":\"temperature\",\"kelvin\":1999"
+        "\"action\":\"color\",\"rgb\":\"#000000\"", "\"action\":\"color\",\"rgb\":\"#00ee\""
+    ] {
+        assert !problem(lamp(raw)?).is_empty() && r.change(lamp(raw)?).is_empty()
+    }
+    for raw in ["{}", "{\"light\":\"../../bad\"}", "{\"kind\":\"sensor\",\"sensor\":\"$DESK\"}", "{\"kind\":\"device\",\"device\":\"$DESK\"}"] {
+        assert !controllable(json(raw)?) && r.change(json(raw)?).is_empty()
+    }
+    assert r.change(lamp("\"action\":\"brightness\"")?).is_empty()
+    assert r.change(lamp("\"action\":\"color\",\"rgb\":\"#2244aa\"")?).is_empty()
+    assert r.change(lamp("\"action\":\"toggle\"")?) == "{\"on\":{\"on\":true}}"
+    r.on = .Some(true)
+    assert r.change(lamp("\"action\":\"toggle\"")?) == "{\"on\":{\"on\":false}}"
+    r.on = .None
+    assert r.change(lamp("\"action\":\"toggle\"")?).is_empty()
+}
+
+test "Hue v2 actions use native dimming, white, colour and scene recall" {
+    let r = Resource { id: DESK, kind: "light", on: .Some(true), brightness: .Some(50), white: true, color: true }
+    assert r.change(lamp("\"action\":\"dimmer\",\"step\":4")?) == "{\"dimming_delta\":{\"action\":\"down\",\"brightness_delta\":4}}"
+    assert r.change(lamp("\"action\":\"temperature\",\"kelvin\":4000")?) == "{\"on\":{\"on\":true},\"color_temperature\":{\"mirek\":250}}"
+    assert r.change(lamp("\"action\":\"brightness\",\"brightness\":75")?) == "{\"on\":{\"on\":true},\"dimming\":{\"brightness\":75}}"
+    let red = r.change(lamp("\"action\":\"color\",\"rgb\":\"#ff0000\"")?)
+    assert json(red)?.is_object() && red.contains("0.7006") && red.contains("0.2993")
+    let scene = Resource { id: DESK, kind: "scene" }
+    assert scene.change(json("{\"kind\":\"scene\",\"scene\":\"$DESK\"}")?) == "{\"recall\":{\"action\":\"active\"}}"
+}
+
+test "Hue snapshot and partial events keep rooms, plugs and scenes distinct" {
+    let h = Home {}
+    assert h.hear(json("""
+{"type":"snapshot","data":[
+{"id":"$OFFICE","type":"room","metadata":{"name":"Study"}},
+{"id":"$DESK","type":"grouped_light","owner":{"rid":"$OFFICE"},"on":{"on":false},"dimming":{"brightness":54.7}},
+{"id":"00000000-0000-0000-0000-222222222222","type":"scene","group":{"rid":"$OFFICE"},"metadata":{"name":"Focus"}},
+{"id":"00000000-0000-0000-0000-333333333333","type":"light","metadata":{"name":"Fan","archetype":"plug"},"on":{"on":true}}]}
+""")?)
+    let group = json("{\"kind\":\"grouped_light\",\"grouped_light\":\"$DESK\"}")?
+    assert h.choices("light")[0].title == "Plug · Fan"
+    assert h.choices("grouped_light")[0].title == "Room · Study"
+    assert h.choices("scene")[0].title == "Study · Focus"
+    assert h.reading(group).value == "Off"
+    assert h.hear(json("{\"type\":\"update\",\"data\":[{\"type\":\"grouped_light\",\"id\":\"$DESK\",\"on\":{\"on\":true}}]}")?)
+    assert h.reading(group).value == "55%"
+    assert h.hear(json("{\"type\":\"delete\",\"data\":[{\"id\":\"$DESK\"}]}")?)
+    assert h.reading(group).value == "Missing" && h.choices("grouped_light").is_empty()
+}
+
+test "Hue sensor joins motion, light, battery and temperature across partial events" {
+    let h = Home {}
+    assert h.hear(json("""
+{"type":"snapshot","data":[
+{"id":"$OFFICE","type":"device","metadata":{"name":"Hall"}},
+{"id":"$DESK","type":"motion","owner":{"rid":"$OFFICE"},"motion":{"motion":false,"motion_valid":true}},
+{"id":"00000000-0000-0000-0000-222222222222","type":"temperature","owner":{"rid":"$OFFICE"},"temperature":{"temperature_report":{"temperature":21.5}}},
+{"id":"00000000-0000-0000-0000-333333333333","type":"light_level","owner":{"rid":"$OFFICE"},"light":{"light_level":30001,"light_level_valid":true}},
+{"id":"00000000-0000-0000-0000-444444444444","type":"device_power","owner":{"rid":"$OFFICE"},"power_state":{"battery_level":49}}]}
+""")?)
+    let s = json("{\"kind\":\"sensor\",\"sensor\":\"$OFFICE\"}")?
+    assert h.choices("sensor") == [blooddeck.plugins.Device { id: OFFICE, title: "Hall", supports: ["summary", "motion", "temperature", "lux", "battery"] }]
+    let before = h.reading(s)
+    assert before.value == "Clear\n21.5°C  1000 lx" && before.percent == 0 && before.detail.contains("49%")
+    assert h.hear(json("{\"type\":\"update\",\"data\":[{\"type\":\"motion\",\"id\":\"$DESK\",\"motion\":{\"motion_report\":{\"motion\":true}}}]}")?)
+    let active = h.reading(s)
+    assert active.value == "Motion\n21.5°C  1000 lx" && active.percent == 100 && sensor_face(active) != sensor_face(before)
+    let _ = blooddeck.icons.picture("motion", sensor_face(active), "#ffffff")?
+    assert h.hear(json("""
+{"type":"update","data":[
+{"id":"00000000-0000-0000-0000-222222222222","type":"temperature","temperature":{"temperature":20,"temperature_valid":true}},
+{"id":"00000000-0000-0000-0000-333333333333","type":"light_level","light":{"light_level_report":{"light_level":20001}}}]}
+""")?)
+    assert h.reading(s).value == "Motion\n20.0°C  100 lx"
+    assert h.reading(json("{\"kind\":\"sensor\",\"sensor\":\"$OFFICE\",\"unit\":\"f\",\"shows\":\"temperature\"}")?).value == "68.0°F"
+    assert h.hear(json("{\"type\":\"update\",\"data\":[{\"type\":\"motion\",\"id\":\"$DESK\",\"enabled\":false}]}")?)
+    assert h.reading(s).percent == 0 && h.reading(s).value.starts_with("Disabled")
+    assert h.hear(json("{\"type\":\"update\",\"data\":[{\"type\":\"motion\",\"id\":\"$DESK\",\"enabled\":true}]}")?)
+    assert h.reading(s).percent == 0 && h.reading(s).value.starts_with("Unknown")
+    assert lux(0.0) == "0 lx" && lux(1.0) == "1.0 lx" && lux(99999.0).is_empty()
+}
+
+test "Hue sensor form keeps the selection across updates and never saves a bridge IP" {
+    let c = blooddeck.config.parse("{\"plugins\":[{\"name\":\"hue\"}],\"profiles\":[{\"name\":\"p\",\"keys\":[{\"key\":1,\"plugin\":\"hue\"}]}]}")?
+    let .Some(e) = blooddeck.editor.Editor.open(c, 0, 1, blooddeck.editor.Around {}) else { fail NotFound {} }
+    let s = blooddeck.state.State.new(move c)
+    s.editor = e.clone()
+    s.editor.app_id.value = "10.1.2.3"
+    assert !s.editor.is_changed()
+    s.set_devices("hue", "sensor", [blooddeck.plugins.Device { id: OFFICE, title: "Hall" }])
+    s.set_devices("hue", "light", [blooddeck.plugins.Device { id: DESK, title: "Lamp" }])
+    s.editor.choose(0, 3)
+    s.editor.choose(9, 1)
+    assert s.editor.looks().is_none() && !s.editor.matters(4) && !s.editor.matters(8)
+    s.set_devices("hue", "sensor", [])
+    assert s.editor.picked("sensor") == "\"$OFFICE\"" && s.editor.options[1].setting.picks.len() == 2
+    let next = s.editor.apply(blooddeck.config.format(s.config)?)?
+    assert next.contains(OFFICE) && !next.contains(DESK) && !next.contains("10.1.2.3")
+    let config = blooddeck.config.parse(next)?
+    assert !config.can_use(config.profiles[0].keys[0])
+}
+
+test "Hue contacts light on open, clear on close and stop showing stale state when unreachable" {
+    let h = Home {}
+    assert h.hear(json("""
+{"type":"snapshot","data":[
+{"id":"$OFFICE","type":"device","metadata":{"name":"Door"}},
+{"id":"$DESK","type":"contact","owner":{"rid":"$OFFICE"},"contact_report":{"state":"no_contact"}},
+{"id":"00000000-0000-0000-0000-222222222222","type":"zigbee_connectivity","owner":{"rid":"$OFFICE"},"status":"connected"}]}
+""")?)
+    let s = json("{\"kind\":\"sensor\",\"sensor\":\"$OFFICE\"}")?
+    assert h.reading(s).percent == 100 && h.reading(s).value == "Open"
+    assert h.choices("sensor")[0].supports == ["summary", "contact"]
+    h.lists_changed = false
+    assert h.hear(json("""
+{"type":"update","data":[{"id":"00000000-0000-0000-0000-222222222222","type":"zigbee_connectivity","status":"disconnected"}]}
+""")?)
+    assert !h.lists_changed && h.reading(s).percent == 0 && h.reading(s).value == "Offline"
+    assert h.hear(json("""
+{"type":"update","data":[
+{"id":"00000000-0000-0000-0000-222222222222","type":"zigbee_connectivity","status":"connected"},
+{"id":"$DESK","type":"contact","contact_report":{"state":"contact"}}]}
+""")?)
+    assert h.reading(s).percent == 0 && h.reading(s).value == "Closed"
+    assert h.hear(json("{\"type\":\"update\",\"data\":[{\"id\":\"$OFFICE\",\"type\":\"device\",\"metadata\":{\"name\":\"Garage\"}}]}")?)
+    assert h.lists_changed && h.choices("sensor")[0].title == "Garage"
+}
+
+test "Hue filters the editor for devices with only some actions and readings" {
+    let c = blooddeck.config.parse("{\"plugins\":[{\"name\":\"hue\"}],\"profiles\":[{\"name\":\"p\",\"keys\":[{\"key\":1,\"plugin\":\"hue\"}]}]}")?
+    let .Some(e) = blooddeck.editor.Editor.open(c, 0, 1, blooddeck.editor.Around {}) else { fail NotFound {} }
+    let s = blooddeck.state.State.new(move c)
+    s.editor = e.clone()
+    s.set_devices("hue", "sensor", [blooddeck.plugins.Device { id: OFFICE, title: "Door", supports: ["summary", "contact", "battery"] }])
+    s.set_devices("hue", "light", [blooddeck.plugins.Device { id: DESK, title: "Lamp", supports: ["toggle", "on", "off", "color"] }])
+    s.editor.choose(4, 5)
+    s.editor.choose(1, 1)
+    assert s.editor.picked("action") == "\"toggle\"" && s.editor.offered(4) == [0, 1, 2, 7]
+    s.editor.choose(0, 3)
+    s.editor.choose(9, 1)
+    assert s.editor.offered(10) == [0, 4, 5] && !s.editor.matters(11)
+    s.editor.choose(10, 5)
+    assert s.editor.picked("shows") == "\"contact\""
+    s.set_devices("hue", "sensor", [])
+    assert s.editor.picked("shows") == "\"contact\"" && s.editor.picked("sensor") == "\"$OFFICE\""
+}

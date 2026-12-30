@@ -1,0 +1,76 @@
+namespace blooddeck.backup
+
+const PICTURE: str = "<svg viewBox='0 0 32 32'><circle cx='16' cy='16' r='10' fill='red'/></svg>"
+
+fn refused(text: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let _ = preview(text, "/cfg/staging", "/cfg")?
+        false
+    } catch {
+        blooddeck.config.Invalid { .. } => true
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+test "a plain config is already a backup and keeps every key and plugin setting" {
+    provide { std.sys.MemFs } {
+        let text = """
+        {"profiles":[{"name":"desk","keys":[{"key":4,"plugin":"hue","settings":{"kind":"sensor","shows":"lux"}}]}],
+         "plugins":[{"name":"hue"}],"brightness":55,"quit_on_close":true,"startup_profile":"desk"}
+        """
+        let c = blooddeck.config.parse_explained(text)?
+        let result = Report {}
+        let copy = pack(c, "/cfg", mut result)?
+        assert copy == blooddeck.config.format(c)?
+        assert preview(text, "/staging", "/cfg")?.text == copy
+        assert result.included == 0 && result.skipped == 0
+        assert refused("{}")?
+        assert refused(text.replace("\"key\":4", "\"key\":1234"))?
+    }
+}
+
+test "a backup includes just referenced local pictures once and restores them under safe names" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/from/icons")?
+        std.sys.Fs.make_dir_all("/to/staging")?
+        std.sys.write_text("/from/icons/p.svg", PICTURE)?
+        std.sys.write_text("/from/other.svg", PICTURE)?
+        std.sys.write_text("/from/hue.json", "private key")?
+        std.sys.write_text("/private.svg", PICTURE)?
+        let c = blooddeck.config.parse_explained("""
+        {"profiles":[{"name":"one","keys":[{"key":0,"icon":"icons/p.svg"},{"key":1,"icon":"org.example"}]},
+        {"name":"two","keys":[{"key":0,"icon":"icons/p.svg"},{"key":1,"icon":"../private.svg"},{"key":2,"icon":"gone.png"}]}]}
+        """)?
+        let result = Report {}
+        let copy = pack(c, "/from", mut result)?
+        assert result.included == 1 && result.skipped == 2
+        assert !copy.contains("private key") && !copy.contains("other.svg")
+        let report = preview(copy, "/to/staging", "/to")?
+        assert report.staged.len() == 1 && report.included == 1 && report.skipped == 2
+        let restored = blooddeck.config.parse_explained(report.text)?
+        let file = restored.profiles[0].keys[0].icon.clone()
+        assert file.starts_with("icons/deck-") && file.ends_with(".svg")
+        assert restored.profiles[1].keys[0].icon == file
+        assert !std.sys.Fs.exists("/to/$file")?
+        assert std.sys.Fs.read_text("/to/staging/${report.staged[0]}")? == PICTURE
+    }
+}
+
+test "a backup refuses traversal, unreferenced pictures, bad data and unknown versions" {
+    provide { std.sys.MemFs } {
+        let c = blooddeck.config.parse_explained(blooddeck.config.EXAMPLE)?
+        let b = Backup { blooddeck: 1, config: move c, pictures: [Picture { icon: "../a.svg", data: std.enc.base64_str(std.bytes.of_str(PICTURE), .Standard) }] }
+        b.config.profiles[0].keys[0].icon = "../a.svg"
+        std.sys.Fs.make_dir_all("/cfg/staging")?
+        assert refused(std.json.encode(b))?
+        b.pictures[0].icon = "a.svg"
+        assert refused(std.json.encode(b))?
+        b.config.profiles[0].keys[0].icon = "a.svg"
+        b.pictures[0].data = "damaged"
+        assert refused(std.json.encode(b))?
+        b.pictures = []
+        b.blooddeck = 2
+        assert refused(std.json.encode(b))?
+        assert std.sys.Fs.list("/cfg/staging")?.is_empty()
+    }
+}

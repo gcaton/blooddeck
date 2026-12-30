@@ -138,7 +138,7 @@ pub fn Editor.fields(e: Editor) -> Vec<str> {
         e.icon.clone(), e.color.clone(), e.label.value.trim()
         // A press that isn't filled in yet does nothing.
         if target.is_empty() { "" } else { "${e.press} $target" }
-        e.settings.value.trim(), std.text.join(options, "\n"), e.app_id.value.trim(), e.secret.value.trim(), e.lamp_fields(), if e.press == SEQUENCE { std.json.encode(e.sequence) } else { "" }
+        e.settings.value.trim(), std.text.join(options, "\n"), if e.wants_hue() { "" } else { e.app_id.value.trim() }, e.secret.value.trim(), e.lamp_fields(), if e.press == SEQUENCE { std.json.encode(e.sequence) } else { "" }
     ]
 }
 
@@ -153,8 +153,9 @@ fn Editor.find_options(mut e: Editor, entry: blooddeck.catalog.Entry, around: Ve
     for setting in entry.options {
         let o = Chosen { setting: setting.clone() }
         o.number.value = if setting.words { "" } else { "${setting.start}" }
+        if setting.name == "rgb" { o.number.value = "#ff8040" }
         for f in around {
-            if f.source != setting.source { continue }
+            if f.source != setting.source || (!f.option.is_empty() && f.option != setting.name) { continue }
             for p in f.picks {
                 o.setting.picks.push(p.clone())
             }
@@ -225,6 +226,12 @@ pub fn Editor.select(mut e: Editor, option: u64, from: u64, to: u64) {
 /// Whether an option matters, given the others.
 pub fn Editor.matters(e: Editor, option: u64) -> bool {
     let s = e.options[option].setting
+    if e.plugin == "hue" {
+        let sensor = e.picked("kind") == "\"sensor\""
+        if (sensor || e.picked("kind") == "\"scene\"") && s.over == "action" { return false }
+        if sensor && (s.name == "style" || s.name == "color") { return false }
+        if s.over == "shows" && (!sensor || !e.supports("shows", "\"temperature\"")) { return false }
+    }
     // These looks have no colour of their own.
     if e.plugin == "desktop" && s.name == "evening" && e.picked("does") != "\"brightness\"" { return false }
     if e.plugin == "monitor" {
@@ -245,9 +252,37 @@ pub fn Editor.picked(e: Editor, name: str) -> str {
     ""
 }
 
+/// The selected Hue light or sensor advertises what it can do. While offline, keep the user's
+/// original choice and all the options available for editing.
+fn Editor.supports(e: Editor, field: str, value: str) -> bool {
+    if !e.wants_hue() || (field != "action" && field != "shows") { return true }
+    let source = if field == "action" { "light" } else { "sensor" }
+    if e.picked("kind") != std.json.encode(source) { return true }
+    for o in e.options {
+        if o.setting.name != source { continue }
+        let selected = o.setting.picks[o.pick]
+        return selected.supports.is_empty() || selected.supports.contains(value)
+    }
+    true
+}
+
+/// Indexes into the underlying list, so a filtered choice still saves the right value.
+pub fn Editor.offered(e: Editor, option: u64) -> Vec<u64> {
+    let setting = e.options[option].setting
+    [i for i in 0..setting.picks.len() if e.supports(setting.name, setting.picks[i].value)]
+}
+
 /// Picks another value for one of the options.
 pub fn Editor.choose(mut e: Editor, option: u64, index: u64) {
-    if option < e.options.len() && index < e.options[option].setting.picks.len() { e.options[option].pick = index }
+    if option >= e.options.len() || index >= e.options[option].setting.picks.len() { return }
+    e.options[option].pick = index
+    let changed = e.options[option].setting.name.clone()
+    if !e.wants_hue() || (changed != "light" && changed != "sensor" && changed != "kind") { return }
+    // Switching the target explicitly may make the previous action or reading impossible.
+    for i in 0..e.options.len() {
+        let name = e.options[i].setting.name.clone()
+        if (name == "action" || name == "shows") && !e.supports(name, e.picked(name)) { e.options[i].pick = 0 }
+    }
 }
 
 /// The option that is about looks, by index, unless it doesn't matter now.
@@ -260,7 +295,7 @@ pub fn Editor.looks(e: Editor) -> Option<u64> {
 
 /// Whether the key shows an icon that can be picked.
 pub fn Editor.has_icon(e: Editor) -> bool {
-    if e.plugin == "temperatures" { return false }
+    if e.plugin == "temperatures" || (e.wants_hue() && e.picked("kind") == "\"sensor\"") { return false }
     e.looks().is_none() || e.picked("style") == "\"icon\""
 }
 
@@ -280,6 +315,8 @@ pub fn Editor.wants_app(e: Editor) -> bool { e.plugin == "discord" && !e.options
 pub fn Editor.wants_service(e: Editor) -> bool {
     (e.plugin == "obs" || e.plugin == "home-assistant") && !e.options.is_empty()
 }
+
+pub fn Editor.wants_hue(e: Editor) -> bool { e.plugin == "hue" && !e.options.is_empty() }
 
 /// Never reuse a stored credential with a different address.
 pub fn Editor.new_login(e: Editor) -> Option<blooddeck.accounts.Login> fails { blooddeck.config.Invalid } {
@@ -439,7 +476,7 @@ pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invali
         k.settings = if written.is_empty() { .None } else { .Some(std.json.Value.parse(written) catch { std.json.Bad { .. } => fail blooddeck.config.Invalid { reason: "The settings are not valid JSON." } }) }
     }
     for i in 0..e.options.len() {
-        if e.plugin == "keylight" && !e.matters(i) { continue }
+        if (e.plugin == "keylight" || e.wants_hue()) && !e.matters(i) { continue }
         let o = e.options[i]
         let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
         k.settings = .Some(blooddeck.plugins.with_value(old, o.setting.name, o.value()?))
@@ -449,6 +486,10 @@ pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invali
     }
     if e.plugin == "keylight" && !e.options.is_empty() && k.settings is .Some(v) {
         let reason = blooddeck.keylight.problem(v)
+        if !reason.is_empty() { fail blooddeck.config.Invalid { reason } }
+    }
+    if e.wants_hue() && k.settings is .Some(v) {
+        let reason = blooddeck.hue.problem(v)
         if !reason.is_empty() { fail blooddeck.config.Invalid { reason } }
     }
     c.put_key(e.profile, move k)?

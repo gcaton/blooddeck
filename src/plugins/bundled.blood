@@ -62,6 +62,7 @@ pub fn run(name: str) -> u8 needs { blooddeck.hotkey.Uinput, std.sys.Random, std
             "discord" => blooddeck.discord.serve()?
             "macro" => blooddeck.macros.serve()?
             "monitor" => blooddeck.monitor.serve()?
+            "hue" => blooddeck.hue.serve()?
             "obs" | "home-assistant" => blooddeck.remote.serve(name)?
             _ => serve(name)?
         }

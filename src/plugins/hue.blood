@@ -1,0 +1,335 @@
+/// Philips Hue CLIP v2. Only the kind and stable resource ID identify a target.
+/// Nothing in a key can select a server or supply an arbitrary request path.
+namespace blooddeck.hue
+
+const KINDS: [str; 4] = ["light", "grouped_light", "scene", "sensor"]
+
+fn text(v: std.json.Value, field: str) -> str { blooddeck.measuring.text(v, field) }
+
+fn number(v: std.json.Value, field: str, usual: u64) -> u64 {
+    if v.get_view(field) is .Some(n) { n.as_u64() ?? 0 } else { usual }
+}
+
+fn kind(s: std.json.Value) -> str {
+    if s.get_view("kind").is_none() { "light" } else { text(s, "kind") }
+}
+
+fn action(s: std.json.Value) -> str {
+    if kind(s) == "scene" { return "scene" }
+    if s.get_view("action").is_none() { "toggle" } else { text(s, "action") }
+}
+
+fn uuid(id: str) -> bool {
+    if id.len() != 36 { return false }
+    for i in 0..36u64 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if id.byte(i) != '-' { return false }
+        } else if std.enc.hex_nibble(id.byte(i)).is_none() { return false }
+    }
+    true
+}
+
+/// Leave an unassigned picker editable. A press requires an actual ID too.
+pub fn problem(s: std.json.Value) -> str {
+    let what = kind(s)
+    if what != "light" && what != "grouped_light" && what != "scene" && what != "sensor" { return "Choose a Hue target." }
+    if s.get_view(what) is .Some(id) && (id.as_str().is_none() || (!text(s, what).is_empty() && !uuid(text(s, what)))) {
+        return "Choose a target from the bridge."
+    }
+    if what == "scene" || what == "sensor" { return "" }
+    match action(s) {
+        "toggle" | "on" | "off" => {}
+        "brighter" | "dimmer" => {
+            let step = number(s, "step", 10)
+            if step < 1 || step > 100 { return "Choose a step from 1 to 100 percent." }
+        }
+        "brightness" => {
+            let level = number(s, "brightness", 60)
+            if level < 1 || level > 100 { return "Choose a brightness from 1 to 100 percent." }
+        }
+        "temperature" => {
+            let k = number(s, "kelvin", 3000)
+            if k < 2000 || k > 6500 { return "Choose a colour temperature from 2000 to 6500 K." }
+        }
+        "color" => {
+            let .Some(c) = blooddeck.colors.parse(text(s, "rgb")) else { return "Enter a colour such as #ff8040." }
+            if c.r == 0 && c.g == 0 && c.b == 0 { return "Black has no light colour. Choose Turn off instead." }
+        }
+        _ => return "Choose what a press does."
+    }
+    ""
+}
+
+pub fn controllable(s: std.json.Value) -> bool {
+    kind(s) != "sensor" && problem(s).is_empty() && uuid(text(s, kind(s)))
+}
+
+/// Gamma correction followed by the wide RGB D65 transform in Hue's colour guide.
+fn linear(channel: u8) -> f64 {
+    let n = channel.to_f64() / 255.0
+    if n <= 0.04045 { n / 12.92 } else { ((n + 0.055) / 1.055).pow(2.4) }
+}
+
+fn xy(c: blooddeck.colors.Rgb) -> str {
+    let r = linear(c.r)
+    let g = linear(c.g)
+    let b = linear(c.b)
+    let x = 0.664511 * r + 0.154324 * g + 0.162028 * b
+    let y = 0.283881 * r + 0.668433 * g + 0.047685 * b
+    let z = 0.000088 * r + 0.072310 * g + 0.986039 * b
+    let sum = x + y + z
+    "{\"x\":${(x / sum * 10000.0).round() / 10000.0},\"y\":${(y / sum * 10000.0).round() / 10000.0}}"
+}
+
+/// The subset of a resource needed on the deck. A light's name can be on
+/// its device. Rooms and zones offer a separate grouped_light service.
+struct Resource {
+    id: str
+    kind: str
+    name: str = ""
+    owner: str = ""
+    on: Option<bool> = .None
+    brightness: Option<u64> = .None
+    white: bool = false
+    color: bool = false
+    mirek: u64 = 0
+    active: bool = false
+    plug: bool = false
+    offline: bool = false
+    sensor: Sample = Sample {}
+}
+
+fn Resource.update(mut r: Resource, v: std.json.Value) {
+    if is_sensor(r.kind) { r.sensor.update(r.kind, v) }
+    if r.kind == "zigbee_connectivity" && v.get_view("status").is_some() {
+        let state = text(v, "status")
+        r.offline = state == "disconnected" || state == "connectivity_issue"
+    }
+    if v.get_view("metadata") is .Some(info) && text(info, "archetype") == "plug" { r.plug = true }
+    if v.get_view("product_data") is .Some(product) && text(product, "product_archetype") == "plug" { r.plug = true }
+    if v.get_view("metadata") is .Some(m) && m.get_view("name").is_some() {
+        r.name = text(m, "name").replace("\n", " ").replace("\r", " ").trim()
+    }
+    if v.get_view(if r.kind == "scene" { "group" } else { "owner" }) is .Some(owner) {
+        r.owner = text(owner, "rid")
+    }
+    if v.get_view("on") is .Some(power) && power.get_view("on") is .Some(value) { r.on = value.as_bool() }
+    if v.get_view("dimming") is .Some(dim) && dim.get_view("brightness") is .Some(n) {
+        let level = n.as_f64() ?? -1.0
+        if level >= 0.0 && level <= 100.0 { r.brightness = .Some(std.num.max(1, level.round().to_u64())) }
+    }
+    if v.get_view("color_temperature") is .Some(temperature) {
+        r.white = temperature.is_object()
+        if temperature.get_view("mirek").is_some() { r.mirek = number(temperature, "mirek", 0) }
+        if temperature.get_view("mirek_valid") is .Some(valid) && valid.as_bool() == .Some(false) { r.mirek = 0 }
+    }
+    if v.get_view("color") is .Some(color) { r.color = color.is_object() }
+    if v.get_view("status") is .Some(status) && status.get_view("active").is_some() {
+        let state = text(status, "active")
+        r.active = state == "static" || state == "dynamic_palette" || state == "active"
+    }
+}
+
+fn Resource.unsupported(r: Resource, s: std.json.Value) -> str {
+    if r.kind == "scene" { return "" }
+    if r.on.is_none() { return "The bridge has no power reading for this target." }
+    if r.kind == "grouped_light" { return "" }
+    let press = action(s)
+    if r.plug && press != "on" && press != "off" && press != "toggle" { return "This smart plug only switches on or off." }
+    match press {
+        "brighter" | "dimmer" | "brightness" => if r.brightness.is_none() { "This light can't be dimmed." } else { "" }
+        "temperature" => if !r.white { "This light has no adjustable white temperature." } else { "" }
+        "color" => if !r.color { "This light doesn't support colour." } else { "" }
+        _ => ""
+    }
+}
+
+/// The bridge applies relative changes to each lamp in a room independently.
+fn Resource.change(r: Resource, s: std.json.Value) -> str {
+    if !controllable(s) || kind(s) != r.kind || text(s, r.kind) != r.id || !r.unsupported(s).is_empty() { return "" }
+    let what = action(s)
+    match what {
+        "scene" => "{\"recall\":{\"action\":\"active\"}}"
+        "on" | "off" | "toggle" => {
+            let on = what == "on" || (what == "toggle" && r.on == .Some(false))
+            "{\"on\":{\"on\":$on}}"
+        }
+        "brighter" | "dimmer" => {
+            let way = if what == "brighter" { "up" } else { "down" }
+            "{\"dimming_delta\":{\"action\":\"$way\",\"brightness_delta\":${number(s, "step", 10)}}}"
+        }
+        "brightness" => "{\"on\":{\"on\":true},\"dimming\":{\"brightness\":${number(s, "brightness", 60)}}}"
+        "temperature" => {
+            let k = number(s, "kelvin", 3000)
+            "{\"on\":{\"on\":true},\"color_temperature\":{\"mirek\":${(1000000 + k / 2) / k}}}"
+        }
+        "color" => {
+            let .Some(c) = blooddeck.colors.parse(text(s, "rgb")) else { return "" }
+            "{\"on\":{\"on\":true},\"color\":{\"xy\":${xy(c)}}}"
+        }
+        _ => ""
+    }
+}
+
+struct Home {
+    resources: Map<str, Resource> = Map.new()
+    /// Rebuild device lists on discovery and renames, not every time a sensor reports motion.
+    lists_changed: bool = false
+}
+
+/// Events contain only changed fields. Keep the rest of the lamp or sensor when one field changes.
+fn Home.hear(mut h: Home, event: std.json.Value) -> bool {
+    let change = text(event, "type")
+    if change != "snapshot" && change != "add" && change != "update" && change != "delete" { return false }
+    let .Some(data) = event.get_view("data") else { return false }
+    let .List { items } = data else { return false }
+    if change == "snapshot" { h.resources = Map.new() }
+    if change != "update" { h.lists_changed = true }
+    let changed = change == "snapshot"
+    for i in 0..items.len() {
+        let v = items[i]
+        let id = text(v, "id")
+        if !uuid(id) { continue }
+        if change == "delete" {
+            if h.resources.remove(id).is_some() { changed = true }
+            continue
+        }
+        let what = text(v, "type")
+        match what {
+            "light" | "grouped_light" | "scene" | "room" | "zone" | "bridge_home" | "device" | "service_group" | "zigbee_connectivity" => {}
+            _ => { if !is_sensor(what) { continue } }
+        }
+        let r = h.resources.lookup(id) ?? Resource { id: id.clone(), kind: what.clone() }
+        if r.kind != what { continue }
+        r.update(v)
+        if h.resources.get_view(id) is .Some(old) {
+            if old.name != r.name || old.owner != r.owner || old.plug != r.plug || old.color != r.color ||
+                old.white != r.white || old.brightness.is_some() != r.brightness.is_some() { h.lists_changed = true }
+        } else { h.lists_changed = true }
+        h.resources.insert(id.clone(), move r)
+        changed = true
+    }
+    changed
+}
+
+fn Home.title(h: Home, r: Resource) -> str {
+    if h.resources.get_view(r.owner) is .Some(owner) {
+        if r.kind == "grouped_light" {
+            if owner.kind == "bridge_home" { return "All lights" }
+            if owner.kind == "room" { return "Room · ${owner.name}" }
+            if owner.kind == "zone" { return "Zone · ${owner.name}" }
+        }
+        if r.kind == "scene" && !owner.name.is_empty() { return "${owner.name} · ${r.name}" }
+        if r.kind == "light" && r.name.is_empty() { return owner.name.clone() }
+    }
+    r.name.clone()
+}
+
+fn brief(value: str, limit: u64) -> str {
+    if value.len() <= limit { return value.clone() }
+    "${value[0..value.floor_char_boundary(limit - 3)]}…"
+}
+
+fn Home.choices(h: Home, what: str) -> Vec<blooddeck.plugins.Device> {
+    let list: Vec<blooddeck.plugins.Device> = []
+    let sensors: Map<str, u64> = Map.new()
+    for id in h.resources.keys_view() {
+        let .Some(r) = h.resources.get_view(id) else { continue }
+        if what == "sensor" && is_sensor(r.kind) && uuid(r.owner) {
+            let .Some(owner) = h.resources.get_view(r.owner) else { continue }
+            if owner.name.is_empty() { continue }
+            let index = sensors.lookup(r.owner) ?? list.len()
+            if index == list.len() {
+                sensors.insert(r.owner.clone(), index)
+                list.push(blooddeck.plugins.Device { id: r.owner.clone(), title: brief(owner.name, 54), supports: ["summary"] })
+            }
+            let value = measurement(r.kind)
+            if !list[index].supports.contains(value) { list[index].supports.push(value) }
+        }
+        if r.kind != what { continue }
+        let title = h.title(r)
+        if title.is_empty() { continue }
+        let supports: Vec<str> = []
+        if what == "light" {
+            supports = ["toggle", "on", "off"]
+            if h.is_plug(r) { title = "Plug · $title" } else {
+                if r.brightness.is_some() { supports.append_move(["brighter", "dimmer", "brightness"]) }
+                if r.white { supports.push("temperature") }
+                if r.color { supports.push("color") }
+            }
+        }
+        list.push(blooddeck.plugins.Device { id: id.clone(), title: brief(title, 54), supports: move supports })
+    }
+    list.sort_by() { a, b => if a.title == b.title { a.id.cmp(b.id) } else { a.title.cmp(b.title) } }
+    list
+}
+
+fn Home.is_plug(h: Home, r: Resource) -> bool {
+    r.kind == "light" && (r.plug || (if h.resources.get_view(r.owner) is .Some(d) { d.plug } else { false }))
+}
+
+fn Home.offline(h: Home, device: str) -> bool {
+    for r in h.resources.values_view() {
+        if r.offline && r.owner == device { return true }
+    }
+    false
+}
+
+fn status(value: str, detail: str) -> blooddeck.meters.Reading {
+    blooddeck.meters.Reading { name: "Hue", value: value.clone(), detail: detail.clone(), percent: 0, calm: true, icon: "hue" }
+}
+
+fn Home.reading(h: Home, s: std.json.Value) -> blooddeck.meters.Reading {
+    let error = problem(s)
+    if !error.is_empty() { return status("Check key", error) }
+    let what = kind(s)
+    let id = text(s, what)
+    if id.is_empty() { return status("Choose", "Choose a Hue device or scene below.") }
+    let .Some(r) = h.resources.get_view(id) else { return status("Missing", "This target is no longer on the bridge.") }
+    if (what == "sensor" && h.offline(id)) || (what == "light" && h.offline(r.owner)) {
+        let name = h.title(r)
+        let reading = status("Offline", "The Hue Bridge can't reach $name.")
+        reading.name = brief(name, 18)
+        return reading
+    }
+    if what == "sensor" { return h.sensor_reading(r, s) }
+    if r.kind != what { return status("Check key", "Choose a matching target.") }
+    let name = h.title(r)
+    let why = r.unsupported(s)
+    if !why.is_empty() { return status("Unavailable", why) }
+    if what == "scene" {
+        let scene = status(brief(r.name, 20), if r.active { "$name · Active" } else { name })
+        scene.icon = if r.active { "check" } else { "star" }
+        scene.percent = if r.active { 100 } else { 0 }
+        scene.name = "Scene"
+        return scene
+    }
+    let on = r.on ?? false
+    let state = if !on { "Off" } else if r.brightness is .Some(level) { "$level%" } else { "On" }
+    let detail = "$name · $state"
+    if on && r.mirek >= 153 && r.mirek <= 500 { detail.push(" · ${(1000000 + r.mirek / 2) / r.mirek} K") }
+    let reading = status(state, detail)
+    reading.name = brief(r.name, 18)
+    if reading.name.is_empty() { reading.name = brief(name.replace("Room · ", "").replace("Zone · ", ""), 18) }
+    reading.percent = if on { r.brightness ?? 100 } else { 0 }
+    if !on { reading.icon = "light" }
+    if h.is_plug(r) { reading.icon = if on { "hue-plug" } else { "power" } }
+    match action(s) {
+        "on" => { reading.value = "Turn on" }
+        "off" => { reading.value = "Turn off" }
+        "brighter" => { reading.value = "+${number(s, "step", 10)}%" }
+        "dimmer" => { reading.value = "−${number(s, "step", 10)}%" }
+        "brightness" => { reading.value = "${number(s, "brightness", 60)}%" }
+        "temperature" => { reading.value = "${number(s, "kelvin", 3000)} K" }
+        "color" => {
+            let rgb = std.text.lower(text(s, "rgb"))
+            reading.icon = "hue$rgb"
+            reading.value = rgb.clone()
+            for swatch in blooddeck.colors.LIGHTS {
+                if swatch.0 == rgb { reading.value = swatch.1.clone() }
+            }
+        }
+        _ => {}
+    }
+    reading
+}

@@ -137,3 +137,19 @@ test "something from the library takes the place of what was there, but not of i
     assert c.profiles[0].keys[1].label == "Hotkey" && c.profiles[0].keys[1].icon == "blooddeck:macro"
     let _ = format(c)?
 }
+
+test "startup preferences default to the first profile and follow renaming and deletion" {
+    let c = parse(EXAMPLE)?
+    assert c.start_index() == 0 && c.quit_on_close.is_none()
+    assert !format(c)?.contains("startup_profile") && !format(c)?.contains("quit_on_close")
+    c.startup_profile = "other"
+    assert (try format(c)).is_err()
+    c.add_profile("other", "more")?
+    c.quit_on_close = .Some(true)
+    assert blooddeck.state.State.new(parse(format(c)?)?).profile == 2
+    c.rename_profile("other", "games")?
+    assert c.startup_profile == "games" && c.start_index() == 2
+    c.delete_profile("games")?
+    assert c.startup_profile.is_empty() && c.start_index() == 0
+    assert parse(format(c)?)?.quit_on_close == .Some(true)
+}

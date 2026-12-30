@@ -8,7 +8,7 @@ pub const PREFIX: str = "blooddeck:"
 pub const DARK: str = "@dark"
 
 /// Every icon and what to call it.
-pub const LIST: [(str, str); 70] = [
+pub const LIST: [(str, str); 74] = [
     ("clock", "Clock"),
     ("date", "Calendar"),
     ("timer", "Timer"),
@@ -44,6 +44,10 @@ pub const LIST: [(str, str); 70] = [
     ("keylight-down", "Dimmer"),
     ("keylight-warm", "Warmer"),
     ("keylight-cool", "Cooler"),
+    ("hue", "Philips Hue"),
+    ("hue-plug", "Smart plug"),
+    ("hue-motion", "Motion"),
+    ("hue-contact", "Door sensor"),
     ("app", "App"),
     ("pages", "Profiles"),
     ("play-idle", "Play, dimmed"),
@@ -91,8 +95,14 @@ const HEADPHONES: str = "<path d=\"M4 15v-3a8 8 0 0 1 16 0v3\"/><rect x=\"4\" y=
 /// A red stroke across, with a dark edge that keeps it apart from what it crosses.
 const SLASH: str = "<path d=\"M4 4l16 16\" stroke=\"#26262c\" stroke-width=\"5\"/><path d=\"M4 4l16 16\" stroke=\"#ff6b6b\"/>"
 
+const HUE_BULB: str = "<path d='M5 8.5C5 5 7 3 12 3s7 2 7 5.5c0 3-3 4-3.5 8h-7C8 12.5 5 11.5 5 8.5zM9 19h6M10.5 21.5h3'/>"
+
 /// The shapes of an icon, or nothing if there is no such icon.
 pub fn shapes(name: str) -> str {
+    // A colour preset shows the chosen light colour inside the ordinary bulb outline.
+    if name.starts_with("hue#") && blooddeck.colors.parse(name[3..name.len()]).is_some() {
+        return "<g fill='${name[3..name.len()]}'>$HUE_BULB</g>"
+    }
     match name {
         "clock" => "<path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3 2\"/>"
         "date" => "<path d=\"M4 6h16v14H4zM4 10h16M8 3v4M16 3v4\"/>"
@@ -135,6 +145,10 @@ pub fn shapes(name: str) -> str {
         "monitor-on" => "$MONITOR<rect x=\"6\" y=\"7.5\" width=\"12\" height=\"6\" fill=\"#4ade80\" stroke=\"#4ade80\"/>"
         "monitor-off" => "$MONITOR$SLASH"
         "keylight" => "$PANEL<rect x=\"8\" y=\"5.5\" width=\"8\" height=\"8\" rx=\"1\" fill=\"#ffce75\" stroke=\"none\"/>"
+        "hue" => "$HUE_BULB<path d='M8 8h1' stroke='#ff6673'/><path d='M11.5 8h1' stroke='#ffd35b'/><path d='M15 8h1' stroke='#69ceff'/>"
+        "hue-plug" => "<path d='M8 7V3m8 4V3M5 7h14v4a7 7 0 0 1-14 0zM12 18v3'/><path d='M12 10l-2 2h4l-2 3' stroke='#ffd35b'/>"
+        "hue-motion" => "<circle cx='13' cy='4' r='1.7'/><path d='M5 11l3-3 4-.5 3 4 3 1M12 8l-2 6 4 2 2 5M10 14l-2 4-4 2M3 5h4M2 14h3M19 6q4 3 2 8'/>"
+        "hue-contact" => "<path d='M4 21V3h16v18M9 5l8 2v13l-8 1zM14 13v1'/>"
         "keylight-off" => "$PANEL$SLASH"
         "keylight-up" => "$PANEL<path d=\"M9 9.5h6M12 6.5v6\"/>"
         "keylight-down" => "$PANEL<path d=\"M9 9.5h6\"/>"

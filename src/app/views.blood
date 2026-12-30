@@ -42,6 +42,11 @@ const LEFT: str = "M14.5 6l-6 6 6 6"
 const RIGHT: str = "M9.5 6l6 6-6 6"
 const PLUS: str = "<path d='M50 41.7v16.6M41.7 50h16.6' stroke='#8b7c8e' stroke-width='3.4'/>"
 
+pub enum Preference {
+    Startup { profile: str }
+    Close { quit: bool }
+}
+
 pub enum Msg {
     /// The deck has an input report waiting.
     DeckReady
@@ -85,11 +90,13 @@ pub enum Msg {
     SaveNow
     Retry
     SignOut
+    PairBridge
     /// What a press does was picked, and what it is about.
     Press { index: u64 }
     Aim { target: str }
     /// A colour was picked for the key.
     Color { value: str }
+    LightColor { option: u64, value: str }
     /// All icons were asked for.
     Browse
     PickIcon { icon: str }
@@ -103,6 +110,13 @@ pub enum Msg {
     Install { name: str }
     Remove { name: str }
     OpenSettings
+    Preference { pick: Preference }
+    ChooseConfig { exporting: bool }
+    ConfigPath { change: ui.FieldChange }
+    UsePath
+    CancelTransfer
+    TransferReady
+    RestoreBackup
     Brightness { percent: u64 }
     StartAtLogin { on: bool }
     /// A web page or folder was asked for.
@@ -710,6 +724,7 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             if e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "result", r.detail) }
         }
         if e.plugin == "monitor" && s.locked { draw_access(s, mut v) }
+        if e.wants_hue() { draw_bridge(s, mut v) }
         if e.wants_service() || (e.wants_app() && !e.saved_app.is_empty()) { draw_connection(s, mut v) }
         if e.wants_service() && e.saved_app.is_empty() { draw_service(e, mut v) }
         if e.wants_app() && e.saved_app.is_empty() { draw_app(e, mut v) }
@@ -821,18 +836,22 @@ fn draw_colors(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
     let now = blooddeck.colors.swatch(e.color)
     v.col("colors", group()) { mut v =>
         draw_caption(mut v, "caption", "Key colour")
-        v.row("swatches", ui.Box { gap: 8.0 }) { mut v =>
-            for i in 0..blooddeck.colors.PALETTE.len() {
-                let (color, name) = blooddeck.colors.PALETTE[i]
-                let chosen = now == .Some(i)
-                let style = v.style(ui.Style {
-                    bg: .Some(blooddeck.render.face(.Idle, color)), radius: 8.0
-                    border_w: if chosen { 3.0 } else { 1.0 }, border: .Some(if chosen { white() } else { rule() }), hover_border: .Some(white())
-                })
-                v.col("color$i", ui.Box { h: .Fixed(TALL), style }) { mut v =>
-                    v.on_click(.Color { value: color.clone() })
-                    v.describe_click_label(name)
-                }
+        swatches(mut v, blooddeck.colors.PALETTE, now, |color| .Color { value: color.clone() })
+    }
+}
+
+fn swatches(mut v: ui.View<Msg>, palette: [(str, str); 8], now: Option<u64>, pick: |str| -> Msg) {
+    v.row("swatches", ui.Box { gap: 8.0 }) { mut v =>
+        for i in 0..palette.len() {
+            let (color, name) = palette[i]
+            let chosen = now == .Some(i)
+            let style = v.style(ui.Style {
+                bg: .Some(blooddeck.render.face(.Idle, color)), radius: 8.0
+                border_w: if chosen { 3.0 } else { 1.0 }, border: .Some(if chosen { white() } else { rule() }), hover_border: .Some(white())
+            })
+            v.col("color$i", ui.Box { h: .Fixed(TALL), style }) { mut v =>
+                v.on_click(pick(color))
+                v.describe_click_label(name)
             }
         }
     }
@@ -947,17 +966,32 @@ fn draw_option(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width
             draw_pad(s, mut v)
             return draw_steps(s, mut v, option, width)
         }
-        draw_caption(mut v, "option$option-caption", o.setting.caption)
+        if e.wants_hue() && o.setting.name == "rgb" {
+            v.col("light-colors", group()) { mut v =>
+                draw_caption(mut v, "caption", o.setting.caption)
+                let now: Option<u64> = .None
+                let current = std.text.lower(o.number.value.trim())
+                for i in 0..blooddeck.colors.LIGHTS.len() {
+                    if blooddeck.colors.LIGHTS[i].0 == current { now = .Some(i) }
+                }
+                swatches(mut v, blooddeck.colors.LIGHTS, now, |color| .LightColor { option, value: color.clone() })
+            }
+        } else { draw_caption(mut v, "option$option-caption", o.setting.caption) }
         return draw_input(mut v, "option$option", "", o.number, .Option { index: option })
     }
-    let titles = [p.title.clone() for p in o.setting.picks]
+    let offered = e.offered(option)
+    let titles = [o.setting.picks[i].title.clone() for i in offered]
+    let now: Option<u64> = .None
+    for i in 0..offered.len() {
+        if offered[i] == o.pick { now = .Some(i) }
+    }
     v.col("option$option", group()) { mut v =>
         draw_caption(mut v, "caption", o.setting.caption)
-        if titles.len() <= 3 && o.setting.source.is_empty() { return draw_segments(mut v, titles, o.pick, width, |i| .Choice { option, index: i }) }
+        if !titles.is_empty() && titles.len() <= 3 && o.setting.source.is_empty() { return draw_segments(mut v, titles, now ?? titles.len(), width, |i| .Choice { option, index: offered[i] }) }
         let list = "list$option"
-        draw_select(s, mut v, list, titles[o.pick], width)
-        if s.open_list == list { draw_list(mut v, "picks", titles, .Some(o.pick), |i| .Choice { option, index: i }) }
-        if (o.setting.source == e.plugin || (e.plugin == "monitor" && o.setting.source == "monitors")) && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
+        draw_select(s, mut v, list, o.setting.picks[o.pick].title, width)
+        if s.open_list == list { draw_list(mut v, "picks", titles, now, |i| .Choice { option, index: offered[i] }) }
+        if !e.wants_hue() && (o.setting.source == e.plugin || (e.plugin == "monitor" && o.setting.source == "monitors")) && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
             draw_tip(mut v, "detail", r.detail)
             if e.plugin == "keylight" && !r.lights.is_empty() && !e.is_changed() {
                 button(mut v, "capture", "Save current levels as a preset", .Outlined, .Fill, TALL, .CaptureLights)
@@ -1115,6 +1149,30 @@ fn recorded(e: ui.InputEvent) -> ui.Reply<Msg> {
     }
 }
 
+fn draw_bridge(s: blooddeck.state.State, mut v: ui.View<Msg>) {
+    let e = s.editor
+    if e.profile != s.profile_name() { return }
+    v.col("bridge", group()) { mut v =>
+        if s.reading(e.key) is .Some(r) {
+            if !r.bridge.is_empty() {
+                draw_caption(mut v, "address", "Hue Bridge · ${r.bridge}")
+                draw_tip(mut v, "status", r.detail)
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    button(mut v, "retry", "Retry", .Outlined, .Fill, TALL, .Retry)
+                    button(mut v, "forget", "Forget bridge", .Outlined, .Fill, TALL, .SignOut)
+                }
+                return
+            }
+            draw_tip(mut v, "status", r.detail)
+        }
+        draw_caption(mut v, "caption", "Hue Bridge IP for all keys")
+        let style = field_style(mut v, "ip")
+        v.text_field("ip", "Leave blank to find automatically", e.app_id, .{ h: .Fixed(TALL), style }, |move change| .Edit { field: .AppId, change: move change })
+        v.on_key(.Enter, ui.Mods {}, .PairBridge)
+        button(mut v, "pair", "Pair bridge", .Solid, .Fill, TALL, .PairBridge)
+    }
+}
+
 fn draw_connection(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     let e = s.editor
     if e.profile != s.profile_name() { return }
@@ -1236,6 +1294,48 @@ fn draw_profile_form(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     }
 }
 
+fn draw_transfer(t: blooddeck.state.Transfer, mut v: ui.View<Msg>) {
+    draw_caption(mut v, "caption", "Configuration")
+    match t.stage {
+        .Idle => {
+            draw_tip(mut v, "scope", "Move profiles, keys, pictures and settings to another PC. Saved connections stay here.")
+            v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
+                button(mut v, "export", "Export…", .Outlined, .Fill, TALL, .ChooseConfig { exporting: true })
+                button(mut v, "import", "Import…", .Outlined, .Fill, TALL, .ChooseConfig { exporting: false })
+            }
+            if !t.note.is_empty() { draw_tip(mut v, "note", t.note) }
+        }
+        .Choosing | .Selected => {
+            draw_tip(mut v, "waiting", "Choose a JSON file in the file dialog.")
+            button(mut v, "cancel", "Cancel", .Outlined, .Fill, TALL, .CancelTransfer)
+        }
+        .Manual => {
+            draw_tip(mut v, "manual", if t.exporting { "Enter a new file name and its full path." } else { "Enter the path to a backup or config.json." })
+            let style = field_style(mut v, "path")
+            v.text_field("path", "~/blooddeck.json", t.path, .{ h: .Fixed(TALL), style }, |move change| .ConfigPath { change: move change })
+            v.on_key(.Enter, ui.Mods {}, .UsePath)
+            v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
+                button(mut v, "cancel", "Cancel", .Outlined, .Fill, TALL, .CancelTransfer)
+                button(mut v, "use", if t.exporting { "Export" } else { "Preview" }, .Solid, .Fill, TALL, .UsePath)
+            }
+        }
+        .Working => draw_tip(mut v, "busy", if t.exporting { "Exporting configuration…" } else { "Checking the configuration and pictures…" })
+        .Preview => {
+            let name = std.path.file_name(t.path.value) ?? "backup"
+            draw_caption(mut v, "source", "Import $name?")
+            draw_tip(mut v, "summary", t.note)
+            if t.report.included > 0 { draw_tip(mut v, "pictures", "Pictures included: ${t.report.included}") }
+            draw_tip(mut v, "warning", "This replaces your current configuration. Only import files you trust. Plugins and commands can run immediately.")
+            v.row("confirm", ui.Box { gap: 10.0 }) { mut v =>
+                button(mut v, "cancel", "Cancel", .Outlined, .Fill, TALL, .CancelTransfer)
+                button(mut v, "restore", "Replace", .Danger, .Fill, TALL, .RestoreBackup)
+            }
+        }
+    }
+    if t.report.skipped > 0 { draw_tip(mut v, "skipped", "Pictures to copy separately: ${t.report.skipped}. Check the icon paths on the new PC.") }
+    draw_error(t.error, mut v)
+}
+
 fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     v.col("head", head()) { mut v => draw_heading(mut v, "Settings", "Done") }
     v.scroll(form_key(s), body()) { mut v =>
@@ -1246,11 +1346,28 @@ fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             draw_tip(mut v, "brightness-caption", if s.config.brightness.is_none() { "Brightness: as the deck has it" } else { "Brightness: $now%" })
             ui.kit.slider(mut v, "brightness", "Brightness", now.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width }, .Dark, |to| .Brightness { percent: to.to_u64() })
         }
+        v.col("transfer", group()) { mut v => draw_transfer(s.transfer, mut v) }
         v.col("login", group()) { mut v =>
             draw_caption(mut v, "caption", "Start at login, in the tray")
             if s.sandboxed { draw_tip(mut v, "tip", "To start blooddeck when you log in, add it to your desktop's startup apps.") } else {
                 draw_segments(mut v, ["Off", "On"], if s.at_login { 1 } else { 0 }, width, |i| .StartAtLogin { on: i == 1 })
             }
+        }
+        v.col("startup", group()) { mut v =>
+            draw_caption(mut v, "caption", "Profile on startup")
+            let first = s.config.startup_profile.is_empty()
+            draw_select(s, mut v, "startup-profile", if first { "First profile" } else { s.config.startup_profile }, width)
+            if s.open_list == "startup-profile" {
+                let names: Vec<str> = ["First profile"]
+                for p in s.config.profiles { names.push(p.name.clone()) }
+                let now = if first { 0 } else { s.config.start_index() + 1 }
+                draw_list(mut v, "profiles", names, .Some(now), |i| .Preference { pick: .Startup { profile: if i == 0 { "" } else { names[i].clone() } } })
+            }
+        }
+        v.col("close", group()) { mut v =>
+            draw_caption(mut v, "caption", "When I close the window")
+            draw_segments(mut v, ["Hide in tray", "Quit"], if s.config.quit_on_close == .Some(true) { 1 } else { 0 }, width, |i| .Preference { pick: .Close { quit: i == 1 } })
+            if !s.tray { draw_tip(mut v, "tip", "Without a tray icon, closing always quits.") }
         }
         button(mut v, "folder", "Open the config folder", .Outlined, .Fill, TALL, .OpenConfigFolder)
         // Below what can cause it, so that nothing moves away under the mouse.

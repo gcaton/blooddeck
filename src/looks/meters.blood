@@ -39,6 +39,8 @@ pub struct Reading {
     @std.Json(omit_empty: true) icon: str = ""
     /// Live information for the form that needn't fit on the key.
     @std.Json(omit_empty: true) detail: str = ""
+    /// Address of the paired Hue Bridge, shown in the connection controls.
+    @std.Json(omit_empty: true) bridge: str = ""
 }
 
 /// Every look: what it's called in the settings, and in the window.

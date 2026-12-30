@@ -12,9 +12,19 @@ fn tell(p: blooddeck.plugins.Peer, m: blooddeck.plugins.Message) -> bool needs {
 
 /// Private credentials never travel through the plugin socket.
 fn service_event(mut s: blooddeck.state.State, event: str) needs { std.os.Libc } {
-    if !s.editor.wants_service() && !s.editor.wants_app() { return }
+    if !s.editor.wants_service() && !s.editor.wants_app() && !s.editor.wants_hue() { return }
+    let request = blooddeck.plugins.key_event(event, 0)
+    if event == "pair" && s.editor.wants_hue() {
+        let address = s.editor.app_id.value.trim()
+        if !address.is_empty() && !blooddeck.hue.valid_address(address) {
+            s.editor.error = "Enter a local IPv4 address or leave it blank for discovery."
+            return
+        }
+        s.editor.error = ""
+        request.label = address.clone()
+    }
     for p in s.peers {
-        if p.name == s.editor.plugin && tell(p, blooddeck.plugins.key_event(event, 0)) { return }
+        if p.name == s.editor.plugin && tell(p, request) { return }
     }
     s.status = "Waiting for the plugin"
 }
@@ -48,7 +58,7 @@ fn hang_up(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc } {
 /// Closing the socket lets these plugins mute a held input or reap their
 /// helper processes before exiting.
 fn finish_child(r: blooddeck.supervisor.Run, connected: bool) needs { std.sys.ProcSys } {
-    if connected && r.bundled && (r.name == "microphone" || r.name == "command-status" || r.name == "obs" || r.name == "home-assistant" || r.name == "desktop") { return }
+    if connected && r.bundled && (r.name == "microphone" || r.name == "command-status" || r.name == "obs" || r.name == "home-assistant" || r.name == "hue" || r.name == "desktop") { return }
     blooddeck.launch.stop(r.pid)
 }
 
@@ -346,7 +356,7 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
             if !taken { s.status = "Plugin $name: can't save those settings for ${s.place(m.key)}" }
         }
         if m.event == "set_reading" && m.reading is .Some(r) { s.put_reading(name, m.key, r) }
-        if m.event == "set_devices" { s.set_devices(name, m.devices) }
+        if m.event == "set_devices" { s.set_devices(name, m.name, m.devices) }
         if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
     }
     if broken { drop_peer(mut s, fd) }

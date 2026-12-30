@@ -1,0 +1,229 @@
+/// HTTPS and server-sent events for the Hue plugin. Python's standard
+/// library handles TLS and HTTP framing on both native and Flatpak builds.
+namespace blooddeck.hue
+
+const SECOND: u64 = 1000000000
+
+/// Signify's public Philips Hue root-bridge CA, valid through January 2038.
+/// https://developers.meethue.com/application-guides/using-https/
+/// The certified name is the bridge ID, not its IP. Check it before the
+/// first HTTP byte on every connection. Never follow redirects or proxies.
+const HTTPS: str = """
+import http.client, json, re, ssl, sys
+ca = '''-----BEGIN CERTIFICATE-----
+MIICMjCCAdigAwIBAgIUO7FSLbaxikuXAljzVaurLXWmFw4wCgYIKoZIzj0EAwIw
+OTELMAkGA1UEBhMCTkwxFDASBgNVBAoMC1BoaWxpcHMgSHVlMRQwEgYDVQQDDAty
+b290LWJyaWRnZTAiGA8yMDE3MDEwMTAwMDAwMFoYDzIwMzgwMTE5MDMxNDA3WjA5
+MQswCQYDVQQGEwJOTDEUMBIGA1UECgwLUGhpbGlwcyBIdWUxFDASBgNVBAMMC3Jv
+b3QtYnJpZGdlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjNw2tx2AplOf9x86
+aTdvEcL1FU65QDxziKvBpW9XXSIcibAeQiKxegpq8Exbr9v6LBnYbna2VcaK0G22
+jOKkTqOBuTCBtjAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAdBgNV
+HQ4EFgQUZ2ONTFrDT6o8ItRnKfqWKnHFGmQwdAYDVR0jBG0wa4AUZ2ONTFrDT6o8
+ItRnKfqWKnHFGmShPaQ7MDkxCzAJBgNVBAYTAk5MMRQwEgYDVQQKDAtQaGlsaXBz
+IEh1ZTEUMBIGA1UEAwwLcm9vdC1icmlkZ2WCFDuxUi22sYpLlwJY81Wrqy11phcO
+MAoGCCqGSM49BAMCA0gAMEUCIEBYYEOsa07TH7E5MJnGw557lVkORgit2Rm1h3B2
+sFgDAiEA1Fj/C3AN5psFMjo0//mrQebo0eKd3aWRx+pQY08mk48=
+-----END CERTIFICATE-----'''
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+tls.check_hostname = False
+tls.load_verify_locations(cadata=ca)
+login = json.loads(input())
+path, body = input(), input()
+limit = 16777216
+
+def stop(reason):
+    print(reason)
+    sys.exit(1)
+
+def request(path, data='', events=False):
+    conn = http.client.HTTPSConnection(login['address'], timeout=4, context=tls)
+    conn.connect()
+    subject = dict(entry for rdn in conn.sock.getpeercert()['subject'] for entry in rdn)
+    identity = subject.get('commonName', '').lower()
+    if not re.fullmatch('[0-9a-f]{16}', identity):
+        stop('untrusted')
+    headers = {'Accept': 'text/event-stream' if events else 'application/json'}
+    if path == '/api':
+        print(identity)
+    else:
+        if identity != login['id']:
+            stop('untrusted')
+        headers['hue-application-key'] = login['secret']
+    if data:
+        headers['Content-Type'] = 'application/json'
+    conn.request('POST' if path == '/api' else 'PUT' if data else 'GET',
+                 path, data or None, headers)
+    if events:
+        conn.sock.settimeout(180)
+    response = conn.getresponse()
+    if response.status in (401, 403):
+        stop('denied')
+    if response.status not in (200, 207):
+        stop('refused')
+    if events:
+        if response.headers.get_content_type() != 'text/event-stream':
+            stop('refused')
+        return conn, response
+    content = response.read(limit + 1)
+    if len(content) > limit:
+        stop('oversize')
+    return json.loads(content)
+
+def watch():
+    # Subscribe first so that changes made during the snapshot aren't lost.
+    conn, events = request('/eventstream/clip/v2', events=True)
+    first = request('/clip/v2/resource')
+    if first['errors'] or not isinstance(first['data'], list):
+        stop('refused')
+    print(json.dumps([dict(type='snapshot', data=first['data'])], separators=(',', ':')))
+    data = bytearray()
+    while line := events.readline(limit + 1):
+        if len(line) > limit:
+            stop('oversize')
+        line = line.rstrip(b'\\r\\n')
+        if line.startswith(b'data:'):
+            data.extend(line[5:] + b'\\n')
+            if len(data) > limit:
+                stop('oversize')
+        elif not line and data:
+            print(json.dumps(json.loads(data), separators=(',', ':')))
+            data.clear()
+
+try:
+    if path == 'watch':
+        watch()
+    else:
+        print(json.dumps(request(path, body), separators=(',', ':')))
+except ssl.SSLCertVerificationError:
+    stop('untrusted')
+except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+    stop('offline')
+"""
+
+@derive(std.Json)
+struct Link {
+    address: str
+    id: str = ""
+    secret: str = ""
+}
+
+pub fn valid_address(address: str) -> bool {
+    let ip = std.sys.Ipv4Addr.parse(address) ?? return false
+    let b = ip.octets()
+    b[0] == 10 || b[0] == 127 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 169 && b[1] == 254)
+}
+
+fn Link.valid(link: Link) -> bool {
+    if !valid_address(link.address) || link.id.len() != 16 || link.secret.is_empty() || link.secret.len() > 256 { return false }
+    for b in std.bytes.of_str(link.id) {
+        if std.enc.hex_nibble(b).is_none() { return false }
+    }
+    for b in std.bytes.of_str(link.secret) {
+        if b < 33 || b > 126 { return false }
+    }
+    true
+}
+
+fn saved() -> Option<Link> needs { std.sys.Fs, std.sys.Env } {
+    let raw = std.sys.Fs.read_text(blooddeck.accounts.place("hue.json")) ?? return .None
+    let link = std.json.decode<Link>(raw) ?? return .None
+    if !link.valid() { return .None }
+    .Some(move link)
+}
+
+/// mDNS can advertise the same address on several interfaces. Never guess
+/// which bridge to pair if there's more than one.
+fn addresses(output: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for line in output.lines() {
+        let f = line.split(";")
+        if f.len() < 9 || f[0] != "=" || f[4] != "_hue._tcp" || f[5] != "local" { continue }
+        if valid_address(f[7]) && !found.contains(f[7]) { found.push(f[7].clone()) }
+    }
+    found
+}
+
+/// Only a private pipe carries the key. The long-lived stream is reaped
+/// on profile change, disconnect or quit, just like the WebSocket helper.
+fn open(link: Link, path: str, body: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let words: Vec<str> = ["python3", "-I", "-u", "-c", HTTPS]
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
+    let cmd = std.sys.command(words[0])
+    cmd.args = words.slice(1, words.len())
+    if path != "watch" { cmd.timeout_ns = 5 * SECOND }
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, options)?
+    child.write_all(std.bytes.of_str("${std.json.encode(link)}\n$path\n$body\n")) catch {
+        std.sys.IoError { path: at, kind } => {
+            std.sys.IoChild.abort(move child)
+            fail std.sys.IoError { path: at, kind }
+        }
+    }
+    child.close_stdin()
+    move child
+}
+
+fn ask(link: Link, path: str, body: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    let child = open(link, path, body) ?? return "missing"
+    let reply = std.sys.IoChild.close(move child) ?? return "offline"
+    reply.stdout.trim()
+}
+
+fn failure(reason: str) -> blooddeck.meters.Reading {
+    match reason {
+        "missing" => status("Need Python", "Install Python 3 on the host, then try again.")
+        "untrusted" => status("Check bridge", "The certificate or bridge ID doesn't match. Check the address and update the bridge firmware.")
+        "denied" => status("Pair again", "The bridge declined the saved key. Forget the bridge and pair again.")
+        "refused" => status("Rejected", "The bridge refused this request. Check that the bridge supports Hue API v2.")
+        "oversize" => status("Too large", "The reply from the Hue Bridge was too large.")
+        _ => status("Offline", "Can't reach the Hue Bridge. Check the address and network connection.")
+    }
+}
+
+fn first(data: std.json.Value) -> std.json.Value {
+    if data is .List { items } && items.len() == 1 { return items[0].clone() }
+    .Null
+}
+
+/// Type 101 means the physical button hasn't been pressed yet.
+fn paired(address: str, answer: str) -> (Link, str) {
+    let lines = answer.lines()
+    if lines.len() != 2 { return (Link { address: "" }, answer.clone()) }
+    let result = first(std.json.Value.parse(lines[1]) ?? .Null)
+    if result.get_view("error") is .Some(error) && number(error, "type", 0) == 101 { return (Link { address: "" }, "button") }
+    if result.get_view("success") is .Some(success) {
+        let link = Link { address: address.clone(), id: lines[0].clone(), secret: text(success, "username") }
+        if link.valid() { return (link, "") }
+    }
+    (Link { address: "" }, "refused")
+}
+
+/// A 200 or 207 can still include an error. Only an acknowledgement
+/// naming the intended resource counts as a completed action.
+fn result(answer: str) -> std.json.Value {
+    let packet = std.json.Value.parse(answer) ?? return .Null
+    let .Some(errors) = packet.get_view("errors") else { return .Null }
+    if !(errors is .List { .. }) || errors.len() != 0 { return .Null }
+    if packet.get_view("data") is .Some(data) { first(data) } else { .Null }
+}
+
+fn Link.press(link: Link, s: std.json.Value) -> str needs { std.sys.Process, std.sys.Fs } {
+    if !link.valid() { return "Pair a Hue Bridge first." }
+    if !controllable(s) { return "Choose a controllable Hue target." }
+    let what = kind(s)
+    let id = text(s, what)
+    let path = "/clip/v2/resource/$what/$id"
+    // Even a hidden sequence key needs a fresh reading before toggling.
+    let reply = ask(link, path, "")
+    let v = result(reply)
+    if text(v, "id") != id || text(v, "type") != what {
+        return if reply.starts_with("{") || reply == "refused" { "Hue target unavailable." } else { failure(reply).detail }
+    }
+    let r = Resource { id: id.clone(), kind: what.clone() }
+    r.update(v)
+    let body = r.change(s)
+    if body.is_empty() { return "This Hue target doesn't support the action." }
+    let ack = result(ask(link, path, body))
+    if text(ack, "rid") != id || text(ack, "rtype") != what { return "Hue didn't confirm the change." }
+    ""
+}

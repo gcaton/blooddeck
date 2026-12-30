@@ -9,7 +9,7 @@ const QUIT: u32 = 2
 const ABOUT: u32 = 3
 
 /// What the user chose, or news about the tray itself.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Event {
     /// The desktop accepted the icon.
     Ready
@@ -17,6 +17,9 @@ pub enum Event {
     Refused
     ShowWindow
     About
+    /// A local file from the desktop, or an empty path on cancellation.
+    Picked { path: str }
+    NoChooser
     Quit
 }
 
@@ -24,6 +27,7 @@ pub struct Tray {
     fd: i32
     serial: u32 = 3
     pending: Vec<u8> = []
+    chooser: Chooser = Chooser {}
 }
 
 /// Connects to the session bus and asks the desktop to show the icon. Fails when there is no bus.
@@ -62,6 +66,7 @@ pub fn Tray.receive(mut t: Tray, bytes: [u8]) -> Vec<Event> needs { std.os.Libc 
         }
         if m.kind == blooddeck.dbus.REPLY && m.reply_to == REGISTER_SERIAL { events.push(.Ready) }
         if m.kind == blooddeck.dbus.ERROR && m.reply_to == REGISTER_SERIAL { events.push(.Refused) }
+        if t.chooser.receive(m) is .Some(e) { events.push(move e) }
         if m.kind == blooddeck.dbus.CALL {
             if chosen(m)? is .Some(e) { events.push(e) }
             t.answer(m)?

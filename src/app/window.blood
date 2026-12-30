@@ -3,6 +3,7 @@ namespace blooddeck.window
 
 fn show_settings(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs } {
     s.drop_choices()
+    s.open_list = ""
     s.search = ui.TextField {}
     s.settings_error = ""
     s.at_login = blooddeck.autostart.is_on()
@@ -149,6 +150,7 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.o
     let .Some(list) = events else {
         hang_up(mut s, s.icon.fd)
         s.icon.fd = -1
+        if s.transfer.stage == .Choosing { s.transfer.stage = .Manual }
         s.tray = false
         s.visible = true
         s.status = "The tray icon was lost"
@@ -160,6 +162,15 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.o
             .Ready => { s.tray = true }
             .Refused => { s.visible = true }
             .ShowWindow => { s.visible = true }
+            .NoChooser => {
+                if s.transfer.stage == .Choosing { s.transfer.stage = .Manual }
+            }
+            .Picked { path } => {
+                if s.transfer.stage == .Choosing {
+                    s.transfer.path.value = path.clone()
+                    s.transfer.stage = if path.is_empty() { .Idle } else { .Selected }
+                }
+            }
             .About => {
                 s.visible = true
                 // Settings must not take the place of a form with something typed in it.
@@ -225,7 +236,7 @@ fn tell_places(mut r: ui.app.Runner<ui.app.Main, Msg>, file: str, form: str) nee
     } catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("could not write $path") }
 }
 
-fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
+fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
     let at = Places {
         config_dir: std.path.parent(config_path) ?? "."
@@ -305,6 +316,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                 if s.icon.fd >= 0 { sh.fd(s.icon.fd, .TrayReady) }
                 if s.deck >= 0 { sh.fd(s.deck, .DeckReady) }
                 sh.every("tick", std.time.seconds(1), .Tick)
+                if s.transfer.stage == .Working { sh.every("transfer", std.time.millis(100), .TransferReady) }
                 if s.opening() is .Some(spot) { sh.every("hold $spot", std.time.millis(500), .Hold { spot }) }
                 if s.typed > 0 { sh.every("settle", std.time.millis(400), .Settle) }
                 sh.fd(listen_fd, .PluginConnect)
@@ -328,6 +340,10 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             std.Malformed { .. } => config_text.clone()
                         }
                         if now != config_text {
+                            if s.transfer.stage == .Preview {
+                                clear_transfer(mut s)
+                                s.transfer.error = "The configuration changed. Choose the file again."
+                            }
                             config_text = move now
                             use_config(mut s, config_text, s.profile_name(), at)
                             // The changes made here may not fit what is in the file now.
@@ -339,8 +355,8 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         if save_brightness(mut s, config_text, at.config) is .Some(next) { config_text = next }
                     }
                     .WindowClosed => {
-                        if s.tray { s.visible = false } else {
-                            reason = "the window was closed and there is no tray icon"
+                        if s.tray && s.config.quit_on_close != .Some(true) { s.visible = false } else {
+                            reason = if s.tray { "the window was closed" } else { "the window was closed and there is no tray icon" }
                             cmds.quit()
                         }
                     }
@@ -352,7 +368,9 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         }
                     }
                     .TrayReady => {
-                        if tray_input(mut s) {
+                        let quit = tray_input(mut s)
+                        if s.transfer.stage == .Selected { start_transfer(mut s, at) }
+                        if quit {
                             reason = "Quit was chosen in the tray menu"
                             cmds.quit()
                         }
@@ -457,6 +475,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         if s.typed > 0 { s.typed -= 1 }
                     }
                     .Retry => service_event(mut s, "retry")
+                    .PairBridge => service_event(mut s, "pair")
                     .SignOut => service_event(mut s, "sign_out")
                     .SaveNow => { let _ = save_form(mut s, mut config_text, "", at) }
                     .Press { index } => {
@@ -475,6 +494,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                     }
                     .Color { value } => {
                         s.editor.color = value
+                        let _ = save_form(mut s, mut config_text, "", at)
+                    }
+                    .LightColor { option, value } => {
+                        if !s.editor.wants_hue() || option >= s.editor.options.len() || s.editor.options[option].setting.name != "rgb" { return }
+                        s.editor.options[option].number = ui.TextField { value: move value }
                         let _ = save_form(mut s, mut config_text, "", at)
                     }
                     .Browse => {
@@ -524,7 +548,32 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                     }
                     .Clear => clear_key(mut s, mut config_text, at)
                     .Brightness { percent } => choose_brightness(mut s, percent)
+                    .ChooseConfig { exporting } => choose_file(mut s, exporting)
+                    .ConfigPath { change } => {
+                        let _ = s.transfer.path.apply_change(change)
+                        s.transfer.error = ""
+                    }
+                    .UsePath => start_transfer(mut s, at)
+                    .CancelTransfer => { if s.transfer.stage != .Working { clear_transfer(mut s) } }
+                    .TransferReady => await_transfer(mut s)
+                    .RestoreBackup => restore_backup(mut s, mut config_text, at)
                     .StartAtLogin { on } => start_at_login(mut s, on)
+                    .Preference { pick } => {
+                        s.open_list = ""
+                        s.settings_error = ""
+                        let next = change(s, config_text, at.config) { mut c =>
+                            match pick {
+                                .Startup { profile } => { c.startup_profile = profile.clone() }
+                                .Close { quit } => { c.quit_on_close = if quit { .Some(true) } else { .None } }
+                            }
+                        } catch {
+                            blooddeck.config.Invalid { reason } => {
+                                s.settings_error = reason
+                                return
+                            }
+                        }
+                        commit(mut s, mut config_text, next, "", at)
+                    }
                     .Done => {
                         if s.panel == .PickIcon {
                             s.search = ui.TextField {}
@@ -549,6 +598,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
         for fd in unused {
             std.sys.Net.close_quiet(std.os.from_raw(fd))
         }
+        if s.panel != .Settings && s.transfer.stage != .Idle && s.transfer.stage != .Working { clear_transfer(mut s) }
         if running && s.looks_due { refresh_looks(mut s) }
         if !places.is_empty() { tell_places(mut r, places, form_key(s)) }
         if running && s.pictures_stale() {
@@ -563,6 +613,8 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
     }
     if reason.is_empty() { reason = "the window system asked for it" }
     std.sys.Stdio.eprintln("blooddeck: quitting, $reason")
+    if s.transfer.pid > 1 { blooddeck.launch.stop(s.transfer.pid) }
+    clear_transfer(mut s)
     if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
     let _ = save_brightness(mut s, config_text, at.config)
     if !s.unsaved.is_empty() { std.sys.Stdio.eprintln("blooddeck: some plugin settings could not be saved") }
@@ -577,6 +629,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
 
 pub fn main() -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc } {
     let args = std.os.args()
+    if args.len() == 2 && args[0] == "--transfer" { return blooddeck.backup.run(args[1]) }
     if args.len() == 2 && args[0] == "--plugin" { return provide { blooddeck.hotkey.Uinput } { blooddeck.bundled.run(args[1]) } }
     provide { ui.WindowHost, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv } {
         try { run(std.os.args().contains("--hidden"))? } catch {

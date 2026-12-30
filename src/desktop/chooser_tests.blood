@@ -1,0 +1,49 @@
+namespace blooddeck.tray
+
+fn selected(uri: str) -> Vec<u8> {
+    let w = blooddeck.dbus.Writer {}
+    w.u32(0)
+    w.array(8) { mut w =>
+        w.entry_u32("writable", "b", 1)
+        w.align(8)
+        w.text("current_filter")
+        w.signature("(sa(us))")
+        w.align(8)
+        w.text("JSON")
+        w.array(8) { mut w =>
+            w.u32(0)
+            w.text("*.json")
+        }
+        w.align(8)
+        w.text("uris")
+        w.signature("as")
+        w.array(4) { mut w => w.text(uri) }
+    }
+    std.bytes.Bytes.into_vec(move w.b)
+}
+
+test "the file dialog accepts one local UTF-8 path and preserves literal plus signs" {
+    assert file_response(selected("file:///data/my%20deck+%23%C3%A9.json"))? == .Picked { path: "/data/my deck+#é.json" }
+    for uri in ["file://elsewhere/x", "file:///x%00z", "https://host/x", "file:///a?x", ""] {
+        assert file_response(selected(uri))? == .NoChooser
+    }
+    assert (try file_response(selected("file:///x%FF"))).is_err()
+    assert file_response([1, 0, 0, 0])? == .Picked { path: "" }
+}
+
+test "the portal only completes the pending dialog from the right sender and handle, once" {
+    let c = Chooser { serial: 55 }
+    let w = blooddeck.dbus.Writer {}
+    let handle = "/org/freedesktop/portal/desktop/request/1_2/deck"
+    w.text(handle)
+    let reply = blooddeck.dbus.Message { kind: blooddeck.dbus.REPLY, serial: 3, sender: ":1.6", reply_to: 55, body: std.bytes.Bytes.into_vec(move w.b) }
+    assert c.receive(reply).is_none()
+    let signal = blooddeck.dbus.Message { kind: 4, serial: 4, sender: ":1.7", interface: "org.freedesktop.portal.Request", member: "Response", path: handle.clone(), body: selected("file:///deck.json") }
+    assert c.receive(signal).is_none()
+    signal.sender = ":1.6"
+    signal.path = "$handle-old"
+    assert c.receive(signal).is_none()
+    signal.path = handle
+    assert c.receive(signal) == .Some(.Picked { path: "/deck.json" })
+    assert c.receive(signal).is_none()
+}

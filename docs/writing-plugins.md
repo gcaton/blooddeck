@@ -92,6 +92,12 @@ A key's `settings` in the config can be any JSON object. For example, a counter 
 A plugin can save settings too. The app writes them to `config.json` within about a second, in the
 standard layout, and never over an edit it hasn't read or can't use. It sends no `appear` for them.
 
+**Settings → Export** includes the plugin's `run` command and key settings in readable JSON.
+Keep secrets in separate files like the bundled service plugins. Those files, external programs
+and running plugin state stay on the original PC. Imported keys receive fresh context IDs, even
+when the same plugin already had a key in the same position. Handle missing local accounts and
+devices gracefully so the user can reconnect them.
+
 ### Keeping state across profiles
 
 A key number identifies a position on the current profile. For a timer, a delayed reply or an action
@@ -134,6 +140,11 @@ The service plugins use user-only files that keep the trusted destination with t
 
 - `set_devices` replaces the list of discovered choices for this plugin. Give each device a stable
   `id` and a display `title`. One list can populate several pickers such as two audio outputs.
+  To update just one of several different pickers, include the setting's `name`, as Hue does
+  with `light`, `grouped_light`, `scene` and `sensor`. A picker can only use its own plugin's lists.
+  Hue devices can include a `supports` list naming their actions or readings. For example, a
+  plug offers `["toggle","on","off"]`. Discovery changes the editor choices without rewriting
+  the saved action or the target ID.
 - `set_reading` supplies preview data to the editor. For example,
   `{"event":"set_reading","key":2,"context":19,"reading":{"name":"Desk","value":"40%","percent":40}}`.
   Optional `detail` holds status text. The fields of `Reading` are in `src/looks/meters.blood`.
@@ -143,7 +154,10 @@ The service plugins use user-only files that keep the trusted destination with t
   the failure reason. The host accepts only the pending ticket from the selected connection.
   On a macro timeout, the host sends `cancel` with the outstanding ticket to release held keys and stop playback.
   Only bundled actions explicitly allowed by `Config.can_use` can be steps.
-- The service editor sends `retry` to reconnect and `sign_out` to forget Discord's token.
+- The service editor sends `retry` to reconnect and `sign_out` to forget a local pairing or token.
+  For Hue, `pair` carries an optional local IPv4 address in `label`. The plugin pairs after a
+  physical button press and sends only the paired address in `reading.bridge`. Keep the application
+  key out of the plugin protocol, process arguments and deck configuration.
   The built-in Desktop controls plugin receives the configured brightness in `appear.settings`.
   Only the host changes deck brightness.
 

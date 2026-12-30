@@ -85,12 +85,12 @@ test "Key Light discovery refreshes an open form without changing its selection 
     s.editor = e.clone()
     let left = blooddeck.plugins.Device { id: "left.local", title: "Left" }
     let right = blooddeck.plugins.Device { id: "right.local", title: "Right" }
-    s.set_devices("keylight", [left.clone(), right.clone()])
+    s.set_devices("keylight", "", [left.clone(), right.clone()])
     assert !s.editor.is_changed() && s.editor.picked("light") == "\"right.local\""
     s.editor.label.value = "Desk"
-    s.set_devices("keylight", [left.clone()])
+    s.set_devices("keylight", "", [left.clone()])
     assert s.editor.picked("light") == "\"right.local\"" && s.editor.is_changed()
-    s.set_devices("keylight", [right.clone()])
+    s.set_devices("keylight", "", [right.clone()])
     assert s.editor.label.value == "Desk" && s.editor.picked("light") == "\"right.local\""
     assert !s.editor.presses && s.editor.looks().is_some()
 }

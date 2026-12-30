@@ -119,6 +119,7 @@ def missing_packages(args):
             tool("gsettings", "glib2", "libglib2.0-bin")
         elif os.getenv("XDG_CURRENT_DESKTOP"):
             tool("dunstctl", "dunst")
+        need(succeeds("python3", "-I", "-c", "import http.client, ssl"), "Python 3 HTTPS for Hue", "python3")
         need(succeeds("python3", "-I", "-c", "from websocket import ABNF, create_connection"),
              "Python websocket-client", "python3-websocket-client", "python3-websocket")
     return missing

@@ -38,6 +38,8 @@ pub struct Message {
 pub struct Device {
     id: str
     title: str
+    /// If present, the actions or readings that make sense for this device.
+    @std.Json(omit_empty: true) supports: Vec<str> = []
 }
 
 /// A key that belongs to the plugin and is on the deck now.

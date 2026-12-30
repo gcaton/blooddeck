@@ -1,0 +1,139 @@
+/// A single Hue sensor advertises several independently updated services.
+/// Join by owner ID so e.g. a temperature event never clears motion.
+namespace blooddeck.hue
+
+fn measurement(what: str) -> str {
+    match what {
+        "motion" | "grouped_motion" | "camera_motion" => "motion"
+        "light_level" | "grouped_light_level" => "lux"
+        "temperature" | "contact" => what.clone()
+        "device_power" => "battery"
+        _ => ""
+    }
+}
+
+fn is_sensor(what: str) -> bool { !measurement(what).is_empty() }
+
+@derive(Copy)
+struct Sample {
+    enabled: bool = true
+    flag: Option<bool> = .None
+    value: Option<f64> = .None
+}
+
+/// Recent firmware uses a nested report. On older bridges the validity
+/// flag accompanies the value itself.
+fn report(section: std.json.Value, field: str) -> std.json.Value {
+    if section.get_view("${field}_report") is .Some(latest) {
+        if latest.get_view(field) is .Some(value) { return value.to_owned() }
+        return .Null
+    }
+    if section.get_view("${field}_valid") is .Some(valid) && valid.as_bool() != .Some(true) { return .Null }
+    if section.get_view(field) is .Some(value) { value.to_owned() } else { .Null }
+}
+
+fn Sample.update(mut sample: Sample, what: str, v: std.json.Value) {
+    if v.get_view("enabled") is .Some(enabled) { sample.enabled = enabled.as_bool() ?? false }
+    if v.get_view("motion") is .Some(motion) { sample.flag = report(motion, "motion").as_bool() }
+    if v.get_view("temperature") is .Some(temp) { sample.value = report(temp, "temperature").as_f64() }
+    if v.get_view("light") is .Some(light) { sample.value = report(light, "light_level").as_f64() }
+    if v.get_view("power_state") is .Some(power) && power.get_view("battery_level") is .Some(level) {
+        sample.value = level.as_f64()
+    }
+    if what == "contact" && v.get_view("contact_report") is .Some(contact) {
+        sample.flag = match text(contact, "state") {
+            "contact" => .Some(false)
+            "no_contact" => .Some(true)
+            _ => .None
+        }
+    }
+    if !sample.enabled {
+        sample.flag = .None
+        sample.value = .None
+    }
+}
+
+fn lux(raw: f64) -> str {
+    if raw < 0.0 || raw > 65535.0 { return "" }
+    if raw == 0.0 { return "0 lx" }
+    let level = std.f64.pow(10.0, (raw - 1.0) / 10000.0)
+    "${std.text.fmt_f64_fixed(level, if level < 10.0 { 1 } else { 0 })} lx"
+}
+
+struct Summary {
+    motion: str = ""
+    contact: str = ""
+    temperature: str = ""
+    light: str = ""
+    battery: str = ""
+}
+
+fn Summary.include(mut a: Summary, r: Resource, fahrenheit: bool) {
+    let sample = r.sensor
+    let flag: Option<bool> = if sample.enabled { sample.flag } else { .None }
+    let missing = if sample.enabled { "Unknown" } else { "Disabled" }
+    match r.kind {
+        "motion" | "grouped_motion" | "camera_motion" => {
+            a.motion = if flag is .Some(active) { if active { "Motion" } else { "Clear" } } else { missing }
+        }
+        "contact" => {
+            a.contact = if flag is .Some(opened) { if opened { "Open" } else { "Closed" } } else { missing }
+        }
+        "temperature" => {
+            if sample.enabled && sample.value is .Some(t) && t >= -100.0 && t <= 150.0 {
+                a.temperature = if fahrenheit { "${std.text.fmt_f64_fixed(t * 1.8 + 32.0, 1)}°F" } else { "${std.text.fmt_f64_fixed(t, 1)}°C" }
+            }
+        }
+        "light_level" | "grouped_light_level" => {
+            if sample.enabled && sample.value is .Some(level) { a.light = lux(level) }
+        }
+        "device_power" => {
+            if sample.value is .Some(level) && level >= 0.0 && level <= 100.0 { a.battery = "${level.round().to_u64()}%" }
+        }
+        _ => {}
+    }
+}
+
+fn Home.sensor_reading(h: Home, device: Resource, s: std.json.Value) -> blooddeck.meters.Reading {
+    let a = Summary {}
+    for id in h.resources.keys_view() {
+        if h.resources.get_view(id) is .Some(r) && r.owner == device.id && is_sensor(r.kind) { a.include(r, text(s, "unit") == "f") }
+    }
+    let all = [v.clone() for v in [a.motion.clone(), a.contact.clone(), a.temperature.clone(), a.light.clone(), a.battery.clone()] if !v.is_empty()]
+    let show = text(s, "shows")
+    let (icon, value) = match show {
+        "motion" => ("hue-motion", a.motion.clone())
+        "temperature" => ("temperature", a.temperature.clone())
+        "lux" => ("sun", a.light.clone())
+        "battery" => ("battery", a.battery.clone())
+        "contact" => ("hue-contact", a.contact.clone())
+        _ => {
+            let other = std.text.join([v.clone() for v in [a.temperature.clone(), a.light.clone()] if !v.is_empty()], "  ")
+            let primary = if !a.motion.is_empty() { a.motion.clone() } else { a.contact.clone() }
+            if !primary.is_empty() {
+                (if a.motion.is_empty() { "hue-contact" } else { "hue-motion" }, if other.is_empty() { primary } else { "$primary\n$other" })
+            } else if !other.is_empty() { ("sun", other) } else { ("battery", a.battery.clone()) }
+        }
+    }
+    let detail = if all.is_empty() { "No valid reading yet." } else { std.text.join(all, " · ") }
+    if value.is_empty() { return status("No data", "No reading for this choice. $detail") }
+    let reading = status(value, "${device.name} · $detail")
+    reading.name = brief(device.name, 18)
+    reading.icon = icon
+    if value.starts_with("Motion") || value.starts_with("Open") { reading.percent = 100 }
+    reading
+}
+
+/// A bright tile marks motion or an open contact, independent of the
+/// configured key background. Show both environmental readings underneath.
+fn sensor_face(r: blooddeck.meters.Reading) -> str {
+    let active = r.percent == 100
+    let ink = if active { "#271a03" } else { "currentColor" }
+    let inside = if active { "<rect width='100' height='100' fill='#ffcc55' stroke='none'/>" } else { "" }
+    let rows = r.value.split("\n")
+    inside.push(blooddeck.lettering.text_in(ink, r.name, 50.0, 18.0, 17.0, 90.0, .Semibold))
+    inside.push("<g transform='translate(31 21) scale(1.58)' stroke='$ink' stroke-width='1.9'>${blooddeck.glyphs.shapes(r.icon)}</g>")
+    inside.push(blooddeck.lettering.text_in(ink, rows[0], 50.0, if rows.len() == 1 { 84.0 } else { 74.0 }, if rows.len() == 1 { 28.0 } else { 21.0 }, 92.0, .Bold))
+    if rows.len() > 1 { inside.push(blooddeck.lettering.text_in(ink, rows[1], 50.0, 93.0, 16.0, 94.0, .Semibold)) }
+    blooddeck.lettering.wide_sheet(inside)
+}

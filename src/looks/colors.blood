@@ -7,6 +7,12 @@ pub const PALETTE: [(str, str); 8] = [
     ("#1f6136", "Green"), ("#12606b", "Teal"), ("#27458f", "Blue"), ("#5a2e86", "Purple")
 ]
 
+/// Presets for the colour a Hue lamp emits, separate from the key's background.
+pub const LIGHTS: [(str, str); 8] = [
+    ("#ff0000", "Red"), ("#ff8040", "Orange"), ("#ffe040", "Yellow"), ("#33ed66", "Green")
+    ("#00e5e5", "Aqua"), ("#3478ff", "Blue"), ("#9933ff", "Violet"), ("#ff479c", "Pink")
+]
+
 /// The same colours as earlier versions had them.
 const EARLIER: [str; 8] = ["", "#7a2230", "#8a4b16", "#6b6414", "#1f6b3a", "#14606b", "#234a9c", "#5b2f91"]
 

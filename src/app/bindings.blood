@@ -11,6 +11,8 @@ pub struct Binding {
 pub struct Change {
     text: str
     bindings: Vec<Binding>
+    /// Import replaces the whole deck, including the profile being shown.
+    restore_profile: Option<str> = .None
 }
 
 /// Keep identities for edits in place. A removed key cannot receive a late save.

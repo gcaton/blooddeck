@@ -25,7 +25,7 @@ packages yourself and run the command again.
   It checks for Vulkan driver files and offers Mesa if none are found. Use your card's own
   driver if it needs one.
 - **Plugin tools** (`--plugins`) run on the host, even with the Flatpak. This checks commands
-  and the Python WebSocket module. It leaves service setup, accounts and hardware-specific tools
+  and Python's HTTPS support for Hue and WebSocket module for OBS and Home Assistant. It leaves service setup, accounts and hardware-specific tools
   such as `nvidia-smi` to you. `just prereqs all` covers both builds and plugin tools.
 - **Device rules** (`--udev`) are a separate choice, including with `all`. A Flatpak can't install
   these itself. The bundled file gives the active local user access to Elgato decks, virtual input

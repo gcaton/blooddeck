@@ -38,11 +38,15 @@ pub struct Pick {
     /// What to save, as JSON.
     value: str
     title: str
+    /// Supported values of a dependent picker, encoded the same way as its picks.
+    supports: Vec<str> = []
 }
 
 /// Picks that depend on the computer.
 pub struct Found {
     source: str
+    /// Empty for a list shared by all pickers from this source.
+    option: str = ""
     picks: Vec<Pick>
 }
 
@@ -99,7 +103,7 @@ fn example(plugin: str) -> blooddeck.meters.Reading {
         "stopwatch" => ("Running", "0:37", 62)
         "counter" => ("Count", "7", 70)
         "monitor" => ("Bright", "58%", 58)
-        "keylight" => ("Light", "60%", 60)
+        "keylight" | "hue" => ("Light", "60%", 60)
         _ => ("Volume", "58%", 58)
     }
     blooddeck.meters.Reading { name, value, percent, icon: plugin.clone(), calm: true, history: [30, 34, 28, 40, 52, 47, 60, 72, 66, 58, 44, percent], parts: [62, 35, 88, 20, 47, 71, 15, 54] }
@@ -203,6 +207,30 @@ fn keylight_options() -> Vec<Setting> {
     both(move options, looks(["fill", "blocks", "ring", "dial", "number", "icon"]))
 }
 
+fn hue_options() -> Vec<Setting> {
+    let options: Vec<Setting> = [
+        setting("kind", "Target", [pick("\"light\"", "Light or plug"), pick("\"grouped_light\"", "Room or zone"), pick("\"scene\"", "Scene"), pick("\"sensor\"", "Sensor")])
+        Setting { name: "light", caption: "Light or smart plug", source: "hue", picks: [pick("\"\"", "Choose a light or plug")], over: "kind", among: ["\"light\""] }
+        Setting { name: "grouped_light", caption: "Room or zone", source: "hue", picks: [pick("\"\"", "Choose a room or zone")], over: "kind", among: ["\"grouped_light\""] }
+        Setting { name: "scene", caption: "Activate scene", source: "hue", picks: [pick("\"\"", "Choose a scene")], over: "kind", among: ["\"scene\""] }
+        Setting { name: "action", caption: "A press", over: "kind", among: ["\"light\"", "\"grouped_light\""], picks: [
+            pick("\"toggle\"", "Toggle power"), pick("\"on\"", "Turn on"), pick("\"off\"", "Turn off")
+            pick("\"brighter\"", "Brighter"), pick("\"dimmer\"", "Dimmer"), pick("\"brightness\"", "Turn on at brightness")
+            pick("\"temperature\"", "Turn on with white light"), pick("\"color\"", "Turn on in colour")
+        ] }
+        Setting { name: "step", caption: "Percent per press (1–100)", start: 10, over: "action", among: ["\"brighter\"", "\"dimmer\""] }
+        Setting { name: "brightness", caption: "Brightness (1–100%)", start: 60, over: "action", among: ["\"brightness\""] }
+        Setting { name: "kelvin", caption: "Colour temperature (2000–6500 K)", start: 3000, over: "action", among: ["\"temperature\""] }
+        Setting { name: "rgb", caption: "Light colour (#rrggbb)", words: true, over: "action", among: ["\"color\""] }
+        Setting { name: "sensor", caption: "Sensor", source: "hue", picks: [pick("\"\"", "Choose a sensor")], over: "kind", among: ["\"sensor\""] }
+        Setting { name: "shows", caption: "Show on key", over: "kind", among: ["\"sensor\""], picks: [
+            pick("\"summary\"", "Overview"), pick("\"motion\"", "Motion"), pick("\"temperature\"", "Temperature"), pick("\"lux\"", "Light level (lux)"), pick("\"battery\"", "Battery"), pick("\"contact\"", "Contact")
+        ] }
+        Setting { name: "unit", caption: "Temperature", over: "shows", among: ["\"summary\"", "\"temperature\""], picks: [pick("\"c\"", "Celsius"), pick("\"f\"", "Fahrenheit")] }
+    ]
+    both(move options, looks(["fill", "blocks", "ring", "dial", "number", "icon"]))
+}
+
 fn count(name: str, caption: str, start: u64) -> Vec<Setting> { [Setting { name: name.clone(), caption: caption.clone(), start }] }
 
 fn pick(value: str, title: str) -> Pick { Pick { value: value.clone(), title: title.clone() } }
@@ -259,6 +287,7 @@ pub fn all() -> Vec<Entry> {
         ]) }
         Entry { name: "monitor", presses: true, about: "Changes the brightness, contrast, volume or input of a Dell or other monitor, or turns it off.", options: monitor_options() }
         Entry { name: "keylight", presses: true, about: "Controls Elgato Key Light and Key Light Air over Wi-Fi. Change power, brightness or colour temperature, or apply a preset.", options: keylight_options() }
+        Entry { name: "hue", presses: true, about: "Controls lights, smart plugs, rooms, zones and scenes on a Philips Hue Bridge. Set brightness or colour and see motion, temperature and lux from sensors.", options: hue_options() }
         Entry { name: "mute", presses: true, about: "Shows the volume. Press to toggle mute or set a fixed level.", options: both(volume_options(), [
             output("mute")
             setting("press", "A press", [pick("\"\"", "Toggle mute"), pick("\"set\"", "Set volume")])
@@ -409,6 +438,7 @@ fn listed() -> Vec<Item> {
         Item { id: "temperatures", title: "All temperatures", label: "", icon: "temperature", group: 0, plugin: "temperatures", extra: true }
         Item { id: "monitor", title: "Monitor", label: "Bright", icon: "monitor", group: 0, plugin: "monitor", preset: BLOCKS, extra: true }
         Item { id: "keylight", title: "Key Light", label: "Light", icon: "keylight", group: 0, plugin: "keylight", extra: true }
+        Item { id: "hue", title: "Philips Hue", label: "Hue", icon: "hue", group: 0, plugin: "hue", extra: true }
         Item { id: "mute", title: "Volume", label: "Volume", icon: "mute", group: 1, plugin: "mute", preset: BLOCKS }
         Item { id: "play-pause", title: "Play or pause", label: "Play", icon: "play-pause", group: 1, plugin: "play-pause" }
         Item { id: "volume-up", title: "Volume up", label: "Louder", icon: "volume-up", group: 1, plugin: "volume-up" }

@@ -1,0 +1,266 @@
+/// One subscription and one local pairing for all Hue keys. The window
+/// only sends explicit setup events and receives display data.
+namespace blooddeck.hue
+
+struct Shown {
+    key: blooddeck.plugins.PluginKey
+    last: Option<blooddeck.meters.Reading> = .None
+    error: str = ""
+}
+
+fn setup() -> blooddeck.meters.Reading {
+    status("Pair bridge", "Choose Pair bridge, then press the button on your Hue Bridge within 30 seconds.")
+}
+
+struct Plugin {
+    peer: blooddeck.plugins.Peer = blooddeck.plugins.Peer { fd: 0 }
+    keys: Vec<Shown> = []
+    link: Link
+    home: Home = Home {}
+    note: blooddeck.meters.Reading
+    online: bool = false
+    restart: bool = false
+    quit: bool = false
+    pair_until: u64 = 0
+    due: u64 = 0
+    lists: Map<str, str> = Map.new()
+}
+
+fn Plugin.choices(mut p: Plugin, deck: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    for what in KINDS {
+        let m = blooddeck.plugins.set_devices(p.home.choices(what))
+        m.name = what.clone()
+        let line = blooddeck.plugins.encode(m)
+        // Keep even a very large collection of scene names below the
+        // plugin socket's line limit.
+        while line.len() > 65536 {
+            m.devices.truncate(m.devices.len() * 65535 / line.len())
+            line = blooddeck.plugins.encode(m)
+        }
+        if p.lists.get_view(what) is .Some(old) && old == line { continue }
+        std.sys.Net.send(deck, line)?
+        p.lists.insert(what.clone(), move line)
+    }
+}
+
+fn Plugin.paint(mut p: Plugin, deck: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    for k in mut p.keys {
+        let s = k.key.settings
+        let r = if !p.online { p.note.clone() } else if !k.error.is_empty() { status("Failed", k.error) } else { p.home.reading(s) }
+        if p.link.valid() { r.bridge = p.link.address.clone() }
+        if !k.key.label.is_empty() { r.name = brief(k.key.label, 20) }
+        if k.last is .Some(old) && old == r { continue }
+        let context = k.key.context ?? 0
+        // The details in the editor show all the device's readings. A lux update on a
+        // temperature key only needs to refresh those details, not redraw the whole key.
+        if kind(s) == "sensor" && k.last is .Some(last) && last.name == r.name && last.value == r.value && last.icon == r.icon && last.percent == r.percent {
+            std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key.key, r), context))?
+            k.last = .Some(move r)
+            continue
+        }
+        let named = !k.key.label.is_empty() || (r.name != "Hue" && r.name != "Scene" && !r.name.is_empty())
+        let label = if named { "${r.name} ${r.value}" } else { r.value.clone() }
+        let style = text(s, "style")
+        let icon = "${blooddeck.glyphs.PREFIX}${r.icon}"
+        if kind(s) == "sensor" {
+            icon = sensor_face(r)
+        } else if !style.is_empty() && style != "icon" {
+            icon = blooddeck.meters.draw(style, r, text(s, "color")) ?? icon
+        }
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key.key, label), context))?
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key.key, icon), context))?
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key.key, r), context))?
+        k.last = .Some(move r)
+    }
+}
+
+fn Plugin.pair(mut p: Plugin, address: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if p.link.valid() || p.keys.is_empty() { return }
+    let ip = address.clone()
+    if ip.is_empty() {
+        let found = addresses(blooddeck.bundled.ask("avahi-browse", ["-prtk", "_hue._tcp"]) ?? "")
+        if found.len() != 1 {
+            p.note = if found.is_empty() { status("Not found", "No bridge found with Avahi. Enter the bridge IP from the Hue app.") }
+                else { status("Choose IP", "Several bridges found. Enter the IP of the bridge to pair.") }
+            return
+        }
+        ip = found[0].clone()
+    }
+    if !valid_address(ip) { return }
+    p.link = Link { address: ip.clone() }
+    p.note = status("Link button", "Press the button on the Hue Bridge at $ip now.")
+    p.pair_until = std.sys.Clock.now() + 30 * SECOND
+    p.due = 0
+}
+
+fn Plugin.try_pair(mut p: Plugin) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if std.sys.Clock.now() >= p.pair_until {
+        p.pair_until = 0
+        p.note = status("Timed out", "Pairing timed out. Choose Pair bridge to try again.")
+        return
+    }
+    let (link, reason) = paired(p.link.address, ask(p.link, "/api", "{\"devicetype\":\"blooddeck#desktop\"}"))
+    if reason == "button" {
+        p.due = std.sys.Clock.now() + SECOND
+        return
+    }
+    p.pair_until = 0
+    if !reason.is_empty() {
+        p.note = failure(reason)
+        return
+    }
+    blooddeck.accounts.write_private(blooddeck.accounts.place("hue.json"), std.json.encode(link)) catch {
+        std.sys.IoError { .. } => {
+            p.note = status("Not saved", "Can't save the bridge key to hue.json.")
+            return
+        }
+    }
+    p.link = move link
+    p.due = 0
+}
+
+fn Plugin.forget(mut p: Plugin) needs { std.sys.Fs, std.sys.Env } {
+    std.sys.Fs.remove(blooddeck.accounts.place("hue.json")) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind != .NotFound {
+                p.note = status("Not removed", "Can't remove hue.json.")
+                return
+            }
+        }
+    }
+    p.link = Link { address: "" }
+    p.pair_until = 0
+    p.note = setup()
+    p.restart = true
+}
+
+fn Plugin.input(mut p: Plugin, deck: std.os.Fd, ms: i32) needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let batch = std.os.poll_batch(deck.borrow().raw_fd(), std.os.POLLIN)
+    if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), ms)? == 0 { return }
+    let buf = std.bytes.Bytes.new()
+    if std.sys.Net.recv(deck, mut buf)? == 0 {
+        p.quit = true
+        return
+    }
+    for m in p.peer.receive(buf.view_of()) {
+        match m.event {
+            "appear" => {
+                if p.keys.is_empty() { p.due = 0 }
+                p.keys = [Shown { key: k.clone() } for k in m.keys]
+                if p.keys.is_empty() {
+                    p.restart = true
+                    if p.pair_until != 0 { p.note = setup() }
+                    p.pair_until = 0
+                }
+            }
+            "pair" => { if p.pair_until == 0 { p.pair(m.label) } }
+            "sign_out" => p.forget()
+            "retry" => {
+                p.restart = true
+                p.due = 0
+                for k in mut p.keys { k.error = "" }
+            }
+            "key_down" => {
+                if !p.online || p.restart { continue }
+                for k in mut p.keys {
+                    if k.key.key == m.key && kind(k.key.settings) != "sensor" { k.error = p.link.press(k.key.settings) }
+                }
+            }
+            "invoke" => {
+                let .Some(ticket) = m.ticket else { continue }
+                let reason = if m.settings is .Some(s) { p.link.press(s) } else { "Choose a Hue target." }
+                std.sys.Net.send(deck, blooddeck.plugins.complete(ticket, reason))?
+            }
+            _ => {}
+        }
+    }
+    if p.peer.broken { p.quit = true }
+    if !p.restart { p.paint(deck)? }
+}
+
+fn Plugin.receive(mut p: Plugin, deck: std.os.Fd, line: str) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let packet = std.json.Value.parse(line) ?? return false
+    let .List { items } = packet else { return false }
+    let changed = false
+    for i in 0..items.len() {
+        if !p.home.hear(items[i]) { continue }
+        if text(items[i], "type") == "snapshot" { p.online = true }
+        changed = true
+    }
+    if !changed { return true }
+    if p.home.lists_changed {
+        p.choices(deck)?
+        p.home.lists_changed = false
+    }
+    p.paint(deck)?
+    true
+}
+
+fn Plugin.watch(mut p: Plugin, deck: std.os.Fd) -> str needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let child = open(p.link, "watch", "") ?? return "missing"
+    defer std.sys.IoChild.abort(move child)
+    let line = std.bytes.Bytes.new()
+    let until = std.sys.Clock.now() + 12 * SECOND
+    loop {
+        p.input(deck, 0)?
+        if p.quit || p.restart { return "" }
+        if !p.online && std.sys.Clock.now() >= until { return "offline" }
+        let chunk = std.bytes.Bytes.new()
+        let n = child.read_stdout_within(mut chunk, 75000000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            std.sys.IoError { .. } => return "offline"
+        }
+        if n == 0 { return "offline" }
+        for b in chunk.view_of() {
+            if b != 10 {
+                if line.len() >= 16777216 { return "oversize" }
+                line.push_byte(b)
+                continue
+            }
+            let received = line.to_str() ?? return "offline"
+            line.clear()
+            if !p.receive(deck, received)? { return received }
+        }
+    }
+}
+
+pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Process.ignore_sigpipe()
+    let deck = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
+    defer std.sys.Net.close_quiet(move deck)
+    let p = Plugin { link: saved() ?? Link { address: "" }, note: setup() }
+    p.connected(deck) catch {
+        // Closing the app during an event can close the socket between two key updates.
+        std.sys.IoError { kind: .BrokenPipe, .. } => return
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        std.os.Errno { code } => fail std.os.Errno { code }
+    }
+}
+
+fn Plugin.connected(mut p: Plugin, deck: std.os.Fd) needs { std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.hello("hue")))?
+    while !p.quit {
+        p.restart = false
+        let now = std.sys.Clock.now()
+        if p.keys.is_empty() || (p.pair_until == 0 && !p.link.valid()) || p.due == std.u64.MAX {
+            p.paint(deck)?
+            p.input(deck, -1)?
+        } else if now < p.due {
+            p.paint(deck)?
+            p.input(deck, ((p.due - now) / 1000000 + 1).to_i32())?
+        } else if p.pair_until != 0 {
+            p.try_pair()
+        } else {
+            p.note = status("Connecting", "Connecting to the Hue Bridge…")
+            p.paint(deck)?
+            let why = p.watch(deck)?
+            if p.quit { return }
+            p.online = false
+            p.home = Home {}
+            p.choices(deck)?
+            if p.restart { continue }
+            p.note = failure(why)
+            p.due = if why == "offline" { std.sys.Clock.now() + 5 * SECOND } else { std.u64.MAX }
+        }
+    }
+}
