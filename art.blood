@@ -1,13 +1,13 @@
 /// Key pictures drawn in code.
 namespace blooddeck.art
 
-/// A 72x72 blood drop on a dark key, as a JPEG turned 180 degrees the way the MK.2 expects.
-pub fn drop_jpeg(lit: bool) -> Vec<u8> fails { image.Error } {
+/// A 72x72 blood drop on a dark key, as upright RGBA pixels.
+pub fn drop_pixels(lit: bool) -> Vec<u8> {
     let n: i64 = blooddeck.protocol.KEY_SIZE.to_i64()
     let pixels: Vec<u8> = []
-    for row in 0..n {
-        for col in 0..n {
-            let inside = in_drop(n - 1 - col, n - 1 - row)
+    for y in 0..n {
+        for x in 0..n {
+            let inside = in_drop(x, y)
             let red: u8 = if inside { if lit { 255 } else { 170 } } else if lit { 70 } else { 18 }
             let rest: u8 = if inside { if lit { 60 } else { 10 } } else { 18 }
             pixels.push(red)
@@ -16,8 +16,21 @@ pub fn drop_jpeg(lit: bool) -> Vec<u8> fails { image.Error } {
             pixels.push(255)
         }
     }
+    pixels
+}
+
+/// The same picture as a JPEG, turned 180 degrees the way the MK.2 expects.
+pub fn drop_jpeg(lit: bool) -> Vec<u8> fails { image.Error } {
+    let upright = drop_pixels(lit)
+    let count = upright.len() / 4
+    let turned: Vec<u8> = []
+    for i in 0..count {
+        for channel in 0..4u64 {
+            turned.push(upright[(count - 1 - i) * 4 + channel])
+        }
+    }
     let size = blooddeck.protocol.KEY_SIZE
-    image.jpeg_encode(image.Image { w: size, h: size, pixels: pixels }, 90)?
+    image.jpeg_encode(image.Image { w: size, h: size, pixels: turned }, 90)?
 }
 
 /// A circle centred at (36, 44) with a tip reaching up to y = 10.

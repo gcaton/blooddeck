@@ -1,0 +1,32 @@
+namespace blooddeck.window
+
+test "update reports only changed keys" {
+    let s = State.new()
+    let keys: Vec<bool> = Vec.filled(15, false)
+    keys[7] = true
+    assert s.update(keys) == [7]
+    assert s.held[7]
+    assert s.update(keys).is_empty()
+    keys[7] = false
+    assert s.update(keys) == [7]
+    assert !s.held[7]
+}
+
+test "lays keys out left to right, top to bottom" {
+    let s = State.new()
+    let scene = ui.Scene.open<Msg>(64, 536.0, 372.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let root = ui.key("root")
+    let .Some(first) = scene.rect_of(root.child("row0").child("key0")) else { assert false
+        return }
+    let .Some(fifth) = scene.rect_of(root.child("row0").child("key4")) else { assert false
+        return }
+    let .Some(last) = scene.rect_of(root.child("row2").child("key14")) else { assert false
+        return }
+    assert first.w == 88.0 && first.h == 88.0
+    assert fifth.x > first.x && fifth.y == first.y
+    assert last.x == fifth.x && last.y > fifth.y
+    assert last.x + last.w <= 536.0 && last.y + last.h <= 372.0
+}

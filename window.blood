@@ -1,0 +1,125 @@
+/// A native window that mirrors the deck: each key lights up while it is held.
+namespace blooddeck.window
+
+const COLUMNS: u64 = 5
+const ROWS: u64 = 3
+const TILE: f32 = 88.0
+
+@derive(Copy, Eq)
+pub enum Msg {
+    /// The deck has an input report waiting.
+    DeckReady
+}
+
+pub struct State {
+    held: Vec<bool>
+    connected: bool = true
+    idle: ui.ImageId = ui.ImageId.none()
+    lit: ui.ImageId = ui.ImageId.none()
+}
+
+pub fn State.new() -> State {
+    State { held: Vec.filled(blooddeck.protocol.KEY_COUNT, false) }
+}
+
+/// Stores the new key states and returns the keys that changed.
+pub fn State.update(mut s: State, keys: Vec<bool>) -> Vec<u64> {
+    let changed: Vec<u64> = []
+    for key in 0..s.held.len() {
+        if s.held[key] != keys[key] {
+            s.held[key] = keys[key]
+            changed.push(key)
+        }
+    }
+    changed
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let tile = v.style(ui.Style { radius: 12.0, clip_children: true })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        let status = if s.connected { "Stream Deck MK.2 connected" } else { "Deck disconnected. Plug it in and restart." }
+        v.text("status", status, ui.StyleId.none())
+        for row in 0..ROWS {
+            v.row("row$row", ui.Box { gap: 12.0 }) { mut v =>
+                for col in 0..COLUMNS {
+                    let key = row * COLUMNS + col
+                    let picture = if s.held[key] { s.lit } else { s.idle }
+                    v.image_styled("key$key", ui.Size { w: TILE, h: TILE }, picture, tile)
+                }
+            }
+        }
+    }
+}
+
+/// Reads one report and redraws the keys it changed on the deck.
+fn pump(fd: std.os.Fd, mut s: State, idle: [u8], lit: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    let .Some(keys) = blooddeck.hid.read_keys(fd, 0)? else { return }
+    for key in s.update(keys) {
+        if s.held[key] {
+            blooddeck.hid.draw(fd, key.to_u8(), lit)?
+        } else {
+            blooddeck.hid.draw(fd, key.to_u8(), idle)?
+        }
+    }
+}
+
+fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, ui.WindowHost } fails { std.sys.IoError, std.os.Errno, std.Malformed, image.Error } {
+    let .Some(path) = blooddeck.hid.find_mk2()? else {
+        std.sys.Stdio.eprintln("no Stream Deck MK.2 found")
+        return 1
+    }
+    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let idle = blooddeck.art.drop_jpeg(false)?
+    let lit = blooddeck.art.drop_jpeg(true)?
+    for key in 0..blooddeck.protocol.KEY_COUNT {
+        blooddeck.hid.draw(fd, key.to_u8(), idle)?
+    }
+    let raw = fd.borrow().raw_fd()
+    let s = State.new()
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let size: u64 = blooddeck.protocol.KEY_SIZE.to_u64()
+    let running = true
+    while running {
+        running = r.next(
+            mut s,
+            { s, mut sh =>
+                sh.window(ui.app.MAIN, "blooddeck", 536.0, 372.0)
+                if s.connected { sh.fd(raw, .DeckReady) }
+            },
+            { _, s, mut v => draw(s, mut v) },
+            { mut s, move _msg, mut _cmds =>
+                try { pump(fd, mut s, idle, lit)? } catch { std.os.Errno { .. } => { s.connected = false } }
+            },
+        )
+        if r.has_open_error(ui.app.MAIN) {
+            std.sys.Stdio.eprintln("could not open a window; is wgpu-native v29 installed?")
+            return 2
+        }
+        if running && s.idle.is_none() {
+            let _ = r.with_window(ui.app.MAIN) { mut w =>
+                s.idle = w.upload_image(blooddeck.art.drop_pixels(false), size, size)
+                s.lit = w.upload_image(blooddeck.art.drop_pixels(true), size, size)
+            }
+            r.invalidate_all()
+            r.wake_now()
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    provide { ui.WindowHost } {
+        try { run()? } catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("io error: $path: $kind")
+                1 }
+            std.os.Errno { code } => { std.sys.Stdio.eprintln("device call failed: errno $code")
+                1 }
+            _ => { std.sys.Stdio.eprintln("could not prepare key pictures")
+                1 }
+        }
+    }
+}
