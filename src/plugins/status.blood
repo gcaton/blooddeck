@@ -1,0 +1,142 @@
+/// Short, bounded checks for visible keys. Commands are argument vectors,
+/// with no shell expansion and no connection to the key's press action.
+namespace blooddeck.bundled
+
+const MAX_STATUS: u64 = 4096
+
+struct Check {
+    command: str
+    timeout: u64
+    interval: u64
+    next: u64 = 0
+    answer: str = ""
+    failed: bool = false
+}
+
+fn check_for(settings: std.json.Value) -> Check {
+    Check {
+        command: text(settings, "command")
+        timeout: std.num.clamp(number(settings, "timeout", 2), 1, 10)
+        interval: std.num.clamp(number(settings, "interval", 10), 1, 86400)
+    }
+}
+
+fn Check.matches(c: Check, other: Check) -> bool {
+    c.command == other.command && c.timeout == other.timeout && c.interval == other.interval
+}
+
+/// Reuse a single result for identical visible checks. Remove it when hidden.
+fn Plugin.sync_checks(mut p: Plugin) {
+    if p.name != "command-status" { return }
+    let visible = [check_for(k.settings) for k in p.keys]
+    p.checks.retain { old =>
+        let used = false
+        for check in visible {
+            if old.matches(check) { used = true }
+        }
+        used
+    }
+    for check in visible {
+        let have = false
+        for old in p.checks {
+            if old.matches(check) { have = true }
+        }
+        if !have { p.checks.push(check.clone()) }
+    }
+}
+
+fn pending(fd: i32) -> bool needs { std.os.Libc } {
+    let batch = std.os.poll_batch(fd, std.os.POLLIN)
+    (std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 0) ?? 1) != 0
+}
+
+fn Check.run(mut check: Check, fd: i32) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    check.failed = true
+    let words = blooddeck.command.split(check.command) ?? return "Bad command"
+    if words.is_empty() || words[0].is_empty() { return "Set command" }
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
+    let c = std.sys.command(words[0])
+    c.args = words.slice(1, words.len())
+    c.timeout_ns = check.timeout * SECOND
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let deadline = std.sys.Clock.now() + c.timeout_ns
+    let child = std.sys.spawn_io(c, options) ?? return "Can't run"
+    let output = std.bytes.Bytes.new()
+    loop {
+        // A changed profile or a disconnect takes priority over any slow check.
+        if pending(fd) || std.sys.Clock.now() >= deadline {
+            std.sys.IoChild.abort(move child)
+            return "Timed out"
+        }
+        let n = child.read_stdout_within(mut output, 50000000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            std.sys.IoError { .. } => {
+                std.sys.IoChild.abort(move child)
+                return "Read failed"
+            }
+        }
+        if n == 0 { break }
+        if output.len() > MAX_STATUS {
+            std.sys.IoChild.abort(move child)
+            return "Too long"
+        }
+    }
+    // Some programs close stdout long before exiting. Keep responding
+    // to a profile change even after EOF.
+    loop {
+        if pending(fd) || std.sys.Clock.now() >= deadline {
+            std.sys.IoChild.abort(move child)
+            return "Timed out"
+        }
+        let finished = child.wait_within(50000000) catch {
+            std.sys.IoError { .. } => {
+                std.sys.IoChild.abort(move child)
+                return "Timed out"
+            }
+        }
+        if finished.is_some() { break }
+    }
+    let exit = std.sys.IoChild.wait(move child) ?? return "Timed out"
+    if exit is .Code { code } {
+        if code != 0 { return "Exit $code" }
+    } else { return "Stopped" }
+    let printed = output.to_str() ?? return "Bad text"
+    let first = printed.split("\n")[0].trim().clone()
+    if first.is_empty() { return "No output" }
+    check.failed = false
+    short_text(first, 120)
+}
+
+fn Plugin.run_checks(mut p: Plugin, fd: i32) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    for c in mut p.checks {
+        if std.sys.Clock.now() < c.next || pending(fd) { continue }
+        c.answer = c.run(fd)
+        c.next = std.sys.Clock.now() + c.interval * SECOND
+    }
+}
+
+fn percent_of(answer: str) -> Option<u64> {
+    let digits = if answer.ends_with("%") { answer[0..answer.len() - 1].trim().clone() } else { answer.clone() }
+    let value = std.num.parse_u64(digits) ?? 101
+    if value > 100 { .None } else { .Some(value) }
+}
+
+fn Plugin.status_face(p: Plugin, settings: std.json.Value, own: str) -> Face {
+    let wanted = check_for(settings)
+    for c in p.checks {
+        if !c.matches(wanted) { continue }
+        let answer = if c.answer.is_empty() { "Checking" } else { short_text(c.answer, 28) }
+        let r = blooddeck.meters.Reading { name: "Status", value: answer.clone(), percent: 0, icon: "command-status", calm: true, detail: c.answer.clone() }
+        if !c.failed && text(settings, "shows") == "percent" {
+            if percent_of(c.answer) is .Some(amount) {
+                r.percent = amount
+                r.value = "$amount%"
+                return look(settings, own, usual(p.name, r.value), move r)
+            }
+            r.value = "Need 0–100"
+        }
+        let title = if own.is_empty() { r.value.clone() } else { "$own ${r.value}" }
+        return Face { label: title, icon: icon_for(p.name, ""), reading: .Some(move r) }
+    }
+    usual(p.name, "Checking")
+}

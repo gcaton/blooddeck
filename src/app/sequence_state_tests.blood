@@ -1,0 +1,24 @@
+namespace blooddeck.state
+
+test "only the waiting connection and ticket can advance a sequence" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    assert s.start_steps(0, [blooddeck.config.Step { profile: "b", key: 0 }])
+    s.sequence.waiting = 51
+    s.sequence.ticket = 87
+    assert !s.completed(53, 87, "") && !s.completed(51, 85, "")
+    assert s.completed(51, 87, "") && s.sequence.next == 1
+    assert !s.completed(51, 87, "")
+    s.show_profile(1)
+    assert s.sequence.steps.is_empty()
+}
+
+test "a stalled step fails and its original caption returns" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    assert s.start_steps(0, [blooddeck.config.Step { profile: "b", key: 0 }])
+    s.sequence.waiting = 3
+    s.sequence.ticks = 1
+    s.tick_sequence()
+    assert s.labels[0] == "Step 1 failed" && s.status.contains("No reply")
+    for _ in 0..6 { s.tick_sequence() }
+    assert s.labels[0] == "Go"
+}

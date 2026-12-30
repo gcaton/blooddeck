@@ -1,0 +1,135 @@
+/// The OBS WebSocket 5 protocol. Request fresh state on every connection and
+/// after writes. A key never reports a recording based on a press alone.
+namespace blooddeck.remote
+
+struct Studio {
+    scenes: Vec<blooddeck.plugins.Device> = []
+    current: str = ""
+    recording: Option<bool> = .None
+    paused: bool = false
+    streaming: Option<bool> = .None
+}
+
+fn digest(input: str) -> str { std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(input)), .Standard) }
+
+fn identify(auth: std.json.Value, password: str) -> str {
+    let salt = field(auth, "salt")
+    let challenge = field(auth, "challenge")
+    if salt.is_empty() || challenge.is_empty() { return "" }
+    let secret = digest("$password$salt")
+    let response = digest("$secret$challenge")
+    // Subscribe to Scenes (4) and Outputs (64).
+    "{\"op\":1,\"d\":{\"rpcVersion\":1,\"authentication\":\"$response\",\"eventSubscriptions\":68}}"
+}
+
+fn obs_request(id: u64, kind: str, scene: str) -> str {
+    let data = if scene.is_empty() { "{}" } else { "{\"sceneName\":${quote(scene)}}" }
+    "{\"op\":6,\"d\":{\"requestType\":\"$kind\",\"requestId\":\"$id\",\"requestData\":$data}}"
+}
+
+fn Board.ask_obs(mut p: Board, kind: str) {
+    p.serial += 1
+    p.outbox.push(obs_request(p.serial, kind, ""))
+}
+
+fn Studio.has(s: Studio, name: str) -> bool {
+    for scene in s.scenes {
+        if scene.id == name { return true }
+    }
+    false
+}
+
+fn Studio.press(s: Studio, k: Key, id: u64) -> str {
+    match k.action {
+        "record" => if s.recording.is_some() { obs_request(id, "ToggleRecord", "") } else { "" }
+        "stream" => if s.streaming.is_some() { obs_request(id, "ToggleStream", "") } else { "" }
+        "scene" | "" => if s.has(k.target) { obs_request(id, "SetCurrentProgramScene", k.target) } else { "" }
+        _ => ""
+    }
+}
+
+fn Board.hear_obs(mut p: Board, packet: std.json.Value, password: str) {
+    let op = part(packet, "op").as_u64() ?? 99
+    let d = part(packet, "d")
+    if op == 0 && !p.started {
+        let reply = identify(part(d, "authentication"), password)
+        if reply.is_empty() { p.denied = true
+            p.warning = "Enable password authentication in OBS."
+            return }
+        p.started = true
+        p.outbox.push(move reply)
+        return
+    }
+    if op == 2 && p.started && !p.online {
+        p.online = true
+        p.ask_obs("GetSceneList")
+        p.ask_obs("GetRecordStatus")
+        p.ask_obs("GetStreamStatus")
+        return
+    }
+    if !p.online { return }
+    if op == 5 {
+        let data = part(d, "eventData")
+        match field(d, "eventType") {
+            "CurrentProgramSceneChanged" => p.obs.current = field(data, "sceneName")
+            "SceneListChanged" | "SceneNameChanged" | "SceneCreated" | "SceneRemoved" => p.ask_obs("GetSceneList")
+            "RecordStateChanged" => {
+                p.obs.recording = part(data, "outputActive").as_bool()
+                p.obs.paused = field(data, "outputState") == "OBS_WEBSOCKET_OUTPUT_PAUSED"
+            }
+            "StreamStateChanged" => p.obs.streaming = part(data, "outputActive").as_bool()
+            _ => {}
+        }
+    }
+    if op != 7 { return }
+    let kind = field(d, "requestType")
+    let status = part(d, "requestStatus")
+    if !(part(status, "result").as_bool() ?? false) {
+        p.warning = "OBS refused ${brief(kind, 40)}. Check its settings and retry."
+        return
+    }
+    let data = part(d, "responseData")
+    match kind {
+        "GetSceneList" => {
+            p.obs.current = field(data, "currentProgramSceneName")
+            p.obs.scenes = []
+            let scenes = part(data, "scenes")
+            if scenes is .List { items } {
+                let size: u64 = 0
+                for i in 0..items.len() {
+                    let id = field(items[i], "sceneName")
+                    if id.is_empty() { continue }
+                    size += 32 + 2 * quote(id).len()
+                    if size > 60000 { break }
+                    p.obs.scenes.push(blooddeck.plugins.Device { id: id.clone(), title: move id })
+                }
+            }
+            p.scenes_changed = true
+        }
+        "GetRecordStatus" => {
+            p.obs.recording = part(data, "outputActive").as_bool()
+            p.obs.paused = part(data, "outputPaused").as_bool() ?? false
+        }
+        "GetStreamStatus" => p.obs.streaming = part(data, "outputActive").as_bool()
+        "SetCurrentProgramScene" => p.ask_obs("GetSceneList")
+        "ToggleRecord" => p.ask_obs("GetRecordStatus")
+        "ToggleStream" => p.ask_obs("GetStreamStatus")
+        _ => {}
+    }
+}
+
+fn Studio.display(s: Studio, k: Key) -> Display {
+    let status = "Program scene: ${brief(s.current, 80)}"
+    if k.action == "record" || k.action == "stream" || k.action == "live" {
+        let record = k.action == "record"
+        let active = if record { s.recording } else { s.streaming }
+        let .Some(on) = active else { return Display { label: "Checking", icon: "obs", detail: "Waiting for OBS status." } }
+        let label = if record { if s.paused { "Paused" } else if on { "Recording" } else { "Stopped" } } else if on { "Live" } else { "Offline" }
+        let icon = if record && s.paused { "pause" } else if on { "record" } else { "obs" }
+        return Display { label: label.clone(), icon, detail: "OBS · $label · $status" }
+    }
+    if k.target.is_empty() { return Display { label: "Pick scene", icon: "obs", detail: status } }
+    if !s.has(k.target) { return Display { label: "No scene", icon: "cross", detail: "Scene not found. $status" } }
+    let title = if k.name.is_empty() { brief(k.target, 24) } else { brief(k.name, 24) }
+    Display { label: move title, icon: if k.target == s.current { "check" } else { "obs" }, detail: status }
+}

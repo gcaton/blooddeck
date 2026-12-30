@@ -7,7 +7,7 @@ fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc 
     s.closing.push(s.deck)
     s.deck = -1
     for key in s.set_held(Vec.filled(blooddeck.devices.MOST_KEYS, false)) {
-        release(mut s, key)
+        key_event(mut s, "", key, "key_cancel")
     }
 }
 
@@ -63,9 +63,15 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc
         }
     }
     let .Some(keys) = got else { return }
-    for key in s.set_held(keys) {
-        if s.held[key] { press(mut s, key) } else { release(mut s, key) }
+    // A report describes one profile, even if it also presses a profile key.
+    let changed = s.set_held(keys)
+    let turn: Option<u64> = .None
+    for key in changed {
+        if !s.held[key] { release(mut s, key) } else if s.action(key) is .Profile { .. } {
+            if turn.is_none() { turn = .Some(key) }
+        } else { press(mut s, key) }
     }
+    if turn is .Some(key) { press(mut s, key) }
 }
 
 /// Draws every deck key whose picture is out of date.

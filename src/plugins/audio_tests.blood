@@ -1,0 +1,22 @@
+namespace blooddeck.bundled
+
+test "tab separated audio nodes keep stable names and a default per direction" {
+    let nodes = audio_nodes("41\tspeakers\tAudio/Sink\t*\n42\theadset\tAudio/Sink\t \ninvalid\n", false)
+    nodes.append_move(audio_nodes("43\tmic\tAudio/Source\t*\n44\twebcam\tAudio/Source\t \n", true))
+    assert audio_id(nodes, "headset", false) == "42"
+    assert audio_id(nodes, "headset", true).is_empty()
+    assert switch_to(nodes, "headset", "") == "42" && switch_to(nodes, "speakers", "headset") == "42"
+    assert switch_to(nodes, "", "") == "42" && switch_to(nodes, "@inputs", "") == "44"
+    assert switch_to(nodes, "speakers", "gone").is_empty() && switch_to(nodes, "speakers", "mic").is_empty()
+    assert default_label(nodes, "mic", "") == "mic" && default_label(nodes, "gone", "") == "Missing"
+}
+
+test "an active player wins, then the last one, unless explicitly pinned" {
+    let list: Vec<Player> = [Player { name: "web", playing: false }, Player { name: "music", playing: true }]
+    assert choose_player(list, "", "web") is .Some(p) && p.name == "music"
+    assert choose_player(list, "web", "music") is .Some(p) && p.name == "web"
+    assert choose_player(list, "missing", "music").is_none()
+    list[1].playing = false
+    assert choose_player(list, "", "music") is .Some(p) && p.name == "music"
+    assert artist_of("{\"data\":{\"xesam:artist\":{\"data\":[\"Luna\"]}}}") == "Luna"
+}

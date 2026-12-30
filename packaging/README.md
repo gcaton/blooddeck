@@ -7,6 +7,11 @@ A Flatpak can't install udev rules, so its users have to copy `60-blooddeck.rule
 keeps its config in `~/.var/app/io.github.gcaton.blooddeck/config/blooddeck`. Keys and your own
 plugins start programs outside the sandbox.
 
+The scalable launcher artwork in `io.github.gcaton.blooddeck.svg` also ships in
+`src/desktop/logo.blood` for unpackaged builds and tray pixmaps. Update both together.
+The unit tests compare the two. Native builds can use `just install-desktop` after building the
+window. The launcher uses the Wayland app ID as its filename and the X11 class in `StartupWMClass`.
+
 ## Before sending it to Flathub
 
 - The repository has to be public, with a `v0.1.0` tag. The links and the screenshot in the metainfo

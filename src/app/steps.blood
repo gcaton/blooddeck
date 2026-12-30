@@ -1,0 +1,46 @@
+/// A multi-action stores references to configured keys. Edits to a preset
+/// or macro automatically apply to every key that uses it.
+namespace blooddeck.config
+
+@derive(std.Json, Eq, Show)
+@std.Json(deny_unknown_fields: true)
+pub struct Step {
+    profile: str
+    key: u64
+}
+
+pub fn Config.lookup(c: Config, step: Step) -> Option<Key> {
+    for p in c.profiles {
+        if p.name != step.profile { continue }
+        for k in p.keys {
+            if k.key == step.key { return .Some(k.clone()) }
+        }
+    }
+    .None
+}
+
+/// Only standalone host actions and bundled plugins with a completion
+/// response can be steps. No recursion or actions that need a held key.
+pub fn Config.can_use(c: Config, key: Key) -> bool {
+    if key.sequence.is_some() { return false }
+    if !key.run.is_empty() || !key.profile.is_empty() || !key.hotkey.is_empty() { return true }
+    if key.plugin.is_empty() || blooddeck.catalog.meant(c, key.plugin).is_none() { return false }
+    let settings: std.json.Value = if key.settings is .Some(v) { v.clone() } else { .Null }
+    match key.plugin {
+        "macro" => blooddeck.measuring.text(settings, "repeat").is_empty()
+        "audio-device" | "keylight" | "monitor" | "mute" | "volume-up" | "volume-down" | "play-pause" | "next-track" | "previous-track" => true
+        _ => false
+    }
+}
+
+fn Config.retarget(mut c: Config, replace: |Step| -> Step) {
+    for p in mut c.profiles {
+        for k in mut p.keys {
+            let copy = k.sequence.clone()
+            if move copy is .Some(steps) {
+                let updated = [replace(step) for step in steps]
+                k.sequence = .Some(move updated)
+            }
+        }
+    }
+}

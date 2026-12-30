@@ -1,0 +1,55 @@
+namespace blooddeck.state
+
+/// One sequence runs at a time. The connection and ticket together identify
+/// the only completion that can advance it. A changed view drops the plan.
+pub struct Sequence {
+    key: u64 = 0
+    steps: Vec<blooddeck.config.Step> = []
+    next: u64 = 0
+    waiting: i32 = -1
+    ticket: u64 = 0
+    ticks: u64 = 0
+    label: str = ""
+}
+
+pub fn State.step_failed(mut s: State, reason: str) {
+    let at = s.sequence.next + 1
+    let key = s.sequence.key
+    s.labels[key] = "Step $at failed"
+    s.status = "Multi-action, step $at: $reason"
+    s.sequence = Sequence { key, label: s.sequence.label.clone(), ticks: 6 }
+}
+
+pub fn State.tick_sequence(mut s: State) {
+    if s.sequence.ticks == 0 { return }
+    s.sequence.ticks -= 1
+    if s.sequence.ticks != 0 { return }
+    if s.sequence.waiting >= 0 { return s.step_failed("No reply") }
+    s.labels[s.sequence.key] = s.sequence.label.clone()
+    s.sequence = Sequence {}
+}
+
+pub fn State.start_steps(mut s: State, key: u64, steps: Vec<blooddeck.config.Step>) -> bool {
+    if s.sequence.waiting >= 0 {
+        s.status = "A multi-action is running"
+        return false
+    }
+    if s.sequence.ticks != 0 { s.labels[s.sequence.key] = s.sequence.label.clone() }
+    s.sequence = Sequence { key, steps: steps.clone(), label: s.labels[key].clone() }
+    if steps.is_empty() {
+        s.step_failed("Choose a step first")
+        return false
+    }
+    true
+}
+
+pub fn State.completed(mut s: State, fd: i32, ticket: u64, problem: str) -> bool {
+    if fd < 0 || s.sequence.waiting != fd || s.sequence.ticket != ticket { return false }
+    if !problem.is_empty() {
+        s.step_failed(problem)
+        return false
+    }
+    s.sequence.waiting = -1
+    s.sequence.next += 1
+    true
+}

@@ -85,6 +85,13 @@ fn save_form(mut s: blooddeck.state.State, mut text: str, field: str, at: Places
             }
             s.editor.show_app(app.id)
         }
+        if field.is_empty() && s.editor.new_login()? is .Some(login) {
+            blooddeck.accounts.keep(s.editor.plugin, login) catch {
+                std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "Can't save the connection: $kind." }
+            }
+            s.editor.show_app(login.url)
+            service_event(mut s, "retry")
+        }
         save(s.config_error, text, at.config) { now => s.editor.apply(now)? }?
     } catch {
         blooddeck.config.Invalid { reason } => {
@@ -131,6 +138,7 @@ fn show_key(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs, std.s
     let .Some(form) = blooddeck.editor.Editor.open(s.config, s.profile, key, around) else { return }
     s.editor = form.clone()
     s.locked = s.editor.plugin == "monitor" && blooddeck.access.is_locked()
+    if s.editor.wants_service() && blooddeck.accounts.saved(s.editor.plugin) is .Some(login) { s.editor.show_app(login.url) }
     if s.editor.wants_app() && blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
     s.panel = .EditKey
 }
@@ -153,13 +161,19 @@ fn put_item(mut s: blooddeck.state.State, id: str, key: Option<u64>, mut text: s
         return
     }
     let profile = s.profile_name()
+    if save_settings(mut s, text, at.config) is .Some(next) { text = next }
     let next = change(s, text, at.config) { mut c => c.put_item(profile, to, item)? } catch {
         blooddeck.config.Invalid { reason } => {
             s.library_error = reason
             return
         }
     }
-    commit(mut s, mut text, next, "", at)
+    if next != text || (!item.plugin.is_empty() && item.plugin == s.plugin_on(to)) {
+        s.remember(text, "")
+        s.replace_binding(profile, to)
+        text = next
+        use_config(mut s, text, profile, at)
+    }
     s.chosen = .Some(to)
     show_key(mut s)
     // Whoever takes a hotkey wants to say which.
@@ -203,7 +217,7 @@ fn drop(mut s: blooddeck.state.State, move drag: blooddeck.state.Drag, mut text:
             return
         }
     }
-    commit(mut s, mut text, next, "", at)
+    move_keys(mut s, mut text, next, drag, profile, to, at)
     // What was chosen stays chosen, wherever it went.
     if s.chosen == .Some(from) { s.chosen = .Some(to) } else if drag.home != profile { s.chosen = .None } else if s.chosen == .Some(to) { s.chosen = .Some(from) }
     show_key(mut s)
@@ -231,17 +245,26 @@ fn drop_on_card(mut s: blooddeck.state.State, drag: blooddeck.state.Drag, index:
             return
         }
     }
-    commit(mut s, mut text, next, "", at)
+    move_keys(mut s, mut text, next, drag, profile, to, at)
     if s.profile_name() != drag.home || (drag.from.is_some() && s.chosen == drag.from) {
         s.chosen = .None
         show_key(mut s)
     }
 }
 
+/// Two identical timers can trade places without changing the file.
+fn move_keys(mut s: blooddeck.state.State, mut text: str, next: str, drag: blooddeck.state.Drag, profile: str, to: u64, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    s.remember(text, "")
+    if drag.from is .Some(from) { s.swap_bindings(drag.home, from, profile, to) }
+    text = next.clone()
+    use_config(mut s, text, s.profile_name(), at)
+}
+
 /// Leaves the key in the form with nothing on it.
 fn clear_key(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     s.recorder = .None
     s.typed = 0
+    if save_settings(mut s, text, at.config) is .Some(next) { text = next }
     let next = change(s, text, at.config) { mut c => c.clear_key(s.editor.profile, s.editor.key)? } catch {
         blooddeck.config.Invalid { reason } => {
             s.editor.error = reason
@@ -278,13 +301,14 @@ fn undo(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys
     s.typed = 0
     let before = s.history.pop() catch { NotFound { .. } => return }
     s.history_field = ""
-    let next = save(s.config_error, text, at.config) { _ => before.clone() } catch {
+    let next = save(s.config_error, text, at.config) { _ => before.text.clone() } catch {
         blooddeck.config.Invalid { reason } => {
             s.status = "Not undone: $reason"
             s.history.push(move before)
             return
         }
     }
+    s.bindings = before.bindings.clone()
     text = next
     use_config(mut s, text, s.profile_name(), at)
     refresh(mut s)
@@ -337,6 +361,11 @@ fn change_profile(mut s: blooddeck.state.State, how: blooddeck.profiles.Change, 
     }
     let show = if how == .Rename && s.profile_name() == s.profile_form.profile { s.profile_form.name.value.trim().clone() } else { s.profile_name() }
     s.remember(text, "")
+    if how == .Rename {
+        for b in mut s.bindings {
+            if b.profile == s.profile_form.profile { b.profile = s.profile_form.name.value.trim().clone() }
+        }
+    }
     text = next
     use_config(mut s, text, show, at)
     if how == .Delete { s.panel = .Library } else { s.profile_form = blooddeck.profiles.Form.open(s.profile_name()) }
@@ -352,7 +381,9 @@ fn save_settings(mut s: blooddeck.state.State, text: str, config_path: str) -> O
         }
     }
     // Undoing something else must not bring back an old count.
-    s.history = [with_settings(old, s.unsaved) ?? old.clone() for old in s.history]
+    for old in mut s.history {
+        old.text = with_settings(old.text, blooddeck.state.matching(s.unsaved, old.bindings)) ?? old.text.clone()
+    }
     s.unsaved.clear()
     if s.status.starts_with("Plugin settings ") { s.status = "" }
     .Some(next)
@@ -367,7 +398,9 @@ fn save_brightness(mut s: blooddeck.state.State, text: str, config_path: str) ->
             return .None
         }
     }
-    s.history = [with_brightness(old, s.config.brightness) ?? old.clone() for old in s.history]
+    for old in mut s.history {
+        old.text = with_brightness(old.text, s.config.brightness) ?? old.text.clone()
+    }
     s.brightness_unsaved = false
     .Some(next)
 }

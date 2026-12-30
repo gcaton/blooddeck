@@ -15,6 +15,7 @@ test "times" {
 
 test "microphone and counting" {
     assert microphone_label("Volume: 1.00\n") == "Mic on" && microphone_label("Volume: 1.00 [MUTED]\n") == "Muted" && microphone_label("") == "No mic"
+    assert counted(18446744073709551614, 4, false) == 18446744073709551615
     assert counted(5, 2, false) == 7 && counted(5, 2, true) == 3 && counted(1, 2, true) == 0
 }
 
@@ -27,13 +28,18 @@ test "the title of what is playing" {
 fn timer(then: str, style: str) -> std.json.Value { std.json.Value.parse("{\"minutes\":1,\"then\":\"$then\",\"style\":\"$style\"}") ?? .Null }
 
 test "a timer counts down, blinks or starts again" {
-    let none: Vec<u64> = Vec.filled(4, 0)
-    let p = Plugin { name: "timer", ends: none.clone(), since: none.clone(), lap: none.clone(), down: none.clone() }
-    assert p.timer_face(0, timer("", ""), "", 100 * SECOND).label == "1 min"
-    p.ends[0] = 160 * SECOND
-    assert p.timer_face(0, timer("", ""), "", 130 * SECOND).label == "0:30"
-    assert p.timer_face(0, timer("", "fill"), "", 130 * SECOND).icon.starts_with("<svg")
-    assert p.timer_face(0, timer("", ""), "", 170 * SECOND).label == "Done"
-    assert p.timer_face(0, timer("blink", ""), "", 170 * SECOND).icon != p.timer_face(0, timer("blink", ""), "", 170 * SECOND + SECOND / 2).icon
-    assert p.timer_face(0, timer("again", ""), "", 170 * SECOND).label == "0:50" && p.ends[0] == 220 * SECOND
+    let p = Timepiece { context: 1, settings: timer("", ""), name: "" }
+    assert p.timer_face(100 * SECOND).label == "1 min"
+    p.end = 160 * SECOND
+    assert p.timer_face(130 * SECOND).label == "0:30"
+    p.settings = timer("", "fill")
+    assert p.timer_face(130 * SECOND).icon.starts_with("<svg")
+    assert p.advance(170 * SECOND)
+    assert p.timer_face(170 * SECOND).label == "Done"
+    p.settings = timer("blink", "")
+    assert p.timer_face(170 * SECOND).icon != p.timer_face(170 * SECOND + SECOND / 2).icon
+    p.settings = timer("again", "")
+    p.done = false
+    assert p.advance(170 * SECOND)
+    assert p.timer_face(170 * SECOND).label == "0:50" && p.end == 220 * SECOND
 }

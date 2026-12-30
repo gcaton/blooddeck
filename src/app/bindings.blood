@@ -1,0 +1,90 @@
+/// Runtime identities belong to configured actions. They never go in config.json.
+namespace blooddeck.state
+
+pub struct Binding {
+    id: u64
+    plugin: str
+    profile: str
+    key: u64
+}
+
+pub struct Change {
+    text: str
+    bindings: Vec<Binding>
+}
+
+/// Keep identities for edits in place. A removed key cannot receive a late save.
+fn State.bind_keys(mut s: State) {
+    let current: Vec<Binding> = []
+    for p in s.config.profiles {
+        for k in p.keys {
+            if k.plugin.is_empty() { continue }
+            let id: u64 = 0
+            for b in s.bindings {
+                if b.profile == p.name && b.key == k.key && b.plugin == k.plugin {
+                    id = b.id
+                    break
+                }
+            }
+            if id == 0 {
+                s.serial += 1
+                id = s.serial
+            }
+            current.push(Binding { id, plugin: k.plugin.clone(), profile: p.name.clone(), key: k.key })
+        }
+    }
+    s.bindings = move current
+}
+
+pub fn State.context(s: State, name: str, key: u64) -> u64 {
+    for b in s.bindings {
+        if b.profile == s.config.profiles[s.profile].name && b.key == key && b.plugin == name { return b.id }
+    }
+    0
+}
+
+pub fn State.view_for(s: State, name: str, contexts: bool) -> blooddeck.plugins.Message {
+    let m = blooddeck.plugins.appear(s.plugin_view(name))
+    if contexts {
+        if name == "desktop" && blooddeck.catalog.meant(s.config, name).is_some() && s.config.brightness is .Some(level) { m.settings = .Some(std.json.Value.from_u64(level)) }
+        for k in mut m.keys {
+            k.context = .Some(s.context(name, k.key))
+        }
+        m.active = [b.id for b in s.bindings if b.plugin == name]
+    }
+    m
+}
+
+/// Explicitly replacing a key starts a new action, even for the same
+/// plugin and settings. An ordinary edit keeps its runtime identity.
+pub fn State.replace_binding(mut s: State, profile: str, key: u64) {
+    s.bindings.retain { b => b.profile != profile || b.key != key }
+}
+
+pub fn State.swap_bindings(mut s: State, home: str, from: u64, profile: str, to: u64) {
+    for b in mut s.bindings {
+        if b.profile == home && b.key == from {
+            b.profile = profile.clone()
+            b.key = to
+        } else if b.profile == profile && b.key == to {
+            b.profile = home.clone()
+            b.key = from
+        }
+    }
+}
+
+/// Apply pending settings at the places their keys had in this version of the config.
+pub fn matching(list: Vec<blooddeck.config.KeySettings>, bindings: Vec<Binding>) -> Vec<blooddeck.config.KeySettings> {
+    let out: Vec<blooddeck.config.KeySettings> = []
+    for new in list {
+        for b in bindings {
+            if b.id != new.context || b.plugin != new.plugin { continue }
+            let placed = new.clone()
+            placed.profile = b.profile.clone()
+            placed.key = b.key
+            out.push(move placed)
+            break
+        }
+    }
+    out
+}

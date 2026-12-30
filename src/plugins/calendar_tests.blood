@@ -1,0 +1,15 @@
+namespace blooddeck.bundled
+
+test "city clocks allow zone names and signed half-hour offsets" {
+    assert valid_zone("Australia/Brisbane") && valid_zone("Etc/GMT+5") && valid_zone("UTC")
+    assert !valid_zone("../../etc") && !valid_zone("/London") && !valid_zone("bad name")
+    assert offset_seconds("+0530") == .Some(19800) && offset_seconds("-0330") == .Some(-12600)
+    assert offset_seconds("bad").is_none() && offset_seconds("+1560").is_none()
+}
+
+test "event countdowns use calendar days including leap days" {
+    let today = std.time.parse_date("2028-02-28")?
+    assert days(today, "2028-03-01") == "2 days" && days(today, "2028-02-29") == "1 day"
+    assert days(today, "2028-02-28") == "Today" && days(today, "2028-01-01") == "Passed"
+    assert days(today, "2027-02-29") == "Bad date"
+}

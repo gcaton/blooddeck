@@ -8,6 +8,9 @@ pub struct Sensor {
     /// What to call it in the form, and in a few letters on a key.
     title: str
     short: str
+    /// Group multiple chips, cores and memory modules by hardware type.
+    group: str = ""
+    charging: bool = false
     /// The file or device to read.
     at: str
     /// What it says now.
@@ -67,6 +70,7 @@ pub fn temperatures() -> Vec<Sensor> needs { std.sys.Fs } {
             let core = if label.starts_with("Core ") { " ${label[5..label.len()]}" } else { "" }
             let s = Sensor {
                 id: "$driver$which/${if label.is_empty() { own } else { label }}", title: if core.is_empty() { "$what$which$name" } else { "Core$core" }, at: move at, now
+                group: what.clone()
                 short: if plain { "$what$which" } else if !core.is_empty() { "Core$core" } else { "$what$which$name" }
             }
             if main.is_empty() && what == "CPU" && plain { main.push(move s) } else { rest.push(move s) }
@@ -76,6 +80,27 @@ pub fn temperatures() -> Vec<Sensor> needs { std.sys.Fs } {
         main.push(s.clone())
     }
     main
+}
+
+/// Cards with readable load counters. Prefer a PCI address to a driver-assigned card number.
+pub fn graphics() -> Vec<Sensor> needs { std.sys.Fs } {
+    let out: Vec<Sensor> = []
+    for name in names("/sys/class/drm") {
+        if !name.starts_with("card") || name.contains("-") { continue }
+        let card = "/sys/class/drm/$name"
+        let busy = "$card/device/gpu_busy_percent"
+        let idle = "$card/gt/gt0/rc6_residency_ms"
+        let kind = if std.sys.Fs.exists(busy) ?? false { "AMD" } else if std.sys.Fs.exists(idle) ?? false { "Intel" } else { continue }
+        let id = name.clone()
+        for line in word("$card/device/uevent").lines() {
+            if line.starts_with("PCI_SLOT_NAME=") { id = line.replace("PCI_SLOT_NAME=", "") }
+        }
+        out.push(Sensor { id: id.clone(), title: "$kind · $id", short: kind.clone(), at: if kind == "AMD" { busy.clone() } else { idle.clone() } })
+    }
+    for slot in names("/proc/driver/nvidia/gpus") {
+        out.push(Sensor { id: slot.clone(), title: "NVIDIA · $slot", short: "NVIDIA", at: slot.clone() })
+    }
+    out
 }
 
 /// Every fan that turns, in turns per minute.
@@ -113,6 +138,7 @@ pub fn batteries() -> Vec<Sensor> needs { std.sys.Fs } {
         let s = Sensor {
             id: if device && !model.is_empty() { model.clone() } else { name.clone() }
             title: if device && !model.is_empty() { model.clone() } else if device { name.clone() } else { "This computer" }
+            charging: word("$POWER/$name/status") == "Charging"
             short: move short, at: move at, now: std.num.parse_u64(text) ?? 0
         }
         if device { others.push(move s) } else { own.push(move s) }
@@ -147,8 +173,13 @@ pub fn adapters() -> Vec<Sensor> needs { std.sys.Fs } {
 /// Connected monitors, with the I2C device to reach each. Tests name a pretend one in `BLOODDECK_MONITOR`.
 pub fn monitors() -> Vec<Sensor> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var_non_empty("BLOODDECK_MONITOR") is .Some(path) {
-        if !(std.sys.Fs.exists(path) ?? false) { return [] }
-        return [Sensor { id: "Pretend", title: "Pretend", short: "Monitor", at: path }]
+        let fake: Vec<Sensor> = []
+        for file in path.split(":") {
+            if !(std.sys.Fs.exists(file) ?? false) { continue }
+            let id = if fake.is_empty() { "Pretend" } else { "Pretend #${fake.len() + 1}" }
+            fake.push(Sensor { id: id.clone(), title: id, short: "Monitor", at: file.clone() })
+        }
+        return fake
     }
     let out: Vec<Sensor> = []
     for name in names("/sys/class/drm") {

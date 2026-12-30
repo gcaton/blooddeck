@@ -19,6 +19,10 @@ pub struct Reading {
     value: str
     /// How much, from 0 to 100.
     percent: u64
+    /// A preset the form can capture without making a second network request.
+    @std.Json(omit_empty: true) lights: Vec<blooddeck.keylight.Sample> = []
+    /// Seconds east of UTC for clock and date previews.
+    @std.Json(omit_empty: true) offset: Option<i64> = .None
     /// The last measurements, newest last, on the same scale.
     @std.Json(omit_empty: true) history: Vec<u64> = []
     /// Its parts on the same scale, such as the cores of a processor.
@@ -27,6 +31,8 @@ pub struct Reading {
     scarce: bool = false
     /// Whether no amount is bad, as with the volume.
     calm: bool = false
+    /// This key has crossed a configured warning threshold.
+    alert: bool = false
     /// How often it was measured, which moves the waves.
     tick: u64 = 0
     /// The icon to go with it, one of `glyphs`.
@@ -72,6 +78,7 @@ pub fn draw(look: str, r: Reading, picked: str) -> Option<str> {
         "number" => "${label(r.name, 50.0, 34.0, 17.0)}${value(r.value, 50.0, 76.0, if r.value.len() > 3 { 40.0 } else { 46.0 })}"
         _ => return .None
     }
+    if r.alert { inside.push("<circle cx='90' cy='10' r='9' fill='#cf1232'/><path d='M90 5v6m0 3v.4' stroke='#fff' stroke-width='2.5' stroke-linecap='round'/>") }
     .Some(blooddeck.lettering.wide_sheet(inside))
 }
 
@@ -86,6 +93,7 @@ struct Tone {
 fn Reading.tone(r: Reading, color: str) -> Tone { r.tone_at(color, r.percent) }
 
 fn Reading.tone_at(r: Reading, color: str, percent: u64) -> Tone {
+    if r.alert { return level(100) }
     match color {
         "plain" => Tone { ink: "currentColor", deep: "currentColor" }
         "red" => Tone { ink: "#ff6b70", deep: "#a3182d" }

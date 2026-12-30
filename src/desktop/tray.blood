@@ -101,6 +101,15 @@ fn Tray.answer(mut t: Tray, m: blooddeck.dbus.Message) needs { std.os.Libc } fai
 
 /// Writes the answer to `m` and returns its signature, or `.None` for a call we don't support.
 fn reply_body(m: blooddeck.dbus.Message, mut w: blooddeck.dbus.Writer) -> Option<str> {
+    if m.path == ITEM_PATH && m.member == "Get" {
+        let (_, at) = blooddeck.dbus.text_at(m.body, 0) ?? return .None
+        let (name, _) = blooddeck.dbus.text_at(m.body, at) ?? return .None
+        if name == "IconPixmap" { icon_pixmaps(mut w) } else if name == "IconName" {
+            w.signature("s")
+            w.text(blooddeck.logo.ID)
+        } else { return .None }
+        return .Some("v")
+    }
     if m.member == "GetAll" {
         w.array(8) { mut w =>
             if m.path == ITEM_PATH { item_properties(mut w) } else { w.entry_u32("Version", "u", 3) }
@@ -155,27 +164,24 @@ fn item_properties(mut w: blooddeck.dbus.Writer) {
     w.entry_text("Id", "s", "blooddeck")
     w.entry_text("Title", "s", "blooddeck")
     w.entry_text("Status", "s", "Active")
-    w.entry_text("IconName", "s", "")
+    w.entry_text("IconName", "s", blooddeck.logo.ID)
     w.entry_text("Menu", "o", MENU_PATH)
     w.entry_u32("ItemIsMenu", "b", 0)
     w.align(8)
     w.text("IconPixmap")
+    icon_pixmaps(mut w)
+}
+
+fn icon_pixmaps(mut w: blooddeck.dbus.Writer) {
     w.signature("a(iiay)")
     w.array(8) { mut w =>
-        let side = blooddeck.art.DROP
-        w.align(8)
-        w.u32(side)
-        w.u32(side)
-        w.array(1) { mut w =>
-            for y in 0..side.to_i64() {
-                for x in 0..side.to_i64() {
-                    let inside = blooddeck.art.in_drop(x, y)
-                    w.b.push_byte(if inside { 255 } else { 0 })
-                    w.b.push_byte(if inside { 220 } else { 0 })
-                    w.b.push_byte(if inside { 30 } else { 0 })
-                    w.b.push_byte(if inside { 30 } else { 0 })
-                }
-            }
+        for side in [16u32, 22u32, 24u32, 32u32, 48u32, 64u32] {
+            let pixels = blooddeck.logo.pixmap(side)
+            if pixels.is_empty() { continue }
+            w.align(8)
+            w.u32(side)
+            w.u32(side)
+            w.array(1) { mut w => w.b.push_bytes(pixels) }
         }
     }
 }

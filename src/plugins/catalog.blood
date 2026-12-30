@@ -27,7 +27,7 @@ pub struct Setting {
     drawn: bool = false
     /// Whether it is text to type.
     words: bool = false
-    /// What this computer has that adds to the picks, one of `SOURCES`. Empty if nothing does.
+    /// A local source, or this plugin’s name for choices sent by the plugin.
     source: str = ""
     /// If set, it only matters while the setting of this name is one of `among`, as JSON.
     over: str = ""
@@ -46,16 +46,17 @@ pub struct Found {
     picks: Vec<Pick>
 }
 
-pub const SOURCES: [str; 7] = ["temperatures", "fans", "batteries", "disks", "adapters", "monitors", "keylight"]
-
 fn found_pick(s: blooddeck.sensors.Sensor, unit: str) -> Pick {
     Pick { value: (std.json.Value.Str { value: s.id.clone() }).encode(), title: if unit.is_empty() { s.title.clone() } else { "${s.title}, ${s.now}$unit" } }
 }
 
 /// Looks at what the computer has now. The processor as a whole is the usual pick already.
 pub fn look_around() -> Vec<Found> needs { std.sys.Env, std.sys.Fs } {
+    let temperatures = blooddeck.sensors.temperatures()
     [
-        Found { source: "temperatures", picks: [found_pick(s, "°") for s in blooddeck.sensors.temperatures() if s.title != "CPU"] }
+        Found { source: "gpus", picks: [found_pick(s, "") for s in blooddeck.sensors.graphics()] }
+        Found { source: "rows", picks: [found_pick(s, "°") for s in temperatures] }
+        Found { source: "temperatures", picks: [found_pick(s, "°") for s in temperatures if s.title != "CPU"] }
         Found { source: "fans", picks: [found_pick(s, " rpm") for s in blooddeck.sensors.fans()] }
         Found { source: "batteries", picks: [found_pick(s, "%") for s in blooddeck.sensors.batteries()] }
         Found { source: "disks", picks: [found_pick(s, "") for s in blooddeck.sensors.disks()] }
@@ -107,11 +108,12 @@ fn example(plugin: str) -> blooddeck.meters.Reading {
 /// How a key of `plugin` would look with that pick of its style, given its settings, the last amount if
 /// known, and the user's own name for it.
 pub fn drawing(plugin: str, style: str, settings: std.json.Value, measured: Option<blooddeck.meters.Reading>, own: str) -> str needs { std.sys.Clock } {
+    let offset: Option<i64> = if measured is .Some(reading) { reading.offset } else { .None }
     if plugin == "clock" {
-        let now = blooddeck.bundled.moment(settings) ?? blooddeck.faces.Shown { hour: 10, minute: 9, second: 0 }
+        let now = blooddeck.bundled.moment(settings, offset) ?? blooddeck.faces.Shown { hour: 10, minute: 9, second: 0 }
         return blooddeck.faces.draw(style, now) ?? ""
     }
-    if plugin == "date" { return blooddeck.bundled.date_drawing(settings, style) }
+    if plugin == "date" { return blooddeck.bundled.date_drawing(settings, style, offset) }
     let r = if measured is .Some(now) { now.clone() } else { example(plugin) }
     if r.icon.is_empty() { r.icon = plugin.clone() }
     if !own.is_empty() {
@@ -155,11 +157,27 @@ fn monitor_options() -> Vec<Setting> {
     }
     let first: Vec<Setting> = [
         setting("does", "Change", [pick("\"\"", "Brightness"), pick("\"contrast\"", "Contrast"), pick("\"volume\"", "Volume"), pick("\"input\"", "Input"), pick("\"power\"", "On or off")])
-        sensor("Monitor", [pick("\"\"", "The first one")], "monitors")
+        sensor("Monitor", [pick("\"\"", "The first one"), pick("\"all\"", "All monitors")], "monitors")
     ]
-    let amount = both([setting("way", "A press", [pick("\"\"", "Up"), pick("\"down\"", "Down"), pick("\"set\"", "Sets it")]), Setting { name: "percent", caption: "Percent", start: 10 }], looks(["fill", "blocks", "ring", "dial", "number", "icon"]))
+    let amount = both([setting("way", "A press", [pick("\"\"", "Up"), pick("\"down\"", "Down"), pick("\"set\"", "Sets it"), pick("\"pair\"", "Day and evening")]), Setting { name: "percent", caption: "Percent", start: 10 }], looks(["fill", "blocks", "ring", "dial", "number", "icon"]))
     let input: Vec<Setting> = [setting("input", "Input", inputs), setting("back", "Pressed again, goes to", back)]
-    both(both(first, only(amount, "does", amounts)), only(input, "does", ["\"input\""]))
+    let options = both(both(first, only(amount, "does", amounts)), only(input, "does", ["\"input\""]))
+    both(move options, [
+        Setting { name: "day", caption: "Day level (%)", start: 80, over: "way", among: ["\"pair\""] }
+        Setting { name: "evening", caption: "Evening level (%)", start: 30, over: "way", among: ["\"pair\""] }
+    ])
+}
+
+fn output(name: str) -> Setting {
+    Setting { name: "device", caption: "Output", source: name.clone(), picks: [pick("\"\"", "Default output")] }
+}
+
+fn player(name: str) -> Setting {
+    Setting { name: "player", caption: "Player", source: name.clone(), picks: [pick("\"\"", "Active player")] }
+}
+
+fn repeat_volume() -> Setting {
+    Setting { name: "repeat", caption: "Repeat while held in ms, or 0 for once" }
 }
 
 fn volume_options() -> Vec<Setting> {
@@ -168,7 +186,7 @@ fn volume_options() -> Vec<Setting> {
 
 fn keylight_options() -> Vec<Setting> {
     let options: Vec<Setting> = [
-        Setting { name: "light", caption: "Light", source: "keylight", picks: [pick("\"all\"", "All Key Lights"), pick("\"manual\"", "Enter an address")] }
+        Setting { name: "light", caption: "Light", source: "keylight", picks: [pick("\"all\"", "All Key Lights"), pick("\"manual\"", "Enter an address"), pick("\"group\"", "Choose a group")] }
         Setting { name: "host", caption: "IP address or host name", words: true, over: "light", among: ["\"manual\""] }
         Setting { name: "port", caption: "Port", start: 9123, over: "light", among: ["\"manual\""] }
         setting("action", "A press", [
@@ -192,6 +210,10 @@ fn pick(value: str, title: str) -> Pick { Pick { value: value.clone(), title: ti
 /// The date formats of the clock, for `std.time.format_civil`, and what each looks like.
 const DATES: [(str, str); 7] = [("%a %d %b", "Wed 30 Dec"), ("%a %d", "Wed 30"), ("%d %b", "30 Dec"), ("%b %d", "Dec 30"), ("%d/%m", "30/12"), ("%m/%d", "12/30"), ("%Y-%m-%d", "2026-12-30")]
 
+fn time_zone() -> Setting { Setting { name: "zone", caption: "Time zone such as Europe/London, blank for local", words: true } }
+
+fn city() -> Setting { Setting { name: "city", caption: "City or caption", words: true } }
+
 fn clock_options() -> Vec<Setting> {
     let dates: Vec<Pick> = [pick("\"\"", "None")]
     for d in DATES {
@@ -202,68 +224,128 @@ fn clock_options() -> Vec<Setting> {
         Setting { name: "date", caption: "Date", picks: move dates }
         Setting { name: "hours", caption: "Hours", picks: [pick("24", "24"), pick("12", "12, am and pm")] }
         Setting { name: "seconds", caption: "Seconds", picks: [pick("false", "Hide"), pick("true", "Show")] }
+        time_zone(), city()
     ]
 }
 
 pub fn all() -> Vec<Entry> {
+    let warning = Setting { name: "warn", caption: "Warn at this percent, or 0 for automatic" }
     let celsius = setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])
     [
-        Entry { name: "cpu", about: "Shows how busy the processor is.", options: looks(plus(LOAD, "cores")) }
+        Entry { name: "cpu", about: "Shows how busy the processor is.", options: both(looks(plus(LOAD, "cores")), [warning.clone()]) }
         Entry { name: "memory", about: "Shows how much memory is in use.", options: both(looks([l.clone() for l in LOAD]), [
             setting("shows", "Number", [pick("\"\"", "Percent"), pick("\"used\"", "In use"), pick("\"free\"", "Free")])
+            warning.clone()
         ]) }
-        Entry { name: "gpu", about: "Shows how busy the graphics chip is.", options: looks([l.clone() for l in LOAD]) }
+        Entry { name: "gpu", about: "Shows how busy the graphics chip is.", options: both(looks([l.clone() for l in LOAD]), [sensor("Graphics card", [pick("\"\"", "First available")], "gpus"), warning.clone()]) }
         Entry { name: "disk", about: "Shows how full a disk is, or how much room is left.", options: both(looks([l.clone() for l in SHARE]), [
             Setting { name: "shows", caption: "Number", picks: [pick("\"percent\"", "Percent"), pick("\"used\"", "In use"), pick("\"\"", "Free")], usual: "\"\"" }
             sensor("Disk", [pick("\"\"", "Your files")], "disks")
+            Setting { name: "warn", caption: "Warn below this many GB free, or 0 for automatic" }
         ]) }
         Entry { name: "temperature", about: "Shows how hot any part with a sensor is, such as the processor, one core, the SSD or memory.", options: both(looks(plus(LOAD, "thermometer")), [
             sensor("Measure", [pick("\"\"", "Processor"), pick("\"drive\"", "First drive"), pick("\"hottest\"", "Hottest part")], "temperatures")
             celsius.clone()
         ]) }
-        Entry { name: "fan", about: "Shows how fast a fan turns.", options: both(looks(["fill", "blocks", "ring", "dial", "number", "chart", "bars", "icon"]), [sensor("Fan", [pick("\"\"", "The first one")], "fans")]) }
+        Entry { name: "fan", about: "Shows how fast a fan turns.", options: both(looks(["fill", "blocks", "ring", "dial", "number", "chart", "bars", "icon"]), [sensor("Fan", [pick("\"\"", "The first one")], "fans"), Setting { name: "warn", caption: "Warn below this rpm, or 0 for automatic" }]) }
         Entry { name: "network", about: "Shows how fast data comes in or goes out.", options: both(looks(["fill", "number", "chart", "bars", "icon"]), [
-            setting("shows", "Direction", [pick("\"\"", "Down"), pick("\"up\"", "Up")])
+            setting("shows", "Direction", [pick("\"\"", "Down"), pick("\"up\"", "Up"), pick("\"both\"", "Both")])
             sensor("Adapter", [pick("\"\"", "All")], "adapters")
             setting("unit", "Unit", [pick("\"\"", "Bytes"), pick("\"bits\"", "Bits")])
         ]) }
         Entry { name: "battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard.", options: both(looks(plus(SHARE, "cell")), [sensor("Battery of", [pick("\"\"", "The first one")], "batteries")]) }
-        Entry { name: "temperatures", about: "Lists how hot the processor, graphics, SSD and memory are.", options: [move celsius] }
+        Entry { name: "temperatures", about: "Lists the hottest sensor of each part, or up to four sensors you choose.", options: both([move celsius], [
+            Setting { name: "row$i", caption: "Row $i", source: "rows", picks: [pick("\"\"", "Automatic or unused")] } for i in 1..5u64
+        ]) }
         Entry { name: "monitor", presses: true, about: "Changes the brightness, contrast, volume or input of a Dell or other monitor, or turns it off.", options: monitor_options() }
         Entry { name: "keylight", presses: true, about: "Controls Elgato Key Light and Key Light Air over Wi-Fi. Change power, brightness or colour temperature, or apply a preset.", options: keylight_options() }
-        Entry { name: "mute", presses: true, about: "Shows the volume. Press to turn the sound off and on.", options: volume_options() }
-        Entry { name: "play-pause", presses: true, about: "Controls the music or video that is playing.", options: [setting("shows", "Label shows", [pick("\"\"", "Play or pause"), pick("\"title\"", "The title")])] }
+        Entry { name: "mute", presses: true, about: "Shows the volume. Press to toggle mute or set a fixed level.", options: both(volume_options(), [
+            output("mute")
+            setting("press", "A press", [pick("\"\"", "Toggle mute"), pick("\"set\"", "Set volume")])
+            Setting { name: "percent", caption: "Volume in percent", start: 50, over: "press", among: ["\"set\""] }
+        ]) }
+        Entry { name: "play-pause", presses: true, about: "Controls the music or video that is playing. Seek in players that support it.", options: [
+            setting("shows", "Label shows", [pick("\"\"", "Action"), pick("\"title\"", "Title"), pick("\"artist\"", "Artist and title")])
+            player("play-pause")
+            setting("press", "A press", [pick("\"\"", "Play or pause"), pick("\"back\"", "Seek back"), pick("\"forward\"", "Seek ahead")])
+            Setting { name: "seconds", caption: "Seconds", start: 10, over: "press", among: ["\"back\"", "\"forward\""] }
+        ] }
         Entry { name: "volume-up", presses: true, about: "Makes the sound louder.", options: both(both(volume_options(), count("percent", "Percent per press", 5)), [
             setting("limit", "Loudest", [pick("\"\"", "100%"), pick("\"150\"", "150%")])
+            output("volume-up"), repeat_volume()
         ]) }
-        Entry { name: "volume-down", presses: true, about: "Makes the sound quieter.", options: both(volume_options(), count("percent", "Percent per press", 5)) }
-        Entry { name: "next-track", presses: true, about: "Skips to the next song or video." }
-        Entry { name: "previous-track", presses: true, about: "Goes back to the last song or video." }
-        Entry { name: "microphone", presses: true, about: "Turns the microphone off and on for every app.", options: [setting("press", "A press", [pick("\"\"", "Turns it off or on"), pick("\"talk\"", "Hold to talk")])] }
+        Entry { name: "volume-down", presses: true, about: "Makes the sound quieter.", options: both(both(volume_options(), count("percent", "Percent per press", 5)), [output("volume-down"), repeat_volume()]) }
+        Entry { name: "next-track", presses: true, about: "Skips to the next song or video.", options: [player("next-track")] }
+        Entry { name: "previous-track", presses: true, about: "Goes back to the last song or video.", options: [player("previous-track")] }
+        Entry { name: "microphone", presses: true, about: "Turns the microphone off and on for every app.", options: [
+            setting("press", "A press", [pick("\"\"", "Turns it off or on"), pick("\"talk\"", "Hold to talk")])
+            Setting { name: "device", caption: "Input", source: "microphone", picks: [pick("\"\"", "Default input")] }
+        ] }
+        Entry { name: "audio-device", presses: true, about: "Switches the default output or microphone for new streams. Choose one device or alternate between two of the same kind.", options: [
+            Setting { name: "device", caption: "Switch to", source: "audio-device", picks: [pick("\"\"", "Cycle outputs"), pick("\"@inputs\"", "Cycle inputs")] }
+            Setting { name: "other", caption: "Alternate with", source: "audio-device", picks: [pick("\"\"", "No second device")] }
+        ] }
+        Entry { name: "obs", presses: true, about: "Switches scenes, controls recording and shows live OBS Studio status.", options: [
+            setting("action", "A press", [pick("\"scene\"", "Switch to scene"), pick("\"record\"", "Toggle recording"), pick("\"live\"", "Show stream status only"), pick("\"stream\"", "Start or stop streaming")])
+            Setting { name: "scene", caption: "Program scene", picks: [pick("\"\"", "Choose a scene")], source: "obs", over: "action", among: ["\"scene\""] }
+        ] }
+        Entry { name: "home-assistant", presses: true, about: "Shows Home Assistant sensors and controls lights, switches and scenes.", options: [
+            Setting { name: "entity", caption: "Entity ID such as light.desk", words: true }
+            setting("action", "A press", [pick("\"show\"", "Show state only"), pick("\"toggle\"", "Toggle light or switch"), pick("\"on\"", "Turn on or activate scene"), pick("\"off\"", "Turn off")])
+        ] }
         Entry { name: "discord", presses: true, about: "Mutes your microphone or deafens you in Discord.", options: [setting("action", "A press", [pick("\"mute\"", "Mutes you"), pick("\"deafen\"", "Deafens you")])] }
+        Entry { name: "weather", about: "Shows current weather or a daily forecast from Open-Meteo.", options: [
+            Setting { name: "location", caption: "Latitude, longitude", words: true }
+            setting("shows", "Forecast", [pick("\"\"", "Now"), pick("\"today\"", "Today"), pick("\"tomorrow\"", "Tomorrow")])
+            setting("unit", "Degrees", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])
+        ] }
         Entry { name: "clock", about: "Shows the time, and the date if you like.", options: clock_options() }
         Entry { name: "date", about: "Shows the date, also as a calendar page.", options: [
             Setting { name: "style", caption: "Look", picks: [pick("\"day\"", "Day"), pick("\"page\"", "Page"), pick("\"number\"", "Text"), pick("\"icon\"", "Icon")], usual: "\"icon\"", drawn: true }
             Setting { name: "date", caption: "Format", picks: [pick("\"${d.0}\"", d.1) for d in DATES], usual: "\"%a %d\"", over: "style", among: ["\"number\"", "\"icon\""] }
+            time_zone(), city()
+            Setting { name: "until", caption: "Count days to a date (YYYY-MM-DD)", words: true }
         ] }
         Entry { name: "timer", presses: true, about: "Counts down. Press to start or stop.", options: both(looks([l.clone() for l in SHARE]), [
             Setting { name: "minutes", caption: "Minutes", start: 5 }
-            setting("then", "At the end", [pick("\"\"", "Say done"), pick("\"blink\"", "Blink"), pick("\"again\"", "Start again")])
+            setting("then", "At the end", [pick("\"\"", "Say done"), pick("\"blink\"", "Blink"), pick("\"again\"", "Start again"), pick("\"focus\"", "Alternate focus and breaks")])
+            Setting { name: "seconds", caption: "Extra seconds", start: 0 }
+            setting("press", "While running", [pick("\"\"", "Tap to reset"), pick("\"pause\"", "Tap to pause or resume, hold to reset")])
+            setting("alert", "Desktop alert", [pick("\"\"", "Off"), pick("\"notify\"", "At the end of each interval")])
+            Setting { name: "break", caption: "Break in minutes", start: 5, over: "then", among: ["\"focus\""] }
         ]) }
         Entry { name: "stopwatch", presses: true, about: "Counts up. Press to start, to stop, and to go back to zero.", options: both(looks(["ring", "number", "icon"]), [
             setting("shows", "Shows", [pick("\"\"", "Seconds"), pick("\"tenths\"", "Tenths too")])
+            setting("hold", "Hold while running", [pick("\"\"", "Stop"), pick("\"lap\"", "Show a lap for four seconds")])
         ]) }
         Entry { name: "counter", presses: true, about: "Counts how often you press the key.", options: both(looks(["fill", "ring", "number", "icon"]), [
             Setting { name: "step", caption: "Add this much per press", start: 1 }
             setting("way", "Count", [pick("\"\"", "Up"), pick("\"down\"", "Down")])
             Setting { name: "goal", caption: "Goal, which fills the key, or 0", start: 0 }
-            setting("hold", "Hold the key for a second", [pick("\"\"", "Nothing"), pick("\"zero\"", "Back to zero")])
+            setting("hold", "Hold the key for a second", [pick("\"\"", "Nothing"), pick("\"zero\"", "Back to zero"), pick("\"reset\"", "Back to starting value")])
+            Setting { name: "start", caption: "Starting value", start: 0 }
         ]) }
-        Entry { name: "lock", presses: true, about: "Locks the screen or puts the computer to sleep.", options: [setting("does", "A press", [pick("\"\"", "Locks the screen"), pick("\"sleep\"", "Sleeps")])] }
+        Entry { name: "command-status", about: "Runs a trusted, read-only check while visible. Shows its first line or a percentage.", options: both([
+            Setting { name: "command", caption: "Check command (no shell)", words: true }
+            setting("shows", "Output", [pick("\"\"", "First line"), pick("\"percent\"", "Percent")])
+            Setting { name: "interval", caption: "Seconds between checks", start: 10 }
+            Setting { name: "timeout", caption: "Timeout in seconds (1–10)", start: 2 }
+        ], only(looks([l.clone() for l in SHARE]), "shows", ["\"percent\""])) }
+        Entry { name: "desktop", presses: true, about: "Controls notifications, keeps the computer awake or sets deck brightness.", options: [
+            setting("does", "Control", [pick("\"quiet\"", "Do not disturb"), pick("\"awake\"", "Keep awake"), pick("\"brightness\"", "Deck brightness")])
+            Setting { name: "way", caption: "A press", picks: [pick("\"\"", "Set level"), pick("\"pair\"", "Day and evening")], over: "does", among: ["\"brightness\""] }
+            Setting { name: "percent", caption: "Brightness (%)", start: 80, over: "does", among: ["\"brightness\""] }
+            Setting { name: "evening", caption: "Evening level (%)", start: 25, over: "way", among: ["\"pair\""] }
+        ] }
+        Entry { name: "lock", presses: true, about: "Locks the screen or puts the computer to sleep.", options: [
+            setting("does", "A press", [pick("\"\"", "Locks the screen"), pick("\"sleep\"", "Sleeps")])
+            Setting { name: "press", caption: "Sleep", picks: [pick("\"\"", "On press"), pick("\"hold\"", "Hold for a second")], over: "does", among: ["\"sleep\""] }
+        ] }
         Entry { name: "macro", presses: true, about: "Plays keystrokes and mouse clicks that you record or write.", options: [
             Setting { name: "steps", caption: "Steps", words: true }
             setting("repeat", "A press plays them", [pick("\"\"", "Once"), pick("\"hold\"", "While held"), pick("\"toggle\"", "On and off")])
             setting("speed", "Waits", [pick("\"\"", "As recorded"), pick("\"fast\"", "Skip them")])
+            Setting { name: "interval", caption: "Gap between rounds in ms", start: 50, over: "repeat", among: ["\"hold\"", "\"toggle\""] }
         ] }
     ]
 }
@@ -284,7 +366,7 @@ pub fn meant(c: blooddeck.config.Config, name: str) -> Option<Entry> {
 }
 
 /// What a press can do on a key whose plugin leaves presses alone, or that has none.
-pub const PRESSES: [str; 5] = ["Do nothing", "Open an app", "Run a command", "Send a hotkey", "Switch profile"]
+pub const PRESSES: [str; 6] = ["Do nothing", "Open an app", "Run a command", "Send a hotkey", "Switch profile", "Multi-action"]
 
 /// The headings in the library.
 pub const GROUPS: [str; 5] = ["System", "Sound and media", "Time", "Open and switch", "Your plugins"]
@@ -334,7 +416,11 @@ fn listed() -> Vec<Item> {
         Item { id: "next-track", title: "Next track", label: "Next", icon: "next-track", group: 1, plugin: "next-track" }
         Item { id: "previous-track", title: "Previous track", label: "Previous", icon: "previous-track", group: 1, plugin: "previous-track", extra: true }
         Item { id: "microphone", title: "Microphone", label: "", icon: "microphone", group: 1, plugin: "microphone", extra: true }
+        Item { id: "audio-device", title: "Audio device", label: "", icon: "audio-device", group: 1, plugin: "audio-device", extra: true }
+        Item { id: "obs", title: "OBS Studio", label: "", icon: "obs", group: 1, plugin: "obs", extra: true }
+        Item { id: "home-assistant", title: "Home Assistant", label: "Home", icon: "home-assistant", group: 0, plugin: "home-assistant", extra: true }
         Item { id: "discord", title: "Discord", label: "", icon: "headphones", group: 1, plugin: "discord", extra: true }
+        Item { id: "weather", title: "Weather", label: "Weather", icon: "weather", group: 2, plugin: "weather", extra: true }
         Item { id: "clock", title: "Clock", label: "", icon: "clock", group: 2, plugin: "clock", preset: "{\"style\":\"digital\",\"date\":\"%a %d %b\"}" }
         Item { id: "date", title: "Date", label: "", icon: "date", group: 2, plugin: "date", preset: "{\"style\":\"day\"}" }
         Item { id: "timer", title: "Timer", label: "Timer", icon: "timer", group: 2, plugin: "timer", preset: "{\"style\":\"ring\"}", extra: true }
@@ -344,6 +430,9 @@ fn listed() -> Vec<Item> {
         Item { id: "hotkey", title: "Hotkey", label: "Hotkey", icon: "macro", group: 3, press: 3 }
         Item { id: "lock", title: "Lock screen", label: "Lock", icon: "lock", group: 3, plugin: "lock" }
         Item { id: "profile", title: "Profile", label: "More", icon: "pages", group: 3, press: 4 }
+        Item { id: "multi-action", title: "Multi-action", label: "Sequence", icon: "multi-action", group: 3, press: 5 }
+        Item { id: "command-status", title: "Command status", label: "Status", icon: "command-status", group: 3, plugin: "command-status", extra: true }
+        Item { id: "desktop", title: "Desktop controls", label: "", icon: "desktop", group: 3, plugin: "desktop", extra: true }
         Item { id: "macro", title: "Macro", label: "Macro", icon: "macro", group: 3, plugin: "macro", extra: true }
     ]
 }
@@ -389,7 +478,7 @@ pub fn item(c: blooddeck.config.Config, id: str) -> Option<Item> {
 
 /// What a key was made from, as well as its entry tells.
 pub fn item_of(c: blooddeck.config.Config, k: blooddeck.config.Key) -> Item {
-    let id = if !k.plugin.is_empty() { k.plugin.clone() } else if !k.hotkey.is_empty() { "hotkey" } else if !k.profile.is_empty() { "profile" } else { "app" }
+    let id = if !k.plugin.is_empty() { k.plugin.clone() } else if k.sequence.is_some() { "multi-action" } else if !k.hotkey.is_empty() { "hotkey" } else if !k.profile.is_empty() { "profile" } else { "app" }
     if !k.plugin.is_empty() && meant(c, k.plugin).is_none() { return own_item(k.plugin) }
     let sensor = if k.settings is .Some(v) && k.plugin == "temperature" { blooddeck.measuring.text(v, "sensor") } else { "" }
     if sensor == "drive" { id = "drive-heat" }
@@ -422,6 +511,7 @@ pub fn Item.entry(i: Item, key: u64, color: str) -> blooddeck.config.Key {
         key, color: color.clone(), run: [], profile: "", hotkey: "", plugin: i.plugin.clone()
         label: if plain { i.label.clone() } else { "" }
         icon: if plain { "${blooddeck.glyphs.PREFIX}${i.icon}" } else { "" }
+        sequence: if i.id == "multi-action" { .Some([]) } else { .None }
         settings: if plain || preset.len() == 0 { .None } else { .Some(move preset) }
     }
 }

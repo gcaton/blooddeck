@@ -8,12 +8,22 @@ const MAX_LINE: u64 = 65536
 /// To the host: `hello` (`name`), `set_label` (`key`, `label`), `set_icon` (`key`, `icon`),
 /// `set_settings` (`key`, `settings`), and from the app's own plugins `set_reading` (`key`, `reading`)
 /// and `set_devices` (`devices`).
-/// To the plugin: `appear` (`keys`), `key_down` (`key`), `key_up` (`key`).
+/// To the plugin: `appear` (`keys`), `key_down` and `key_up` (`key`). Opting into
+/// `contexts` adds per-action IDs, `active` and `key_cancel`. Bundled controls
+/// also use `invoke` and `complete` with a matching ticket for multi-actions,
+/// and `retry` and `sign_out` for account controls.
 @derive(std.Json)
 pub struct Message {
     event: str
     @std.Json(default: true, omit_empty: true) name: str
     @std.Json(default: true) key: u64
+    /// Ask for stable key identities and explicit hold cancellation in hello.
+    @std.Json(omit_empty: true) contexts: Option<bool> = .None
+    @std.Json(omit_empty: true) context: Option<u64> = .None
+    /// A request to run a single step, acknowledged by the same connection.
+    @std.Json(omit_empty: true) ticket: Option<u64> = .None
+    /// All configured keys of this plugin, including those on hidden profiles.
+    @std.Json(omit_empty: true) active: Vec<u64> = []
     @std.Json(default: true, omit_empty: true) label: str
     @std.Json(default: true, omit_empty: true) icon: str
     @std.Json(default: true, omit_empty: true) keys: Vec<PluginKey>
@@ -34,6 +44,7 @@ pub struct Device {
 @derive(std.Json)
 pub struct PluginKey {
     key: u64
+    @std.Json(omit_empty: true) context: Option<u64> = .None
     /// What the user calls the key, or empty.
     @std.Json(default: true, omit_empty: true) label: str
     /// The key's `settings` from the config, `{}` if it has none.
@@ -44,6 +55,9 @@ pub struct PluginKey {
 pub struct Peer {
     fd: i32
     name: str = ""
+    contexts: bool = false
+    /// Only the connections that got the press may get its release.
+    pressed: Vec<u64> = []
     pending: std.bytes.Bytes = std.bytes.Bytes.new()
     /// Whether it sent bad JSON or an overlong line, after which nothing it sends counts.
     broken: bool = false
@@ -69,11 +83,20 @@ pub fn Peer.receive(mut p: Peer, bytes: [u8]) -> Vec<Message> {
 }
 
 pub fn encode(m: Message) -> str {
-    "${std.json.encode(m)}\n"
+    let text = std.json.encode(m)
+    if m.event == "appear" && m.keys.is_empty() { return "${text[0..text.len() - 1]},\"keys\":[]}\n" }
+    "$text\n"
 }
 
 fn message(event: str, key: u64) -> Message {
     Message { event: event.clone(), name: "", key, label: "", icon: "", keys: [], settings: .None, reading: .None }
+}
+
+pub fn encode_for(move m: Message, context: u64) -> str { encode(addressed(move m, context)) }
+
+pub fn addressed(move m: Message, context: u64) -> Message {
+    if context != 0 { m.context = .Some(context) }
+    m
 }
 
 pub fn key_event(event: str, key: u64) -> Message {
@@ -84,6 +107,13 @@ pub fn appear(move keys: Vec<PluginKey>) -> Message {
     let m = message("appear", 0)
     m.keys = move keys
     m
+}
+
+pub fn complete(ticket: u64, problem: str) -> str {
+    let m = message("complete", 0)
+    m.ticket = .Some(ticket)
+    m.label = problem.clone()
+    encode(m)
 }
 
 pub fn set_label(key: u64, label: str) -> Message {
@@ -136,5 +166,6 @@ pub fn with_value(settings: std.json.Value, name: str, value: std.json.Value) ->
 pub fn hello(name: str) -> Message {
     let m = message("hello", 0)
     m.name = name.clone()
+    m.contexts = .Some(true)
     m
 }

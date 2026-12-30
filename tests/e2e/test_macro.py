@@ -17,7 +17,7 @@ with Session() as s:
     key = lambda n, **settings: {"key": n, "plugin": "macro", "settings": settings}
     s.save({"profiles": [{"name": "main", "keys": [
         {"key": 0, "hotkey": "ctrl+shift+t"}, key(1, steps='ctrl+c, 1200ms, "Hi", click, scrolldown'), key(2, steps="a, 50ms", repeat="hold"),
-        key(3, steps="b", repeat="toggle"), key(4, steps="shift, 5000ms, c"), {"key": 14, "profile": "more"}]}, {"name": "more", "keys": []}],
+        key(3, steps="b", repeat="toggle"), key(4, steps="shift, 5000ms, c"), key(5, steps="a, 800ms", repeat="hold", interval=200), {"key": 14, "profile": "more"}]}, {"name": "more", "keys": []}],
         "plugins": [{"name": "macro"}]})
     deck = s.plug_in()
     app = s.start()
@@ -34,6 +34,14 @@ with Session() as s:
     expected = [(29, 1), (46, 1), (46, 0), (29, 0), (42, 1), (35, 1), (35, 0), (42, 0), (23, 1), (23, 0), (272, 1), (272, 0), (8, -1)]
     s.check("a macro plays its keys, text, click and scroll", until(lambda: len(played()) == 13) and played() == expected, played())
 
+    typed.write_bytes(b"")
+    deck.hold(5)
+    assert until(lambda: len(played()) >= 2)
+    time.sleep(.6)
+    s.check("the final delay is honoured before the next round", len(played()) == 2, played())
+    s.check("a macro resumes after its final delay", until(lambda: len(played()) == 4))
+    deck.hold()
+    time.sleep(.2)
     typed.write_bytes(b"")
     deck.hold(2)
     time.sleep(0.8)
@@ -118,3 +126,7 @@ with Session() as s:
     w.type("f6")
     w.press("Return")
     s.check("skipped waits aren't listed, but are kept", until(lambda: s.entry(4)["settings"]["steps"] == "300ms, ctrl+a, 500ms, f6"), s.entry(4))
+
+    w.click_on("side/form/steps/row0/step1")
+    w.click_on("side/form/order/earlier")
+    s.check("moving a step skips hidden waits", until(lambda: s.entry(4)["settings"]["steps"] == "300ms, f6, 500ms, ctrl+a"), s.entry(4))

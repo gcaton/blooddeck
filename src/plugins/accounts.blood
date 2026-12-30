@@ -1,0 +1,65 @@
+/// Connection settings live outside config.json. A shared deck can never
+/// change the destination to which the user sends a saved credential.
+namespace blooddeck.accounts
+
+pub fn place(name: str) -> str needs { std.sys.Env } {
+    std.path.join(std.sys.config_dir() ?? ".", "blooddeck/$name")
+}
+
+/// Writes a file that only the user can read.
+pub fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    file.write_all(std.bytes.of_str(text)) catch {
+        std.sys.IoError { path: at, kind } => {
+            std.sys.AtomicFile.abort(move file)
+            fail std.sys.IoError { path: at, kind }
+        }
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+@derive(std.Json, Eq)
+pub struct Login {
+    url: str
+    secret: str
+}
+
+pub fn usual(name: str) -> str {
+    if name == "obs" { "ws://127.0.0.1:4455" } else { "ws://127.0.0.1:8123" }
+}
+
+/// Only accept a server address. The plugin supplies the path itself. Clear
+/// text is for local services, or an SSH tunnel whose local end is here.
+pub fn valid(url: str) -> bool {
+    let secure = url.starts_with("wss://")
+    if !secure && !url.starts_with("ws://") { return false }
+    let address = url[if secure { 6 } else { 5 }..url.len()].clone()
+    let parts = address.split(":")
+    if parts.len() > 2 || parts[0].is_empty() || parts[0].len() > 253 { return false }
+    if parts.len() == 2 {
+        let port = std.num.parse_u64(parts[1]) ?? 0
+        if port == 0 || port > 65535 || "$port" != parts[1] { return false }
+    }
+    if !secure { return parts[0] == "127.0.0.1" || parts[0] == "localhost" }
+    for part in parts[0].split(".") {
+        if part.is_empty() || part.len() > 63 || part.starts_with("-") || part.ends_with("-") { return false }
+        for b in std.bytes.of_str(part) {
+            if b != 45 && !(b >= 48 && b <= 57) && !(b >= 65 && b <= 90) && !(b >= 97 && b <= 122) { return false }
+        }
+    }
+    true
+}
+
+pub fn saved(name: str) -> Option<Login> needs { std.sys.Env, std.sys.Fs } {
+    let login = try { std.json.decode<Login>(std.sys.Fs.read_text(place("$name.json"))?)? } catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+        std.json.Bad { .. } => return .None
+    }
+    if !valid(login.url) || login.secret.is_empty() || login.secret.len() > 4096 { return .None }
+    .Some(move login)
+}
+
+pub fn keep(name: str, login: Login) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    write_private(place("$name.json"), std.json.encode(login))?
+}

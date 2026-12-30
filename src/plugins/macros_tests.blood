@@ -59,3 +59,17 @@ test "each step can be found in the text" {
     assert spans("").is_empty() && spans(" , ").is_empty()
     assert spans("click, \"open, x").len() == 2
 }
+
+test "the last delay is part of playback" {
+    let strokes = parse("a, 500ms, 2000ms", false)?
+    assert strokes.len() == 3 && strokes[2].kind == 0 && strokes[2].wait == 2500
+    assert parse("a, 2500ms", true)? == parse("a", false)?
+    assert parse("2500ms", false)?.is_empty()
+}
+
+test "step reordering preserves quoted commas and hidden waits" {
+    let steps = "a, 200ms, \"b, c\""
+    assert reorder(steps, 0, .Later, true) == ("\"b, c\", 200ms, a", 15, 16)
+    assert reorder(steps, 0, .Later, false) == ("200ms, a, \"b, c\"", 7, 8)
+    assert reorder(steps, 3, .Earlier, false) == ("200ms, a, \"b, c\"", 0, 5)
+}

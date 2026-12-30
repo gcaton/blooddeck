@@ -10,10 +10,29 @@ fn tell(p: blooddeck.plugins.Peer, m: blooddeck.plugins.Message) -> bool needs {
     sent == line.len().to_i64()
 }
 
-fn tell_named(mut s: blooddeck.state.State, name: str, m: blooddeck.plugins.Message) needs { std.sys.ProcSys, std.os.Libc } {
-    let lost: Vec<i32> = []
+/// Private credentials never travel through the plugin socket.
+fn service_event(mut s: blooddeck.state.State, event: str) needs { std.os.Libc } {
+    if !s.editor.wants_service() && !s.editor.wants_app() { return }
     for p in s.peers {
-        if p.name == name && !tell(p, m) { lost.push(p.fd) }
+        if p.name == s.editor.plugin && tell(p, blooddeck.plugins.key_event(event, 0)) { return }
+    }
+    s.status = "Waiting for the plugin"
+}
+
+/// Release only to peers that saw this press. A new view cancels every
+/// outstanding hold before the plugin learns who now occupies the key.
+fn key_event(mut s: blooddeck.state.State, name: str, key: u64, event: str) needs { std.sys.ProcSys, std.os.Libc } {
+    let lost: Vec<i32> = []
+    for p in mut s.peers {
+        if event == "key_down" {
+            if p.name != name { continue }
+            p.pressed.push(key)
+        } else {
+            if !p.pressed.contains(key) { continue }
+            p.pressed.retain { k => k != key }
+        }
+        let what = if event == "key_cancel" && !p.contexts { blooddeck.plugins.key_event("key_up", key) } else { blooddeck.plugins.key_event(event, key) }
+        if !tell(p, what) { lost.push(p.fd) }
     }
     for fd in lost {
         drop_peer(mut s, fd)
@@ -26,6 +45,13 @@ fn hang_up(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc } {
     s.closing.push(fd)
 }
 
+/// Closing the socket lets these plugins mute a held input or reap their
+/// helper processes before exiting.
+fn finish_child(r: blooddeck.supervisor.Run, connected: bool) needs { std.sys.ProcSys } {
+    if connected && r.bundled && (r.name == "microphone" || r.name == "command-status" || r.name == "obs" || r.name == "home-assistant" || r.name == "desktop") { return }
+    blooddeck.launch.stop(r.pid)
+}
+
 /// Closes a plugin's connection. When it was the plugin's last one, its keys go back to normal and
 /// its process is asked to stop, which leads to a restart.
 fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys.ProcSys } {
@@ -33,22 +59,51 @@ fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys
     for p in s.peers {
         if p.fd == fd { name = p.name.clone() }
     }
+    if s.sequence.waiting == fd { s.step_failed("$name disconnected") }
     s.peers.retain { p => p.fd != fd }
     hang_up(mut s, fd)
     if name.is_empty() || s.has_peer(name) { return }
     s.discovered.retain { f => f.source != name }
     s.reset_plugin_keys(name)
     for r in s.runs {
-        if r.name == name { blooddeck.launch.stop(r.pid) }
+        if r.name == name { finish_child(r, true) }
     }
 }
 
-/// Tells every plugin which of its keys are on screen.
+/// Only peers whose view changed are told. A newcomer must not interrupt
+/// another plugin's playback.
 fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
-    let names = [p.name.clone() for p in s.peers if !p.name.is_empty()]
-    for name in names {
-        let keys = s.plugin_view(name)
-        tell_named(mut s, name, blooddeck.plugins.appear(move keys))
+    let lost: Vec<i32> = []
+    for p in s.peers {
+        if p.name.is_empty() { continue }
+        let event = if p.contexts { "key_cancel" } else { "key_up" }
+        for key in p.pressed {
+            if !tell(p, blooddeck.plugins.key_event(event, key)) {
+                lost.push(p.fd)
+                break
+            }
+        }
+        if !lost.contains(p.fd) && !tell(p, s.view_for(p.name, p.contexts)) { lost.push(p.fd) }
+    }
+    for p in mut s.peers {
+        p.pressed.clear()
+    }
+    for fd in lost {
+        drop_peer(mut s, fd)
+    }
+}
+
+fn choose_brightness(mut s: blooddeck.state.State, percent: u64) needs { std.os.Libc, std.sys.ProcSys } {
+    s.config.brightness = .Some(percent)
+    s.brightness_unsaved = true
+    dim(mut s)
+    if blooddeck.catalog.meant(s.config, "desktop").is_none() { return }
+    let failed: Vec<i32> = []
+    for p in s.peers {
+        if p.name == "desktop" && p.contexts && !tell(p, s.view_for(p.name, true)) { failed.push(p.fd) }
+    }
+    for fd in failed {
+        drop_peer(mut s, fd)
     }
 }
 
@@ -56,11 +111,26 @@ fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os
     s.status = ""
     let plugin = s.plugin_on(key)
     let action = s.action(key)
-    if !plugin.is_empty() {
-        if s.has_peer(plugin) { tell_named(mut s, plugin, blooddeck.plugins.key_event("key_down", key)) } else if action == .None { s.status = "Plugin $plugin is not running" }
+    if plugin == "desktop" && blooddeck.catalog.meant(s.config, plugin).is_some() {
+        for k in s.plugin_view(plugin) {
+            if k.key == key && blooddeck.desktop.brightness(k.settings, s.config.brightness) is .Some(level) {
+                return choose_brightness(mut s, level)
+            }
+        }
     }
+    if !plugin.is_empty() && !(plugin == "command-status" && blooddeck.catalog.meant(s.config, plugin).is_some()) {
+        if s.has_peer(plugin) { key_event(mut s, plugin, key, "key_down") } else if action == .None { s.status = "Plugin $plugin is not running" }
+    }
+    if action is .Sequence { steps } {
+        if s.start_steps(key, steps) { advance(mut s) }
+        return
+    }
+    perform(mut s, action)
+}
+
+fn perform(mut s: blooddeck.state.State, action: blooddeck.config.Action) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     match action {
-        .None => {}
+        .None | .Sequence { .. } => {}
         .Run { command } => {
             try { blooddeck.launch.start(command, s.child_env)? } catch {
                 blooddeck.launch.Failed { program } => { s.status = "Could not start $program" }
@@ -79,9 +149,60 @@ fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os
     }
 }
 
+/// A macro may still have keystrokes queued when the host gives up.
+fn tick_actions(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcSys } {
+    if s.sequence.waiting >= 0 && s.sequence.ticks == 1 {
+        let cancel = blooddeck.plugins.key_event("cancel", 0)
+        cancel.ticket = .Some(s.sequence.ticket)
+        let lost = false
+        for p in s.peers {
+            if p.fd == s.sequence.waiting && p.name == "macro" { lost = !tell(p, cancel) }
+        }
+        if lost {
+            let fd = s.sequence.waiting
+            return drop_peer(mut s, fd)
+        }
+    }
+    s.tick_sequence()
+}
+
+/// Continue immediately through host actions. For anything slow the plugin
+/// performs one step in its own process and the event loop waits for its reply.
+fn advance(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    while s.sequence.next < s.sequence.steps.len() {
+        let step = s.sequence.steps[s.sequence.next].clone()
+        let .Some(k) = s.config.lookup(step) else { return s.step_failed("Key removed") }
+        if !s.config.can_use(k) { return s.step_failed("Unavailable action") }
+        let action = blooddeck.config.action(s.config, k) ?? return s.step_failed("Invalid action")
+        if action == .None {
+            s.serial += 1
+            let m = blooddeck.plugins.key_event("invoke", step.key)
+            m.ticket = .Some(s.serial)
+            m.settings = k.settings.clone()
+            for p in s.peers {
+                if p.name != k.plugin || !p.contexts { continue }
+                if !tell(p, m) { return s.step_failed("${k.plugin} unavailable") }
+                s.sequence.waiting = p.fd
+                s.sequence.ticket = s.serial
+                s.sequence.ticks = if k.plugin == "macro" { 120 } else { 20 }
+                s.labels[s.sequence.key] = "Step ${s.sequence.next + 1}/${s.sequence.steps.len()}"
+                return
+            }
+            return s.step_failed("${k.plugin} is not running")
+        }
+        let turning = action is .Profile { .. }
+        s.status = ""
+        perform(mut s, action)
+        if turning { return }
+        if !s.status.is_empty() { return s.step_failed(s.status.clone()) }
+        s.sequence.next += 1
+    }
+    s.labels[s.sequence.key] = "Done"
+    s.sequence.ticks = 2
+}
+
 fn release(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os.Libc } {
-    let plugin = s.plugin_on(key)
-    if !plugin.is_empty() { tell_named(mut s, plugin, blooddeck.plugins.key_event("key_up", key)) }
+    key_event(mut s, "", key, "key_up")
 }
 
 /// Notices plugins that exited and starts those that are due. While something is
@@ -121,7 +242,7 @@ fn tend_plugins(mut s: blooddeck.state.State, socket: str) needs { std.sys.Clock
 fn stop_plugin(mut s: blooddeck.state.State, name: str) needs { std.os.Libc, std.sys.ProcSys } {
     for r in s.runs {
         if r.name == name && r.pid != 0 {
-            blooddeck.launch.stop(r.pid)
+            finish_child(r, s.has_peer(name))
             s.leaving.push(r.pid)
         }
     }
@@ -168,7 +289,7 @@ fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, con
 }
 
 /// Reads what a plugin sent. Hanging up or breaking the protocol closes the connection.
-fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.ProcSys } {
+fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.ProcSys } {
     // The connection may have been dropped while this event waited its turn.
     let known = false
     for p in s.peers {
@@ -192,20 +313,36 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
     // What came before a mistake still counts: it may say which plugin this is.
     for m in messages {
         if m.event == "hello" {
+            let joined = false
             for p in mut s.peers {
-                if p.fd == fd { p.name = m.name.clone() }
+                if p.fd != fd || !p.name.is_empty() || m.name.is_empty() { continue }
+                p.name = m.name.clone()
+                p.contexts = m.contexts ?? false
+                joined = true
+            }
+            if !joined {
+                broken = true
+                break
             }
             if s.status.starts_with("Plugin ${m.name} ") { s.status = "" }
-            announce(mut s)
+            for p in s.peers {
+                if p.fd == fd && !tell(p, s.view_for(p.name, p.contexts)) { broken = true }
+            }
             continue
         }
         let name = ""
         for p in s.peers {
             if p.fd == fd { name = p.name.clone() }
         }
+        if m.event == "complete" && m.ticket is .Some(ticket) {
+            if s.completed(fd, ticket, m.label) { advance(mut s) }
+            continue
+        }
+        let context = m.context ?? 0
+        if name.is_empty() || (context != 0 && m.event != "set_settings" && s.context(name, m.key) != context) { continue }
         if m.event == "set_label" { let _ = s.plugin_label(name, m.key, m.label) }
         if m.event == "set_settings" {
-            let taken = if m.settings is .Some(v) { s.plugin_settings(name, m.key, v) } else { false }
+            let taken = if m.settings is .Some(v) { s.save_reply(name, m.key, context, v) } else { false }
             if !taken { s.status = "Plugin $name: can't save those settings for ${s.place(m.key)}" }
         }
         if m.event == "set_reading" && m.reading is .Some(r) { s.put_reading(name, m.key, r) }

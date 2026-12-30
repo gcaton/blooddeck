@@ -1,5 +1,6 @@
-"""Runs the end-to-end tests at the same time. Usage: run.py [--repeat N] [NAME...]"""
+"""Runs the end-to-end tests in parallel. Usage: run.py [--repeat N] [NAME...]"""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import pathlib
 import subprocess
 import sys
@@ -13,13 +14,21 @@ args = parser.parse_args()
 if unknown := set(args.names) - set(tests):
     parser.error(f"no such test: {', '.join(sorted(unknown))}")
 
+
+def run(name):
+    return subprocess.run([sys.executable, here / f"test_{name}.py"], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True)
+
+
+# Each headless Mutter reserves two X display numbers and gives up after
+# 50 attempts. The models suite can use five desktops all by itself.
 failed = []
-for _ in range(args.repeat):
-    running = {n: subprocess.Popen([sys.executable, here / f"test_{n}.py"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for n in args.names or tests}
-    for name, p in running.items():
-        output = p.communicate()[0]
-        print(f"== {name}\n{output}", flush=True)
-        if p.returncode:
-            failed.append(name)
+with ThreadPoolExecutor(max_workers=12) as pool:
+    for _ in range(args.repeat):
+        names = args.names or tests
+        for name, result in zip(names, pool.map(run, names)):
+            print(f"== {name}\n{result.stdout}", flush=True)
+            if result.returncode:
+                failed.append(name)
 print(f"FAILED: {', '.join(failed)}" if failed else "all passed")
 sys.exit(bool(failed))

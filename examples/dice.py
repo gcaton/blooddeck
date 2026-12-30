@@ -32,12 +32,13 @@ settings = {}
 for line in host.makefile("r"):  # ends when the app closes the connection
     message = json.loads(line)
     if message["event"] == "appear":
-        settings = {k["key"]: k["settings"] for k in message["keys"]}
+        settings = {k["key"]: k["settings"] for k in message.get("keys", [])}
         for key in settings:
             send(event="set_icon", key=key, icon=die(1))
     elif message["event"] == "key_down":
         key = message["key"]
-        sides = min(max(int(settings.get(key, {}).get("sides", 6)), 1), 9)
+        sides = settings.get(key, {}).get("sides", 6)
+        sides = min(max(sides, 1), 9) if type(sides) is int else 6
         rolled = random.randint(1, sides)
         send(event="set_icon", key=key, icon=die(rolled))
         send(event="set_label", key=key, label=f"Rolled {rolled}")

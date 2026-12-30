@@ -1,0 +1,177 @@
+/// WebSocket transport for the optional OBS and Home Assistant plugins.
+/// The host's websocket-client handles framing, control frames and verified
+/// TLS. It sees JSON through a pipe, never in argv. Don't follow redirects.
+namespace blooddeck.remote
+
+const SECOND: u64 = 1000000000
+const MAX_PACKET: u64 = 1048576
+
+const BRIDGE: str = """
+import os, select, sys, time
+try:
+    import websocket
+    connect = websocket.create_connection
+except (ImportError, AttributeError):
+    print('missing')
+    sys.exit(1)
+ws = connect(sys.argv[1], timeout=5, redirect_limit=0, suppress_origin=True,
+             http_no_proxy=['*'])
+if ws.status != 101:
+    sys.exit(1)
+pending = b''
+pong = ping = time.monotonic()
+while True:
+    now = time.monotonic()
+    if now - pong > 65:
+        break
+    if now - ping > 25:
+        ws.ping()
+        ping = now
+    buffered = getattr(ws.sock, 'pending', lambda: 0)()
+    ready = select.select([0, ws.sock], [], [], 0 if buffered else 5)[0]
+    if 0 in ready:
+        chunk = os.read(0, 65536)
+        if not chunk:
+            break
+        pending += chunk
+        while b'\\n' in pending:
+            data, pending = pending.split(b'\\n', 1)
+            ws.send(data.decode('utf-8'))
+    if buffered or ws.sock in ready:
+        op, data = ws.recv_data(control_frame=True)
+        if op == websocket.ABNF.OPCODE_CLOSE:
+            if int.from_bytes(data[:2], 'big') == 4009:
+                print('denied')
+            break
+        if op == websocket.ABNF.OPCODE_PONG:
+            pong = time.monotonic()
+        if op == websocket.ABNF.OPCODE_TEXT:
+            if len(data) > 1048576:
+                break
+            sys.stdout.buffer.write(data.replace(b'\\r', b'').replace(b'\\n', b'') + b'\\n')
+ws.shutdown()
+"""
+
+fn open_bridge(url: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let words: Vec<str> = ["python3", "-I", "-u", "-c", BRIDGE, url.clone()]
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
+    let cmd = std.sys.command(words[0])
+    cmd.args = words.slice(1, words.len())
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    std.sys.spawn_io(cmd, options)?
+}
+
+@derive(Copy, Eq)
+enum Next { Stay, Retry, Quit, Lost, Refused, Missing }
+
+/// When the profile changes, keep a connection only if it still serves
+/// the requested state. A home subscription belongs to a set of entity IDs.
+fn Board.input(mut p: Board, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, ms: i32, connecting: bool) -> Next needs { std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let batch = std.os.poll_batch(deck.borrow().raw_fd(), std.os.POLLIN)
+    if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), ms)? == 0 { return .Stay }
+    let bytes = std.bytes.Bytes.new()
+    if std.sys.Net.recv(deck, mut bytes)? == 0 { return .Quit }
+    let next = Next.Stay
+    for m in peer.receive(bytes.view_of()) {
+        if m.event == "retry" { next = .Retry }
+        if m.event == "appear" {
+            let keys = [key_for(p.name, k) for k in m.keys]
+            if keys.is_empty() || !connecting || (p.name != "obs" && entities(keys) != entities(p.keys)) { next = .Retry }
+            for k in mut keys {
+                for old in p.keys {
+                    if old.target != k.target { continue }
+                    k.value = old.value.clone()
+                    k.unit = old.unit.clone()
+                    break
+                }
+            }
+            p.keys = move keys
+        }
+        if m.event == "key_down" && next == .Stay { p.press(m.key) }
+    }
+    if peer.broken { return .Quit }
+    next
+}
+
+fn Board.exchange(mut p: Board, mut child: std.sys.IoChild, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, secret: str) -> Next needs { std.sys.Net, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let line = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + 12 * SECOND
+    loop {
+        if !p.online && std.sys.Clock.now() >= deadline { return .Lost }
+        let next = p.input(deck, mut peer, 0, true)?
+        if next != .Stay { return next }
+        for message in p.outbox {
+            child.write_all(std.bytes.of_str("$message\n")) catch { std.sys.IoError { .. } => return .Lost }
+        }
+        p.outbox = []
+        p.paint(deck, "Connecting", "Connecting to the WebSocket server…")?
+        let chunk = std.bytes.Bytes.new()
+        let n = child.read_stdout_within(mut chunk, 100000000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            std.sys.IoError { .. } => return .Lost
+        }
+        if n == 0 { return .Lost }
+        for b in chunk.view_of() {
+            if b != 10 {
+                if line.len() >= MAX_PACKET { return .Lost }
+                line.push_byte(b)
+                continue
+            }
+            let text = line.to_str() ?? return .Lost
+            line.clear()
+            if text == "missing" { return .Missing }
+            if text == "denied" { return .Refused }
+            let packet = std.json.Value.parse(text) ?? return .Lost
+            if p.name == "obs" { p.hear_obs(packet, secret) } else { p.hear_home(packet, secret) }
+            if p.denied { return .Refused }
+        }
+    }
+}
+
+fn Board.connect(mut p: Board, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, login: blooddeck.accounts.Login) -> Next needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let path = if p.name == "obs" { "/" } else { "/api/websocket" }
+    let child = open_bridge("${login.url}$path") ?? return .Missing
+    defer std.sys.IoChild.abort(move child)
+    p.exchange(mut child, deck, mut peer, login.secret)?
+}
+
+pub fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Process.ignore_sigpipe()
+    let deck = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
+    defer std.sys.Net.close_quiet(move deck)
+    std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.hello(name)))?
+    let peer = blooddeck.plugins.Peer { fd: 0 }
+    let p = Board { name: name.clone() }
+    let wait = -1i32
+    loop {
+        let next = p.input(deck, mut peer, wait, false)?
+        if next == .Quit { return }
+        if p.keys.is_empty() { wait = -1
+            continue }
+        if next != .Retry && wait < 0 { continue }
+        let .Some(login) = blooddeck.accounts.saved(name) else {
+            p.paint(deck, "Set up", "Save the server and credential below to connect.")?
+            wait = 5000
+            continue
+        }
+        let result = p.connect(deck, mut peer, login)?
+        if result == .Quit { return }
+        let why = p.warning.clone()
+        p = Board { name: name.clone(), keys: p.keys.clone(), scenes_changed: name == "obs" }
+        for k in mut p.keys {
+            k.value = ""
+            k.unit = ""
+        }
+        if result == .Retry { wait = 0
+            continue }
+        wait = -1
+        if result == .Missing {
+            p.paint(deck, "Need Python", "Install Python 3 and the websocket-client module on the host, then Retry.")?
+        } else if result == .Refused {
+            p.paint(deck, "Sign in", if why.is_empty() { "Check the password or access token, then retry." } else { why })?
+        } else {
+            p.paint(deck, "No server", "Can't reach the server. Check its address and TLS certificate. Retrying automatically.")?
+            wait = 5000
+        }
+    }
+}

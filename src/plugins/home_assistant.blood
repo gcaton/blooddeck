@@ -1,0 +1,111 @@
+/// Subscribe only to the entities on this profile. Home Assistant supplies
+/// a compact initial snapshot followed by additions, changes and removals.
+namespace blooddeck.remote
+
+fn domain(entity: str) -> str {
+    let parts = entity.split(".")
+    if parts.len() != 2 || parts[1].is_empty() || entity.len() > 255 { return "" }
+    for b in std.bytes.of_str(parts[1]) {
+        if !(b >= 'a' && b <= 'z') && !(b >= '0' && b <= '9') && b != '_' { return "" }
+    }
+    match parts[0] {
+        "light" | "switch" | "scene" | "sensor" | "binary_sensor" | "input_boolean" => parts[0].clone()
+        _ => ""
+    }
+}
+
+fn entities(keys: Vec<Key>) -> Vec<str> {
+    let ids: Vec<str> = []
+    for k in keys {
+        if !domain(k.target).is_empty() && !ids.contains(k.target) { ids.push(k.target.clone()) }
+    }
+    ids
+}
+
+fn home_service(k: Key) -> str {
+    match domain(k.target) {
+        "light" | "switch" | "input_boolean" => match k.action {
+            "on" => "turn_on"
+            "off" => "turn_off"
+            "toggle" => "toggle"
+            _ => ""
+        }
+        "scene" => if k.action == "on" { "turn_on" } else { "" }
+        _ => ""
+    }
+}
+
+fn home_press(k: Key, id: u64) -> str {
+    let service = home_service(k)
+    if service.is_empty() || k.value.is_empty() || k.value == "unavailable" { return "" }
+    "{\"id\":$id,\"type\":\"call_service\",\"domain\":${quote(domain(k.target))},\"service\":${quote(service)},\"target\":{\"entity_id\":${quote(k.target)}}}"
+}
+
+fn contains(v: std.json.Value, text: str) -> bool {
+    if v is .List { items } {
+        for i in 0..items.len() {
+            if items[i].as_str() == .Some(text.clone()) { return true }
+        }
+    }
+    false
+}
+
+fn Key.update(mut k: Key, value: std.json.Value) {
+    if part(value, "s").as_str() is .Some(state) { k.value = brief(state, 96) }
+    if part(part(value, "a"), "unit_of_measurement").as_str() is .Some(unit) { k.unit = brief(unit, 16) }
+}
+
+fn Board.hear_home(mut p: Board, packet: std.json.Value, token: str) {
+    let kind = field(packet, "type")
+    if kind == "auth_required" && !p.started {
+        p.started = true
+        p.outbox.push("{\"type\":\"auth\",\"access_token\":${quote(token)}}")
+        return
+    }
+    if kind == "auth_invalid" { p.denied = true
+        p.warning = "Home Assistant declined the token."
+        return }
+    if kind == "auth_ok" && p.started && !p.online {
+        p.online = true
+        p.serial = 1
+        let ids = entities(p.keys)
+        // An empty subscription would disclose the entire home.
+        if !ids.is_empty() { p.outbox.push("{\"id\":1,\"type\":\"subscribe_entities\",\"entity_ids\":${std.json.encode(ids)}}") }
+        return
+    }
+    if !p.online { return }
+    let id = part(packet, "id").as_u64() ?? 0
+    if kind == "result" && !(part(packet, "success").as_bool() ?? false) {
+        p.warning = if id == 1 { "Home Assistant refused the subscription." } else { "Home Assistant declined the action." }
+    }
+    if kind != "event" || id != 1 { return }
+    let changes = part(packet, "event")
+    let added = part(changes, "a")
+    let changed = part(changes, "c")
+    let removed = part(changes, "r")
+    for k in mut p.keys {
+        if added.get_view(k.target) is .Some(initial) {
+            k.unit = ""
+            k.update(initial.to_owned())
+        }
+        if changed.get_view(k.target) is .Some(delta) {
+            let patch = delta.to_owned()
+            k.update(part(patch, "+"))
+            if contains(part(part(patch, "-"), "a"), "unit_of_measurement") { k.unit = "" }
+        }
+        if contains(removed, k.target) { k.value = ""
+            k.unit = "" }
+    }
+}
+
+fn home_display(k: Key) -> Display {
+    let kind = domain(k.target)
+    if kind.is_empty() { return Display { label: "Set entity", icon: "home-assistant", detail: "Enter a light, switch, input_boolean, scene, sensor or binary_sensor ID." } }
+    if k.value.is_empty() || k.value == "unavailable" { return Display { label: "Missing", icon: "cross", detail: "${k.target} is unavailable." } }
+    let value = if kind == "scene" { "Scene" } else { "${k.value}${k.unit}" }
+    let label = if k.name.is_empty() { value.clone() } else { "${k.name} $value" }
+    let detail = if !k.action.is_empty() && k.action != "show" && home_service(k).is_empty() {
+        "This entity doesn't support that action."
+    } else { "${k.target} · $value" }
+    Display { label: brief(label, 30), icon: if k.value == "on" { "light" } else { "home-assistant" }, detail }
+}

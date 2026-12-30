@@ -41,7 +41,6 @@ const DOWN: str = "M6 9.5l6 6 6-6"
 const LEFT: str = "M14.5 6l-6 6 6 6"
 const RIGHT: str = "M9.5 6l6 6-6 6"
 const PLUS: str = "<path d='M50 41.7v16.6M41.7 50h16.6' stroke='#8b7c8e' stroke-width='3.4'/>"
-const DROP: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 26'><path fill='#d7263d' d='M10 1C13 7 18.5 11 18.5 16.5a8.5 8.5 0 0 1-17 0C1.5 11 7 7 10 1z'/></svg>"
 
 pub enum Msg {
     /// The deck has an input report waiting.
@@ -68,10 +67,15 @@ pub enum Msg {
     Undo
     /// Ask for the password that access to monitors takes.
     AllowMonitor
+    CaptureLights
+    ToggleLamp { id: str }
     /// Start or stop recording a macro.
     Record
     /// A step of a macro was clicked, at those bytes of the option's text.
     Step { option: u64, from: u64, to: u64 }
+    AddAction { step: blooddeck.config.Step }
+    EditAction { index: u64, delta: i32 }
+    MoveStep { option: u64, from: u64, earlier: bool }
     /// Something was done in the record pad: a step, or text that was typed.
     Recorded { step: str, typed: bool, at: u64 }
     Edit { field: blooddeck.editor.Field, change: ui.FieldChange }
@@ -79,6 +83,8 @@ pub enum Msg {
     Settle
     /// What was typed is meant to be used now.
     SaveNow
+    Retry
+    SignOut
     /// What a press does was picked, and what it is about.
     Press { index: u64 }
     Aim { target: str }
@@ -360,7 +366,7 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, kind: Kind, w: ui.Sizing, h
 
 fn draw_top(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     v.row("top", ui.Box { h: .Fixed(TALL), gap: 14.0, align: .Center }) { mut v =>
-        draw_own(s, mut v, "@drop", 20.0, 26.0)
+        draw_own(s, mut v, "@logo", 32.0, 32.0)
         write(mut v, "profile", s.profile_name(), blooddeck.fonts.BOLD, 26.0, ink())
         let notice = s.notice()
         let status = v.style(ui.Style { color: .Some(if notice.is_empty() { quiet() } else { ink() }), font: ui.Font { size_pt: 15.0, face: blooddeck.fonts.REGULAR } })
@@ -686,7 +692,26 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     }
     let looks = e.looks()
     v.scroll(form_key(s), body()) { mut v =>
+        if e.plugin == "weather" && !e.options.is_empty() {
+            draw_tip(mut v, "location", "Use city coordinates. They are saved in config.json and sent to Open-Meteo rounded to two decimals. Free API for non-commercial use.")
+            if e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "forecast", r.detail) }
+            button(mut v, "source", "Weather data by Open-Meteo", .Bare, .Fill, TALL, .Open { what: "https://open-meteo.com/" })
+        }
+        if e.plugin == "desktop" && !e.options.is_empty() {
+            let tip = match e.picked("does") {
+                "\"awake\"" => "Temporarily blocks idle and sleep with systemd-inhibit. Leaving the last Keep awake key releases it."
+                "\"brightness\"" => "The key shows the next level. A press changes the deck brightness in Settings."
+                _ => "Pauses notification banners on GNOME or notifications in Dunst. A second press restores them."
+            }
+            draw_tip(mut v, "desktop", tip)
+        }
+        if e.plugin == "command-status" {
+            draw_tip(mut v, "trust", "Only use a trusted read-only command. It runs repeatedly while this key is visible.")
+            if e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "result", r.detail) }
+        }
         if e.plugin == "monitor" && s.locked { draw_access(s, mut v) }
+        if e.wants_service() || (e.wants_app() && !e.saved_app.is_empty()) { draw_connection(s, mut v) }
+        if e.wants_service() && e.saved_app.is_empty() { draw_service(e, mut v) }
         if e.wants_app() && e.saved_app.is_empty() { draw_app(e, mut v) }
         // What it is about comes before how it looks.
         for i in 0..e.options.len() {
@@ -705,6 +730,7 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         for i in 0..e.options.len() {
             if !leads(e, i) && looks != .Some(i) { draw_option(s, mut v, i, width) }
         }
+        if e.wants_service() && !e.saved_app.is_empty() { draw_service(e, mut v) }
         if e.wants_app() && !e.saved_app.is_empty() { draw_app(e, mut v) }
         if e.options.is_empty() && !e.plugin.is_empty() && blooddeck.catalog.meant(s.config, e.plugin).is_none() {
             draw_caption(mut v, "settings-caption", "Settings, such as {\"step\": 5}")
@@ -841,6 +867,43 @@ fn draw_list(mut v: ui.View<Msg>, key: str, titles: Vec<str>, now: Option<u64>, 
     }
 }
 
+fn action_name(s: blooddeck.state.State, step: blooddeck.config.Step) -> str {
+    let .Some(k) = s.config.lookup(step) else { return "Missing key" }
+    let what = if !k.label.is_empty() { k.label.clone() } else if !k.profile.is_empty() { "Open ${k.profile}" } else if !k.hotkey.is_empty() { k.hotkey.clone() } else if !k.run.is_empty() { k.run[0].clone() } else { k.plugin.clone() }
+    "${step.profile} · ${step.key + 1} · $what"
+}
+
+fn draw_sequence(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
+    let steps = s.editor.sequence
+    let switched = false
+    for i in 0..steps.len() {
+        let last = if s.config.lookup(steps[i]) is .Some(k) { !k.profile.is_empty() } else { false }
+        if last { switched = true }
+        v.col("action$i", group()) { mut v =>
+            draw_tip(mut v, "step", "${i + 1}. ${action_name(s, steps[i])}")
+            v.row("edit", ui.Box { gap: 6.0 }) { mut v =>
+                if i > 0 && !last { button(mut v, "earlier", "Earlier", .Outlined, .Fill, 34.0, .EditAction { index: i, delta: -1 }) }
+                if i + 1 < steps.len() && s.config.lookup(steps[i + 1]) is .Some(next) && next.profile.is_empty() {
+                    button(mut v, "later", "Later", .Outlined, .Fill, 34.0, .EditAction { index: i, delta: 1 })
+                }
+                button(mut v, "remove", "Remove", .Bare, .Fill, 34.0, .EditAction { index: i, delta: 0 })
+            }
+        }
+    }
+    draw_select(s, mut v, "add", if switched { "Insert before profile switch" } else { "Add a step" }, width)
+    if s.open_list != "add" { return }
+    let choices: Vec<blooddeck.config.Step> = []
+    for p in s.config.profiles {
+        for k in p.keys {
+            if (k.key == s.editor.key && p.name == s.editor.profile) || (switched && !k.profile.is_empty()) || !s.config.can_use(k) { continue }
+            choices.push(blooddeck.config.Step { profile: p.name.clone(), key: k.key })
+        }
+    }
+    if choices.is_empty() {
+        draw_tip(mut v, "none", "Set up a command, hotkey, profile switch, device control or one-shot macro on another key first.")
+    } else { draw_list(mut v, "available", [action_name(s, choice) for choice in choices], .None, |i| .AddAction { step: choices[i].clone() }) }
+}
+
 /// What pressing the key does.
 fn draw_press(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     let e = s.editor
@@ -848,7 +911,7 @@ fn draw_press(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     v.col("press", group()) { mut v =>
         draw_caption(mut v, "caption", "When pressed")
         // A command needs all the room there is.
-        let long = e.press == blooddeck.editor.COMMAND
+        let long = e.press == blooddeck.editor.COMMAND || e.press == blooddeck.editor.SEQUENCE
         v.row("line", ui.Box { gap: 8.0 }) { mut v =>
             draw_select(s, mut v, "does", blooddeck.catalog.PRESSES[e.press], if e.press == blooddeck.editor.NOTHING || long { width } else { half })
             if e.press == blooddeck.editor.PROFILE { draw_select(s, mut v, "target", if e.target.value.is_empty() { "Profile name" } else { e.target.value }, half) } else if e.press != blooddeck.editor.NOTHING && !long {
@@ -856,6 +919,7 @@ fn draw_press(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             }
         }
         if s.open_list == "does" { draw_list(mut v, "presses", [p.clone() for p in blooddeck.catalog.PRESSES], .Some(e.press), |i| .Press { index: i }) }
+        if e.press == blooddeck.editor.SEQUENCE { return draw_sequence(s, mut v, width) }
         if long { draw_input(mut v, "command", "Command", e.target, .Target) }
         if e.press == blooddeck.editor.PROFILE && s.open_list == "target" {
             let names = [p.name.clone() for p in s.config.profiles]
@@ -893,9 +957,38 @@ fn draw_option(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width
         let list = "list$option"
         draw_select(s, mut v, list, titles[o.pick], width)
         if s.open_list == list { draw_list(mut v, "picks", titles, .Some(o.pick), |i| .Choice { option, index: i }) }
-        if o.setting.source == e.plugin && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
+        if (o.setting.source == e.plugin || (e.plugin == "monitor" && o.setting.source == "monitors")) && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
             draw_tip(mut v, "detail", r.detail)
+            if e.plugin == "keylight" && !r.lights.is_empty() && !e.is_changed() {
+                button(mut v, "capture", "Save current levels as a preset", .Outlined, .Fill, TALL, .CaptureLights)
+            }
         }
+        if o.setting.name == "light" && e.grouped() { draw_lamps(e, mut v, option) }
+    }
+}
+
+fn draw_lamps(e: blooddeck.editor.Editor, mut v: ui.View<Msg>, option: u64) {
+    let action = e.picked("action")
+    let picks = e.options[option].setting.picks
+    for i in 0..e.lamps.len() {
+        let l = e.lamps[i]
+        let title = l.id.clone()
+        for p in picks {
+            if p.value == std.json.encode(l.id) { title = p.title.clone() }
+        }
+        button(mut v, "remove$i", "Remove $title", .Outlined, .Fill, TALL, .ToggleLamp { id: l.id.clone() })
+        if action == "\"preset\"" || action == "\"brightness\"" {
+            draw_caption(mut v, "brightness$i-caption", "Brightness (1–100%)")
+            draw_input(mut v, "brightness$i", "", l.brightness, .Lamp { index: i, warmth: false })
+        }
+        if action == "\"preset\"" || action == "\"temperature\"" {
+            draw_caption(mut v, "kelvin$i-caption", "Colour temperature (2900–7000 K)")
+            draw_input(mut v, "kelvin$i", "", l.kelvin, .Lamp { index: i, warmth: true })
+        }
+    }
+    for i in 3..picks.len() {
+        let id = std.json.decode<str>(picks[i].value) ?? ""
+        if !id.is_empty() && !e.includes(id) { button(mut v, "add$i", "Add ${picks[i].title}", .Outlined, .Fill, TALL, .ToggleLamp { id }) }
     }
 }
 
@@ -960,6 +1053,17 @@ fn draw_steps(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width:
     if spans.is_empty() { return }
     let recording = s.recorder.is_some()
     draw_tip(mut v, "steps-caption", if recording { "Steps so far: ${spans.len()}" } else { if skips { "Steps without waits: ${spans.len()}. Click one to change it." } else { "Steps: ${spans.len()}. Click one to change or delete it above." } })
+    let selection = s.editor.options[option].number.selection
+    if !recording {
+        for i in 0..spans.len() {
+            let from = spans[i].0
+            if from != selection.start() || spans[i].1 != selection.end() || spans.len() < 2 { continue }
+            v.row("order", ui.Box { gap: 8.0 }) { mut v =>
+                if i > 0 { button(mut v, "earlier", "Move earlier", .Outlined, .Fill, TALL, .MoveStep { option, from, earlier: true }) }
+                if i + 1 < spans.len() { button(mut v, "later", "Move later", .Outlined, .Fill, TALL, .MoveStep { option, from, earlier: false }) }
+            }
+        }
+    }
     v.col("steps", ui.Box { gap: 6.0 }) { mut v =>
         let at: u64 = 0
         while at < spans.len() {
@@ -1011,6 +1115,41 @@ fn recorded(e: ui.InputEvent) -> ui.Reply<Msg> {
     }
 }
 
+fn draw_connection(s: blooddeck.state.State, mut v: ui.View<Msg>) {
+    let e = s.editor
+    if e.profile != s.profile_name() { return }
+    v.col("connection", group()) { mut v =>
+        if s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "status", r.detail) }
+        if e.saved_app.is_empty() { return }
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            button(mut v, "retry", "Retry", .Outlined, .Fill, TALL, .Retry)
+            if e.wants_app() { button(mut v, "sign-out", "Sign out", .Outlined, .Fill, TALL, .SignOut) }
+        }
+    }
+}
+
+/// Keep byte offsets unchanged for field edits, including pasted UTF-8.
+fn masked(f: ui.TextField) -> ui.TextField {
+    let copy = f.clone()
+    copy.value = ""
+    for b in std.bytes.of_str(f.value) {
+        if b < 128 { copy.value.push("*") } else if b >= 240 { copy.value.push("🔒") } else if b >= 224 { copy.value.push("•") } else if b >= 192 { copy.value.push("·") }
+    }
+    copy
+}
+
+fn draw_service(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
+    v.col("service", group()) { mut v =>
+        let obs = e.plugin == "obs"
+        draw_caption(mut v, "url", "WebSocket server for all keys")
+        draw_input(mut v, "address", blooddeck.accounts.usual(e.plugin), e.app_id, .AppId)
+        draw_caption(mut v, "credential", if obs { "OBS WebSocket password" } else { "Long-lived access token" })
+        draw_input(mut v, "secret", if e.saved_app.is_empty() { "Required" } else { "Type to replace it" }, masked(e.secret), .Secret)
+        button(mut v, "connect", "Save connection", .Outlined, .Fill, TALL, .SaveNow)
+        draw_tip(mut v, "how", if obs { "In OBS, open Tools → WebSocket Server Settings and enable authentication." } else { "Create a token in your Home Assistant profile. For remote servers use wss://host:port without a path." })
+    }
+}
+
 /// The user's Discord app, and how to get one.
 fn draw_app(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
     v.col("app", group()) { mut v =>
@@ -1021,7 +1160,7 @@ fn draw_app(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
         draw_caption(mut v, "id-caption", "Application ID")
         draw_input(mut v, "app-id", "", e.app_id, .AppId)
         draw_caption(mut v, "secret-caption", "Client secret")
-        draw_input(mut v, "secret", if e.saved_app.is_empty() { "Not needed for a Public Client" } else { "Type to replace it" }, e.secret, .Secret)
+        draw_input(mut v, "secret", if e.saved_app.is_empty() { "Not needed for a Public Client" } else { "Type to replace it" }, masked(e.secret), .Secret)
         button(mut v, "use", "Use this app", .Outlined, .Fill, TALL, .SaveNow)
         draw_tip(mut v, "then", "If the key says Sign in, press it and approve in Discord.")
     }
@@ -1117,8 +1256,13 @@ fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         // Below what can cause it, so that nothing moves away under the mouse.
         draw_error(s.settings_error, mut v)
         v.col("about", group()) { mut v =>
-            draw_caption(mut v, "name", "blooddeck ${blooddeck.about.VERSION}")
-            draw_tip(mut v, "what", "Runs your Stream Deck. Written in Blood.")
+            v.row("identity", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                draw_own(s, mut v, "@logo", 52.0, 52.0)
+                v.col("app", ui.Box { gap: 2.0 }) { mut v =>
+                    draw_caption(mut v, "name", "blooddeck ${blooddeck.about.VERSION}")
+                    draw_tip(mut v, "what", "Runs your Stream Deck. Written in Blood.")
+                }
+            }
             v.row("links", ui.Box { gap: 10.0 }) { mut v =>
                 button(mut v, "source", "Source code", .Outlined, .Fill, TALL, .Open { what: blooddeck.about.SOURCE })
                 button(mut v, "problems", "Report a problem", .Outlined, .Fill, TALL, .Open { what: blooddeck.about.PROBLEMS })

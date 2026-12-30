@@ -89,8 +89,8 @@ with lamp("left", 35) as a, lamp("right", 70) as b, Session() as s:
     s.check("the form shows live readings", until(lambda: w.place("side/form/option0/detail")))
     w.click_on("side/form/option0/list0")
     w.shot("lights.png")
-    s.check("one choice per lamp in the open form", w.place("side/form/option0/picks/pick3") and not w.place("side/form/option0/picks/pick4"))
-    w.click_on("side/form/option0/picks/pick2")
+    s.check("one choice per lamp in the open form", w.place("side/form/option0/picks/pick4") and not w.place("side/form/option0/picks/pick5"))
+    w.click_on("side/form/option0/picks/pick3")
     settings = lambda: s.entry(0).get("settings", {})
     s.check("a lamp is saved by name", until(lambda: settings().get("light") == a.name), settings())
     w.pick("side/form/option3", 8)
@@ -192,3 +192,28 @@ with lamp("left", 35) as a, lamp("right", 70) as b, Session() as s:
     time.sleep(2.5)
     s.check("no polling with the profile hidden", a.reads + b.reads == reads)
     s.check("the app and plugin stayed up", app.alive() and "stopped" not in app.log.read_text(), app.log.read_text())
+
+
+with lamp("desk", 33) as a, lamp("fill", 76) as b, lamp("other", 15) as c, Session() as s:
+    discovery(s, [a, b, c])
+    s.save({"profiles": [{"name": "main", "keys": [key(0)]}], "plugins": [{"name": "keylight"}]})
+    deck = s.plug_in()
+    app = s.start()
+    w = Window(s, app)
+    assert until(lambda: a.reads and b.reads and c.reads)
+    w.click_key(0)
+    w.click_on("side/form/option0/capture")
+    settings = lambda: s.entry(0)["settings"]
+    s.check("capture stores each light without sending a write",
+            until(lambda: settings().get("members", {}).get(b.name, {}).get("brightness") == 76)
+            and settings()["members"][a.name] == dict(brightness=33, kelvin=5000)
+            and not (a.writes or b.writes or c.writes), settings())
+    w.click_on("side/form/option0/remove2")
+    s.check("one light can be excluded", until(lambda: set(settings()["members"]) == {a.name, b.name}), settings())
+    w.fill("side/form/option0/brightness0", "46")
+    w.press("Return")
+    assert until(lambda: settings()["members"][a.name]["brightness"] == 46)
+    deck.tap(0)
+    s.check("group presets apply independent brightness levels",
+            until(lambda: a.writes and b.writes) and a.writes[-1]["brightness"] == 46
+            and b.writes[-1]["brightness"] == 76 and not c.writes, (a.writes, b.writes, c.writes))

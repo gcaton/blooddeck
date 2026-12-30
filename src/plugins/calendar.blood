@@ -1,0 +1,112 @@
+/// A time zone is local to a key. Only the child reading the zone gets TZ.
+/// The window uses the supplied offset and never runs a command for a preview.
+namespace blooddeck.bundled
+
+pub fn valid_zone(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 || name.starts_with("/") || name.ends_with("/") || name.contains("//") { return false }
+    for b in std.bytes.of_str(name) {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '_' || b == '+' || b == '-' { continue }
+        return false
+    }
+    true
+}
+
+fn offset_seconds(zone: str) -> Option<i64> {
+    if zone.len() != 5 || (!zone.starts_with("+") && !zone.starts_with("-")) { return .None }
+    let hours = std.num.parse_u64(zone[1..3]) ?? 99
+    let minutes = std.num.parse_u64(zone[3..5]) ?? 99
+    if minutes >= 60 || hours > 23 { return .None }
+    let seconds = (hours * 3600 + minutes * 60).to_i64()
+    .Some(if zone.starts_with("-") { -seconds } else { seconds })
+}
+
+/// Use the system IANA database, including its daylight-saving changes.
+fn offset_for(zone: str) -> Option<i64> needs { std.sys.Process, std.sys.Fs } {
+    if zone == "UTC" { return .Some(0) }
+    if !valid_zone(zone) { return .None }
+    let data = std.sys.Fs.read("/usr/share/zoneinfo/$zone") ?? []
+    if data.len() < 4 || data[0] != 'T' || data[1] != 'Z' || data[2] != 'i' || data[3] != 'f' { return .None }
+    let c = std.sys.command("/usr/bin/date")
+    c.args = ["+%z"]
+    c.env = .Some(["TZ=:$zone", "LC_ALL=C"])
+    c.timeout_ns = SECOND
+    let output: Option<std.sys.Output> = try std.sys.Process.run(c)
+    if output is .Some(got) { offset_seconds(got.stdout.trim()) } else { .None }
+}
+
+fn civil(offset: Option<i64>) -> Option<std.time.DateTime> needs { std.sys.Clock } {
+    let now = std.time.Timestamp { ns: std.time.wall_ns() }
+    if offset is .Some(seconds) { return .Some(std.time.at_offset(now, seconds)) }
+    try std.time.local(now)
+}
+
+fn caption(city: str, value: str) -> str {
+    if city.is_empty() { return value.clone() }
+    if value.is_empty() { return city.clone() }
+    "$city · $value"
+}
+
+pub fn moment(settings: std.json.Value, offset: Option<i64>) -> Option<blooddeck.faces.Shown> needs { std.sys.Clock } {
+    let .Some(t) = civil(offset) else { return .None }
+    let how = text(settings, "date")
+    .Some(blooddeck.faces.Shown {
+        hour: t.time.hour.to_u64(), minute: t.time.minute.to_u64(), second: t.time.second.to_u64()
+        date: caption(text(settings, "city"), if how.is_empty() { "" } else { std.time.format_civil(t, how) })
+        twelve: number(settings, "hours", 24) == 12
+        seconds: settings.get_view("seconds") is .Some(v) && (v.as_bool() ?? false)
+    })
+}
+
+fn days(today: std.time.Date, target: str) -> str {
+    let date = std.time.parse_date(target) ?? return "Bad date"
+    let left = std.time.days_from_civil(date) - std.time.days_from_civil(today)
+    if left == 0 { "Today" } else if left == 1 { "1 day" } else if left < 0 { "Passed" } else { "$left days" }
+}
+
+fn date_text(settings: std.json.Value, t: std.time.DateTime) -> str {
+    let how = text(settings, "date")
+    let target = text(settings, "until")
+    let value = if target.is_empty() { std.time.format_civil(t, if how.is_empty() { "%a %d" } else { how }) } else { days(t.date, target) }
+    caption(text(settings, "city"), value)
+}
+
+pub fn date_drawing(settings: std.json.Value, style: str, offset: Option<i64>) -> str needs { std.sys.Clock } {
+    let .Some(t) = civil(offset) else { return "" }
+    let city = text(settings, "city")
+    let label = date_text(settings, t)
+    let target = text(settings, "until")
+    if !target.is_empty() && style != "icon" {
+        return blooddeck.lettering.sheet(blooddeck.lettering.rows([
+            blooddeck.lettering.Row { text: if city.is_empty() { target.clone() } else { city.clone() }, height: 11.0 }
+            blooddeck.lettering.Row { text: days(t.date, target), height: 20.0 }
+        ]))
+    }
+    match style {
+        "day" => blooddeck.faces.day(caption(city, std.time.format_civil(t, "%a")), std.time.format_civil(t, "%e").trim())
+        "page" => blooddeck.faces.page(std.time.format_civil(t, "%b"), std.time.format_civil(t, "%e").trim(), caption(city, std.time.format_civil(t, "%A")))
+        "number" => blooddeck.lettering.sheet(blooddeck.lettering.rows([blooddeck.lettering.Row { text: label, height: 17.0 }]))
+        _ => blooddeck.meters.draw("icon", blooddeck.meters.Reading { name: "", value: label, percent: 0, icon: "date" }, "") ?? ""
+    }
+}
+
+fn Shown.calendar(mut k: Shown, plugin: str) -> Face needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let zone = text(k.settings, "zone")
+    let minute = std.time.wall_ns() / 60000000000
+    if !zone.is_empty() && minute != k.zone_minute {
+        k.zone_minute = minute
+        k.offset = offset_for(zone)
+    }
+    if !zone.is_empty() && k.offset.is_none() { return usual(plugin, "Bad zone") }
+    let reading = blooddeck.meters.Reading { name: zone, value: "", percent: 0, offset: k.offset }
+    let style = text(k.settings, "style")
+    let plain = style.is_empty() || style == "icon"
+    let icon = icon_for(plugin, "")
+    if plugin == "clock" {
+        let .Some(at) = moment(k.settings, k.offset) else { return usual(plugin, "No time") }
+        if !plain || !at.date.is_empty() { icon = blooddeck.faces.draw(if style.is_empty() { "icon" } else { style }, at) ?? icon }
+        return Face { label: at.label(), icon: move icon, reading: .Some(move reading) }
+    }
+    let .Some(t) = civil(k.offset) else { return usual(plugin, "No date") }
+    if !plain { icon = date_drawing(k.settings, style, k.offset) }
+    Face { label: date_text(k.settings, t), icon: move icon, reading: .Some(move reading) }
+}

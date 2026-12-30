@@ -145,7 +145,7 @@ class Desktop:
         run = folder / "run"
         config = folder / "bus.conf"
         config.write_text(BUS_CONFIG.format(path=run / "bus"))
-        self.processes = [subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork"])]
+        self.processes = [subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork"], env=env)]
         assert until((run / "bus").exists), "the private session bus did not start"
         env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={run}/bus"
         self.loop = GLib.MainLoop()
@@ -409,7 +409,7 @@ class Window:
 
     def item(self, name):
         """The path of something in the library."""
-        paths = [f"side/form/group{g}/row{r}/item-{name}" for g in range(5) for r in range(8)]
+        paths = [f"side/form/group{g}/row{r}/item-{name}" for g in range(5) for r in range(16)]
         for path, spot in zip(paths, self.places(*paths)):
             if spot:
                 return path

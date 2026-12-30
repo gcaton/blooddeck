@@ -99,7 +99,37 @@ pub fn parse(steps: str, fast: bool) -> Vec<Stroke> fails { Bad } {
         if from < out.len() { out[from] = Stroke { wait: out[from].wait + wait, kind: out[from].kind, code: out[from].code, value: out[from].value } }
         wait = 0
     }
+    // A final delay must elapse before completion or the next round. Kind
+    // zero is a pause and is never written to the keyboard.
+    if wait != 0 && !out.is_empty() { out.push(Stroke { wait, kind: 0, code: 0, value: 0 }) }
     out
+}
+
+@derive(Copy, Eq)
+pub enum Direction {
+    Earlier
+    Later
+}
+
+/// Move a selected step past the previous or next visible step. Keep skipped
+/// waits in their original positions and quoted text together.
+pub fn reorder(steps: str, from: u64, direction: Direction, fast: bool) -> (str, u64, u64) {
+    let earlier = direction == .Earlier
+    let parts = spans(steps)
+    let visible = [i for i in 0..parts.len() if !fast || !is_wait(steps[parts[i].0..parts[i].1])]
+    for i in 0..visible.len() {
+        let a = visible[i]
+        if parts[a].0 != from || (earlier && i == 0) || (!earlier && i + 1 == visible.len()) { continue }
+        let b = visible[if earlier { i - 1 } else { i + 1 }]
+        let words = [steps[part.0..part.1].clone() for part in parts]
+        let temp = words[a].clone()
+        words[a] = words[b].clone()
+        words[b] = move temp
+        let out = std.text.join(words, ", ")
+        let span = spans(out)[b]
+        return (move out, span.0, span.1)
+    }
+    (steps.clone(), from, from)
 }
 
 fn button(word: str) -> Option<u16> {
@@ -205,6 +235,9 @@ struct Playing {
     next: u64 = 0
     due: u64
     again: bool
+    interval: u64 = REST
+    ticket: u64 = 0
+    context: u64 = 0
     /// Keys and buttons that are down now.
     down: Vec<u16> = []
 }
@@ -220,7 +253,7 @@ fn Playing.release(mut p: Playing, raw: i32) needs { std.os.Libc } fails { std.o
 fn Playing.play(mut p: Playing, raw: i32, now: u64) -> bool needs { std.os.Libc } fails { std.os.Errno } {
     while p.next < p.strokes.len() && p.due <= now {
         let s = p.strokes[p.next]
-        blooddeck.hotkey.strike(raw, s.kind, s.code, s.value)?
+        if s.kind != 0 { blooddeck.hotkey.strike(raw, s.kind, s.code, s.value)? }
         if s.kind == EV_KEY {
             p.down.retain { c => c != s.code }
             if s.value == 1 { p.down.push(s.code) }
@@ -228,7 +261,7 @@ fn Playing.play(mut p: Playing, raw: i32, now: u64) -> bool needs { std.os.Libc 
         p.next += 1
         if p.next == p.strokes.len() && p.again {
             p.next = 0
-            p.due = now + REST * MILLI
+            p.due = now + p.interval * MILLI
         }
         if p.next < p.strokes.len() { p.due = std.num.max(p.due, now) + p.strokes[p.next].wait * MILLI }
     }
@@ -237,6 +270,7 @@ fn Playing.play(mut p: Playing, raw: i32, now: u64) -> bool needs { std.os.Libc 
 
 struct Shown {
     key: u64
+    context: u64
     settings: std.json.Value
     /// What the user calls it, or empty.
     name: str = ""
@@ -273,7 +307,9 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
         let now = std.sys.Clock.now()
         let left: Vec<Playing> = []
         for p in mut playing {
-            if p.play(raw, now)? { left.push(p.clone()) } else { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(p.key, title(keys, p.key))))? }
+            if p.play(raw, now)? { left.push(p.clone()) } else if p.ticket != 0 {
+                std.sys.Net.send(fd, blooddeck.plugins.complete(p.ticket, ""))?
+            } else { std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(p.key, title(keys, p.key)), p.context))? }
         }
         playing = move left
         let wait: u64 = 1000
@@ -285,16 +321,34 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
         let chunk = std.bytes.Bytes.new()
         if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
         for m in peer.receive(chunk.view_of()) {
+            if m.event == "cancel" && m.ticket is .Some(ticket) && ticket != 0 {
+                for p in mut playing {
+                    if p.ticket == ticket { p.release(raw)? }
+                }
+                playing.retain { p => p.ticket != ticket }
+                continue
+            }
+            if m.event == "invoke" && m.ticket is .Some(ticket) {
+                let settings: std.json.Value = if m.settings is .Some(v) { v.clone() } else { .Null }
+                let strokes = parse(blooddeck.measuring.text(settings, "steps"), blooddeck.measuring.text(settings, "speed") == "fast") ?? []
+                if raw < 0 || strokes.is_empty() {
+                    std.sys.Net.send(fd, blooddeck.plugins.complete(ticket, if raw < 0 { "No keyboard access" } else { "No macro steps" }))?
+                } else {
+                    let due = std.sys.Clock.now() + strokes[0].wait * MILLI
+                    playing.push(Playing { key: blooddeck.devices.MOST_KEYS, strokes: move strokes, due, again: false, ticket })
+                }
+                continue
+            }
             if m.event == "appear" {
                 // Another profile, or other steps: nothing may keep running unseen.
                 for p in mut playing {
                     p.release(raw)?
                 }
                 playing = []
-                keys = [Shown { key: k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys]
+                keys = [Shown { key: k.key, context: k.context ?? 0, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys]
                 for k in keys {
-                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}macro")))?
-                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, label(k, false, raw >= 0))))?
+                    std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}macro"), k.context))?
+                    std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, label(k, false, raw >= 0)), k.context))?
                 }
             }
             for k in keys {
@@ -304,23 +358,24 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
                 for p in playing {
                     if p.key == k.key { busy = true }
                 }
-                if (m.event == "key_down" && busy) || (m.event == "key_up" && busy && repeat == "hold") {
+                if (m.event == "key_down" && busy) || ((m.event == "key_up" || m.event == "key_cancel") && busy && repeat == "hold") {
                     for p in mut playing {
                         if p.key == k.key { p.release(raw)? }
                     }
                     playing.retain { p => p.key != k.key }
-                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, title(keys, k.key))))?
+                    std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, title(keys, k.key)), k.context))?
                 } else if m.event == "key_down" {
                     let strokes = parse(blooddeck.measuring.text(k.settings, "steps"), blooddeck.measuring.text(k.settings, "speed") == "fast") catch {
                         Bad { reason } => {
-                            std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, reason)))?
+                            std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, reason), k.context))?
                             continue
                         }
                     }
                     if strokes.is_empty() { continue }
-                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, "Playing")))?
+                    std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, "Playing"), k.context))?
                     let due = std.sys.Clock.now() + strokes[0].wait * MILLI
-                    playing.push(Playing { key: k.key, strokes: move strokes, due, again: !repeat.is_empty() })
+                    let interval = if k.settings.get_view("interval") is .Some(value) { value.as_u64() ?? REST } else { REST }
+                    playing.push(Playing { key: k.key, context: k.context, strokes: move strokes, due, again: !repeat.is_empty(), interval: std.num.clamp(interval, REST, LONGEST) })
                 }
             }
         }

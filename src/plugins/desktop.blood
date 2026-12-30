@@ -1,0 +1,154 @@
+/// Desktop controls. Notification settings belong to the desktop. The sleep
+/// inhibitor belongs to this connection, and ends with its last visible key.
+namespace blooddeck.desktop
+
+fn action(k: blooddeck.plugins.PluginKey) -> str { blooddeck.measuring.text(k.settings, "does") }
+
+fn level(s: std.json.Value, name: str, fallback: u64) -> u64 {
+    let .Some(v) = s.get_view(name) else { return fallback }
+    std.num.min(100, v.as_u64() ?? fallback)
+}
+
+/// The window calculates this from its own config on an actual deck press.
+/// A plugin message can't write the deck brightness.
+pub fn brightness(settings: std.json.Value, current: Option<u64>) -> Option<u64> {
+    if blooddeck.measuring.text(settings, "does") != "brightness" { return .None }
+    let day = level(settings, "percent", 80)
+    if current == .Some(day) && blooddeck.measuring.text(settings, "way") == "pair" {
+        return .Some(level(settings, "evening", 25))
+    }
+    .Some(day)
+}
+
+struct Desk {
+    keys: Vec<blooddeck.plugins.PluginKey> = []
+    shown: Vec<str> = []
+    gnome: bool
+    quiet: Option<bool> = .None
+    hold: bool = false
+    blocked: bool = false
+    failed: bool = false
+    bright: Option<u64> = .None
+    refresh: u64 = 0
+}
+
+fn Desk.visible(d: Desk, name: str) -> bool {
+    for k in d.keys {
+        if action(k) == name || (name == "quiet" && action(k).is_empty()) { return true }
+    }
+    false
+}
+
+fn Desk.notifications(d: Desk) -> Option<bool> needs { std.sys.Process, std.sys.Fs } {
+    let answer = if d.gnome {
+        blooddeck.bundled.ask("gsettings", ["get", "org.gnome.desktop.notifications", "show-banners"])
+    } else { blooddeck.bundled.ask("dunstctl", ["is-paused"]) }
+    let .Some(state) = answer else { return .None }
+    match state.trim() {
+        "true" => .Some(!d.gnome)
+        "false" => .Some(d.gnome)
+        _ => .None
+    }
+}
+
+fn Desk.toggle(mut d: Desk) needs { std.sys.Process, std.sys.Fs } {
+    let .Some(quiet) = d.notifications() else { d.quiet = .None
+        return }
+    let changed = if d.gnome {
+        blooddeck.bundled.ask("gsettings", ["set", "org.gnome.desktop.notifications", "show-banners", if quiet { "true" } else { "false" }])
+    } else { blooddeck.bundled.ask("dunstctl", ["set-paused", if quiet { "false" } else { "true" }]) }
+    d.quiet = if changed.is_some() { d.notifications() } else { .None }
+}
+
+fn Desk.face(d: Desk, k: blooddeck.plugins.PluginKey) -> (str, str) {
+    match action(k) {
+        "awake" => if d.failed { ("Unavailable", "cross") } else if d.blocked { ("Staying up", "sun") } else { ("Keep awake", "desktop") }
+        "brightness" => {
+            let target = brightness(k.settings, d.bright) ?? 80
+            ("Set $target%", "sun")
+        }
+        _ => if d.quiet is .Some(paused) { if paused { ("Quiet", "quiet") } else { ("Alerts on", "bell") } } else { ("No DND", "cross") }
+    }
+}
+
+fn Desk.paint(mut d: Desk, deck: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    for i in 0..d.keys.len() {
+        let face = d.face(d.keys[i])
+        if d.shown[i] == face.0 { continue }
+        d.shown[i] = face.0.clone()
+        let k = d.keys[i]
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, face.0), k.context ?? 0))?
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}${face.1}"), k.context ?? 0))?
+    }
+}
+
+fn Desk.step(mut d: Desk, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer) -> bool needs { std.sys.Process, std.sys.Net, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let now = std.sys.Clock.now()
+    if now >= d.refresh && d.visible("quiet") {
+        d.quiet = d.notifications()
+        d.refresh = now + 2000000000
+    }
+    d.paint(deck)?
+    let batch = std.os.poll_batch(deck.borrow().raw_fd(), std.os.POLLIN)
+    if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), if d.blocked || d.visible("quiet") { 1000 } else { -1 })? == 0 { return true }
+    let bytes = std.bytes.Bytes.new()
+    if std.sys.Net.recv(deck, mut bytes)? == 0 { return false }
+    for m in peer.receive(bytes.view_of()) {
+        if m.event == "appear" {
+            d.keys = m.keys.clone()
+            d.shown = ["" for _ in d.keys]
+            d.bright = if m.settings is .Some(v) { v.as_u64() } else { .None }
+            if !d.visible("awake") { d.hold = false
+                d.failed = false }
+        }
+        if m.event != "key_down" { continue }
+        for k in d.keys {
+            if k.key != m.key { continue }
+            match action(k) {
+                "awake" => { d.hold = !d.hold
+                    d.failed = false }
+                "quiet" | "" => d.toggle()
+                _ => {}
+            }
+        }
+    }
+    !peer.broken
+}
+
+/// cat can echo only once systemd-inhibit has the lock. Its pipe closes on
+/// exit, even if this process is killed. No shutdown or key handling lock.
+fn Desk.inhibit(mut d: Desk, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer) -> bool needs { std.sys.Process, std.sys.Net, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let words: Vec<str> = ["systemd-inhibit", "--what=idle:sleep", "--mode=block", "--who=blooddeck", "--why=Keep awake key", "/bin/cat"]
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
+    let c = std.sys.command(words[0])
+    c.args = words.slice(1, words.len())
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(c, options) ?? return true
+    defer std.sys.IoChild.abort(move child)
+    child.write_all(std.bytes.of_str("!")) catch { std.sys.IoError { .. } => return true }
+    let echo = std.bytes.Bytes.new()
+    if (child.read_stdout_within(mut echo, 2000000000) ?? 0) != 1 || echo.view_of()[0] != '!' { return true }
+    d.blocked = true
+    while d.hold {
+        if (child.try_wait() ?? return true).is_some() { return true }
+        if !d.step(deck, mut peer)? { return false }
+    }
+    true
+}
+
+pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Process.ignore_sigpipe()
+    let deck = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
+    defer std.sys.Net.close_quiet(move deck)
+    std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.hello("desktop")))?
+    let peer = blooddeck.plugins.Peer { fd: 0 }
+    let d = Desk { gnome: (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") }
+    while d.step(deck, mut peer)? {
+        if d.hold {
+            if !d.inhibit(deck, mut peer)? { return }
+            d.failed = d.hold
+            d.hold = false
+            d.blocked = false
+        }
+    }
+}

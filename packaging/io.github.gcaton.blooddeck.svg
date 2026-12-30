@@ -1,12 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect x="8" y="16" width="112" height="96" rx="18" fill="#2a2b31"/>
-  <rect x="8" y="16" width="112" height="92" rx="18" fill="#0a0a0b"/>
-  <g fill="#3a3b43">
-    <rect x="20" y="28" width="26" height="30" rx="6"/>
-    <rect x="20" y="66" width="26" height="30" rx="6"/>
-    <rect x="82" y="28" width="26" height="30" rx="6"/>
-    <rect x="82" y="66" width="26" height="30" rx="6"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#696b83"/>
+      <stop offset="1" stop-color="#303144"/>
+    </linearGradient>
+    <linearGradient id="case" x2="0.3" y2="1">
+      <stop stop-color="#393a52"/>
+      <stop offset="1" stop-color="#131322"/>
+    </linearGradient>
+    <linearGradient id="key" x2="0.2" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#c5cdf3"/>
+    </linearGradient>
+    <linearGradient id="blood" x1="0.35" x2="0.65" y2="1">
+      <stop stop-color="#ff7461"/>
+      <stop offset="0.52" stop-color="#ff3049"/>
+      <stop offset="1" stop-color="#ce0738"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="11" width="116" height="106" rx="24" fill="#10101c"/>
+  <rect x="6" y="8" width="116" height="105" rx="24" fill="url(#rim)"/>
+  <rect x="8" y="10" width="112" height="101" rx="22" fill="url(#case)"/>
+  <g fill="#0c0c18">
+    <rect x="18" y="20" width="42" height="40" rx="12"/>
+    <rect x="68" y="20" width="42" height="40" rx="12"/>
+    <rect x="18" y="65" width="42" height="40" rx="12"/>
   </g>
-  <path d="M64 24C71 38 86 51 86 69a22 22 0 0 1-44 0C42 51 57 38 64 24z" fill="#dc2626" stroke="#0a0a0b" stroke-width="5"/>
-  <path d="M53 70a11 11 0 0 0 9 11" fill="none" stroke="#fca5a5" stroke-width="4" stroke-linecap="round"/>
+  <g fill="#7581bf">
+    <rect x="21" y="23" width="36" height="33" rx="9"/>
+    <rect x="71" y="23" width="36" height="33" rx="9"/>
+    <rect x="21" y="68" width="36" height="33" rx="9"/>
+  </g>
+  <g fill="url(#key)">
+    <rect x="21" y="22" width="36" height="30" rx="9"/>
+    <rect x="71" y="22" width="36" height="30" rx="9"/>
+    <rect x="21" y="67" width="36" height="30" rx="9"/>
+  </g>
+  <path fill="#161525" d="M92 40C98 57 121 75 121 93a29 29 0 0 1-58 0C63 75 86 57 92 40Z"/>
+  <path fill="#8a072b" d="M92 51C98 65 117 81 117 96a25 25 0 1 1-50 0C67 81 86 65 92 51Z"/>
+  <path fill="url(#blood)" d="M92 48C98 62 117 78 117 93a25 25 0 1 1-50 0C67 78 86 62 92 48Z"/>
+  <path fill="#ffb8ab" d="M92 48C98 62 117 78 117 93C114 79 97 65 91 53Z"/>
+  <path fill="none" stroke="#fff1ed" stroke-width="5" stroke-linecap="round" d="M77 91C76 98 81 104 87 106"/>
 </svg>

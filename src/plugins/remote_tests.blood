@@ -1,0 +1,71 @@
+namespace blooddeck.remote
+
+fn remote_key(target: str, action: str) -> Key {
+    Key { key: 1, context: 12, name: "", action: action.clone(), target: target.clone() }
+}
+
+test "WebSocket bridge lines are escaped once" {
+    assert BRIDGE.contains("pending.split(b'\\n'")
+}
+
+test "OBS authentication and actual output state" {
+    let p = Board { name: "obs", keys: [remote_key("", "record")] }
+    p.press(1)
+    assert p.outbox.is_empty()
+    p.hear_obs(std.json.Value.parse("{\"op\":0,\"d\":{\"authentication\":{\"challenge\":\"nonce\",\"salt\":\"pepper\"}}}")?, "pwd")
+    let reply = std.json.Value.parse(p.outbox[0])?
+    assert field(part(reply, "d"), "authentication") == "5qkWmiYAYe+qd5A4lhKLEBWtzrZM0r7sZXIzM7na+cQ="
+    assert !p.outbox[0].contains("pwd")
+    p.hear_obs(std.json.Value.parse("{\"op\":2}")?, "pwd")
+    assert p.outbox.len() == 4 && p.online
+    p.press(1)
+    assert p.outbox.len() == 4
+    p.hear_obs(std.json.Value.parse("{\"op\":7,\"d\":{\"requestType\":\"GetRecordStatus\",\"requestStatus\":{\"result\":true},\"responseData\":{\"outputActive\":false}}}")?, "pwd")
+    p.press(1)
+    assert p.outbox.len() == 5 && p.outbox[4].contains("ToggleRecord")
+    assert p.obs.display(p.keys[0]).label == "Stopped"
+    p.hear_obs(std.json.Value.parse("{\"op\":5,\"d\":{\"eventType\":\"RecordStateChanged\",\"eventData\":{\"outputActive\":true}}}")?, "pwd")
+    assert p.obs.display(p.keys[0]).label == "Recording"
+    assert p.obs.press(remote_key("", "live"), 6).is_empty()
+    assert p.obs.press(remote_key("missing", "scene"), 6).is_empty()
+}
+
+test "OBS requires authentication and scene names survive JSON escaping" {
+    let p = Board { name: "obs" }
+    p.hear_obs(std.json.Value.parse("{\"op\":0,\"d\":{}}")?, "password")
+    assert p.denied && p.outbox.is_empty()
+    let name = "One \"test\" \\ end"
+    let req = std.json.Value.parse(obs_request(3, "SetCurrentProgramScene", name))?
+    assert field(part(part(req, "d"), "requestData"), "sceneName") == name
+}
+
+test "Home Assistant filters subscriptions and accepts partial events and removals" {
+    let p = Board { name: "home-assistant", keys: [remote_key("sensor.temp", "on"), remote_key("sensor.temp", "show"), remote_key("invalid", "toggle")] }
+    p.hear_home(std.json.Value.parse("{\"type\":\"auth_required\"}")?, "secret")
+    p.hear_home(std.json.Value.parse("{\"type\":\"auth_ok\"}")?, "secret")
+    assert p.outbox.len() == 2 && p.outbox[0].contains("secret") && p.outbox[1].contains("[\"sensor.temp\"]")
+    p.hear_home(std.json.Value.parse("{\"type\":\"event\",\"id\":1,\"event\":{\"a\":{\"sensor.temp\":{\"s\":\"23\",\"a\":{\"unit_of_measurement\":\"°C\"}}}}}")?, "")
+    assert home_display(p.keys[0]).label == "23°C"
+    p.hear_home(std.json.Value.parse("{\"type\":\"event\",\"id\":1,\"event\":{\"c\":{\"sensor.temp\":{\"+\":{\"s\":\"27\"}}}}}")?, "")
+    assert home_display(p.keys[1]).label == "27°C"
+    p.press(1)
+    assert p.outbox.len() == 2
+    p.hear_home(std.json.Value.parse("{\"type\":\"event\",\"id\":1,\"event\":{\"r\":[\"sensor.temp\"]}}")?, "")
+    assert home_display(p.keys[0]).label == "Missing"
+}
+
+test "Home Assistant only issues actions for supported entities" {
+    let k = remote_key("scene.welcome", "on")
+    k.value = "unknown"
+    let packet = std.json.Value.parse(home_press(k, 3))?
+    assert field(packet, "domain") == "scene" && field(packet, "service") == "turn_on"
+    for id in ["scene.welcome","sensor.temp","lock.front","light.a,light.b","switch.*","light.","light.a.b"] {
+        k.target = id.clone()
+        k.action = "toggle"
+        assert home_press(k, 4).is_empty()
+    }
+    k.target = "light.desk"
+    assert home_press(k, 5).contains("toggle")
+    k.value = "unavailable"
+    assert home_press(k, 6).is_empty()
+}

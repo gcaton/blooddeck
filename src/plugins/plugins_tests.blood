@@ -40,3 +40,13 @@ test "with_number keeps other settings" {
     assert with_number(v, "count", 6).encode() == "{\"step\":5,\"count\":6}"
     assert with_number(.Null, "count", 1).encode() == "{\"count\":1}"
 }
+
+test "an empty appearance always has keys, including after the last key is hidden" {
+    let m = appear([])
+    assert encode(m).contains("\"keys\":[]")
+    m.active = [34]
+    assert encode(m).contains("\"keys\":[]")
+    assert std.json.decode<Message>(encode(m))?.active == [34]
+    let label = std.json.decode<Message>(encode_for(set_label(2, "ready"), 34))?
+    assert label.context == .Some(34) && label.key == 2
+}

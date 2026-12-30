@@ -7,6 +7,7 @@ pub const APP: u64 = 1
 pub const COMMAND: u64 = 2
 pub const HOTKEY: u64 = 3
 pub const PROFILE: u64 = 4
+pub const SEQUENCE: u64 = 5
 
 @derive(Copy, Eq, Show)
 pub enum Field {
@@ -17,6 +18,7 @@ pub enum Field {
     Option { index: u64 }
     AppId
     Secret
+    Lamp { index: u64, warmth: bool }
 }
 
 /// Something to set up, and what it is set to: a number or text that is typed, or the index of a pick.
@@ -45,6 +47,7 @@ pub struct Editor {
     /// Whether what a press does is up to the user, and what it does.
     presses: bool = false
     press: u64 = NOTHING
+    sequence: Vec<blooddeck.config.Step> = []
     /// The app's name, the command, the hotkey or the profile.
     target: ui.TextField = ui.TextField {}
     /// JSON for a plugin that the app knows nothing about.
@@ -53,9 +56,10 @@ pub struct Editor {
     first_settings: str = ""
     /// For a bundled plugin, what can be set up about it, used instead of `settings`.
     options: Vec<Chosen> = []
+    lamps: Vec<Lamp> = []
     /// The apps there are, to open.
     apps: Vec<blooddeck.browse.App> = []
-    /// The user's Discord app. The secret is only here while it is being typed.
+    /// Discord application ID or service address. Never load a stored secret here.
     app_id: ui.TextField = ui.TextField {}
     secret: ui.TextField = ui.TextField {}
     /// The app id that is saved with a secret, or empty.
@@ -90,6 +94,7 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64, around: A
         if k.settings is .Some(v) {
             e.settings.value = v.encode()
             e.read_options(v)
+            if e.plugin == "keylight" { e.read_lamps(v) }
         }
         e.first_settings = e.settings.value.clone()
         e.kept = e.fields()
@@ -99,6 +104,10 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64, around: A
 }
 
 fn Editor.read_press(mut e: Editor, k: blooddeck.config.Key) {
+    if k.sequence is .Some(steps) {
+        e.press = SEQUENCE
+        e.sequence = steps.clone()
+    }
     if !k.run.is_empty() {
         e.press = COMMAND
         e.target.value = blooddeck.command.join(k.run)
@@ -129,7 +138,7 @@ pub fn Editor.fields(e: Editor) -> Vec<str> {
         e.icon.clone(), e.color.clone(), e.label.value.trim()
         // A press that isn't filled in yet does nothing.
         if target.is_empty() { "" } else { "${e.press} $target" }
-        e.settings.value.trim(), std.text.join(options, "\n"), e.app_id.value.trim(), e.secret.value.trim()
+        e.settings.value.trim(), std.text.join(options, "\n"), e.app_id.value.trim(), e.secret.value.trim(), e.lamp_fields(), if e.press == SEQUENCE { std.json.encode(e.sequence) } else { "" }
     ]
 }
 
@@ -191,7 +200,7 @@ fn Chosen.pick_value(mut o: Chosen, text: str) {
 /// Replace only the choices, keeping the selected device and anything being typed.
 pub fn Editor.update_found(mut e: Editor, setting: blooddeck.catalog.Setting, found: blooddeck.catalog.Found) {
     for o in mut e.options {
-        if o.setting.source != found.source { continue }
+        if o.setting.source != found.source || o.setting.name != setting.name { continue }
         let selected = o.setting.picks[o.pick].value.clone()
         o.setting.picks = setting.picks.clone()
         o.setting.picks.append_move(found.picks.clone())
@@ -217,6 +226,13 @@ pub fn Editor.select(mut e: Editor, option: u64, from: u64, to: u64) {
 pub fn Editor.matters(e: Editor, option: u64) -> bool {
     let s = e.options[option].setting
     // These looks have no colour of their own.
+    if e.plugin == "desktop" && s.name == "evening" && e.picked("does") != "\"brightness\"" { return false }
+    if e.plugin == "monitor" {
+        if s.name == "percent" && e.picked("way") == "\"pair\"" { return false }
+        if (s.name == "day" || s.name == "evening") && (e.picked("does") == "\"input\"" || e.picked("does") == "\"power\"") { return false }
+    }
+    if e.grouped() && (s.name == "brightness" || s.name == "kelvin") { return false }
+    if e.plugin == "audio-device" && s.name == "other" && (e.picked("device") == "\"\"" || e.picked("device") == "\"@inputs\"") { return false }
     if s.name == "color" && (e.picked("style") == "\"icon\"" || e.picked("style") == "\"number\"") { return false }
     s.over.is_empty() || s.among.contains(e.picked(s.over))
 }
@@ -261,7 +277,25 @@ pub fn Editor.now(e: Editor) -> std.json.Value {
 /// Whether the key needs the user's own Discord app.
 pub fn Editor.wants_app(e: Editor) -> bool { e.plugin == "discord" && !e.options.is_empty() && blooddeck.discord.BUILT_IN.is_empty() }
 
-/// Notes which Discord app is saved.
+pub fn Editor.wants_service(e: Editor) -> bool {
+    (e.plugin == "obs" || e.plugin == "home-assistant") && !e.options.is_empty()
+}
+
+/// Never reuse a stored credential with a different address.
+pub fn Editor.new_login(e: Editor) -> Option<blooddeck.accounts.Login> fails { blooddeck.config.Invalid } {
+    let address = e.app_id.value.trim()
+    if !e.wants_service() || (address == e.saved_app && e.secret.value.is_empty()) { return .None }
+    let url = if address.is_empty() { blooddeck.accounts.usual(e.plugin) } else { address.clone() }
+    if !blooddeck.accounts.valid(url) {
+        fail blooddeck.config.Invalid { reason: "Use wss://host:port without a path. Only localhost and 127.0.0.1 can use ws://." }
+    }
+    if e.secret.value.is_empty() || e.secret.value.len() > 4096 {
+        fail blooddeck.config.Invalid { reason: "Enter a password or access token for this address." }
+    }
+    .Some(blooddeck.accounts.Login { url: move url, secret: e.secret.value.clone() })
+}
+
+/// Notes which app or address is saved.
 pub fn Editor.show_app(mut e: Editor, id: str) {
     let changed = e.is_changed()
     e.saved_app = id.clone()
@@ -291,6 +325,10 @@ pub fn Editor.change(mut e: Editor, field: Field, change: ui.FieldChange) {
         .Option { index } => { if index < e.options.len() { let _ = e.options[index].number.apply_change(change) } }
         .AppId => { let _ = e.app_id.apply_change(change) }
         .Secret => { let _ = e.secret.apply_change(change) }
+        .Lamp { index, warmth } => {
+            if index >= e.lamps.len() { return }
+            if warmth { let _ = e.lamps[index].kelvin.apply_change(change) } else { let _ = e.lamps[index].brightness.apply_change(change) }
+        }
     }
 }
 
@@ -318,6 +356,8 @@ pub fn Editor.app(e: Editor) -> Option<str> {
 
 /// Whether what a press is about is still being typed, going by what it is so far.
 pub fn Editor.is_unfinished(e: Editor) -> bool {
+    // Never start polling a command halfway through typing its arguments.
+    if e.plugin == "command-status" || e.plugin == "weather" || e.wants_service() { return true }
     let target = e.target.value.trim()
     if !e.presses || target.is_empty() { return false }
     (e.press == APP && e.app().is_none()) || (e.press == HOTKEY && blooddeck.hotkey.codes(target).is_none())
@@ -328,6 +368,11 @@ fn Editor.write_press(e: Editor, mut k: blooddeck.config.Key) fails { blooddeck.
     k.run = []
     k.profile = ""
     k.hotkey = ""
+    k.sequence = .None
+    if e.press == SEQUENCE {
+        k.sequence = .Some(e.sequence.clone())
+        return
+    }
     let target = e.target.value.trim()
     if target.is_empty() { return }
     match e.press {
@@ -350,6 +395,18 @@ fn Chosen.value(o: Chosen) -> std.json.Value fails { blooddeck.config.Invalid } 
     if o.pick < o.setting.picks.len() { return std.json.Value.parse(o.setting.picks[o.pick].value) ?? .Null }
     if o.setting.words {
         let text = o.number.value.trim().clone()
+        if o.setting.name == "command" && (try blooddeck.command.split(text)).is_err() {
+            fail blooddeck.config.Invalid { reason: "The command has a quote that never ends." }
+        }
+        if o.setting.name == "location" && !text.is_empty() && blooddeck.bundled.place_query(text).is_none() {
+            fail blooddeck.config.Invalid { reason: "Enter latitude and longitude in degrees, separated by a comma." }
+        }
+        if o.setting.name == "until" && !text.is_empty() && (try std.time.parse_date(text)).is_err() {
+            fail blooddeck.config.Invalid { reason: "Choose a valid date in YYYY-MM-DD form." }
+        }
+        if o.setting.name == "zone" && !text.is_empty() && !blooddeck.bundled.valid_zone(text) {
+            fail blooddeck.config.Invalid { reason: "Use a time zone such as Europe/London or UTC." }
+        }
         if o.setting.name == "steps" {
             let _ = blooddeck.macros.parse(text, false) catch { blooddeck.macros.Bad { reason } => fail blooddeck.config.Invalid { reason } }
         }
@@ -386,6 +443,9 @@ pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invali
         let o = e.options[i]
         let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
         k.settings = .Some(blooddeck.plugins.with_value(old, o.setting.name, o.value()?))
+    }
+    if e.grouped() && k.settings is .Some(v) {
+        k.settings = .Some(blooddeck.plugins.with_value(v, "members", e.members()))
     }
     if e.plugin == "keylight" && !e.options.is_empty() && k.settings is .Some(v) {
         let reason = blooddeck.keylight.problem(v)

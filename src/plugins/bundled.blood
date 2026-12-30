@@ -10,6 +10,16 @@ const PLAYER: str = "org.mpris.MediaPlayer2."
 /// One key on the deck that shows this plugin.
 struct Shown {
     key: u64
+    context: u64
+    down: u64 = 0
+    talking: str = ""
+    heard: str = ""
+    failure: str = ""
+    failure_until: u64 = 0
+    target: str = ""
+    repeat_at: u64 = 0
+    zone_minute: i64 = -1
+    offset: Option<i64> = .None
     settings: std.json.Value
     /// What the user calls it, or empty.
     name: str
@@ -21,13 +31,12 @@ struct Shown {
 struct Plugin {
     name: str
     keys: Vec<Shown> = []
-    /// When each key's timer ends, or 0.
-    ends: Vec<u64>
-    /// When each key's stopwatch started, or 0, and what it showed when stopped, in nanoseconds.
-    since: Vec<u64>
-    lap: Vec<u64>
-    /// When each key went down.
-    down: Vec<u64>
+    times: Vec<Timepiece> = []
+    checks: Vec<Check> = []
+    forecasts: Vec<Forecast> = []
+    choices: Vec<blooddeck.plugins.Device> = []
+    temperatures: Vec<blooddeck.sensors.Sensor> = []
+    last_player: str = ""
     /// What was measured, one for each source that keys ask for.
     meters: Vec<blooddeck.measuring.Meter> = []
     lights: blooddeck.keylight.Lights = blooddeck.keylight.Lights {}
@@ -48,7 +57,14 @@ pub fn run(name: str) -> u8 needs { blooddeck.hotkey.Uinput, std.sys.Random, std
         return 2
     }
     try {
-        if name == "discord" { blooddeck.discord.serve()? } else if name == "macro" { blooddeck.macros.serve()? } else if name == "monitor" { blooddeck.monitor.serve()? } else { serve(name)? }
+        match name {
+            "desktop" => blooddeck.desktop.serve()?
+            "discord" => blooddeck.discord.serve()?
+            "macro" => blooddeck.macros.serve()?
+            "monitor" => blooddeck.monitor.serve()?
+            "obs" | "home-assistant" => blooddeck.remote.serve(name)?
+            _ => serve(name)?
+        }
         0
     } catch {
         std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$name: $path: $kind")
@@ -62,8 +78,9 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
     let fd = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
     defer std.sys.Net.close_quiet(move fd)
     std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.hello(name)))?
-    let none: Vec<u64> = Vec.filled(blooddeck.devices.MOST_KEYS, 0)
-    let p = Plugin { name: name.clone(), ends: none.clone(), since: none.clone(), lap: none.clone(), down: none.clone() }
+    std.sys.Process.ignore_sigpipe()
+    let p = Plugin { name: name.clone() }
+    defer p.silence()
     let peer = blooddeck.plugins.Peer { fd: 0 }
     let refresh: u64 = 0
     loop {
@@ -72,17 +89,34 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
             let chunk = std.bytes.Bytes.new()
             if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
             for m in peer.receive(chunk.view_of()) {
+                if m.event == "invoke" && m.ticket is .Some(ticket) {
+                    let settings: std.json.Value = if m.settings is .Some(v) { v.clone() } else { std.json.object().finish() }
+                    if name == "keylight" && blooddeck.keylight.automatic(settings) && p.lights.search(std.sys.Clock.now()) is .Some(found) {
+                        std.sys.Net.send(fd, blooddeck.plugins.encode(found))?
+                    }
+                    let ok = p.invoke(settings)
+                    std.sys.Net.send(fd, blooddeck.plugins.complete(ticket, if ok { "" } else { "$name failed" }))?
+                }
                 if m.event == "appear" {
-                    p.keys = [Shown { key: k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys]
+                    p.silence()
+                    p.keys = [Shown { key: k.key, context: k.context ?? k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys]
+                    p.sync_times(m.active)
+                    p.sync_checks()
                     // A press can arrive in the same batch as the new keys.
                     if p.discovery(std.sys.Clock.now()) is .Some(found) { std.sys.Net.send(fd, blooddeck.plugins.encode(found))? }
                 }
-                if m.event == "key_down" {
-                    p.down[m.key] = std.sys.Clock.now()
-                    if p.press(m.key) is .Some(settings) { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_settings(m.key, settings)))? }
-                }
-                if m.event == "key_up" {
-                    if p.release(m.key) is .Some(settings) { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_settings(m.key, settings)))? }
+                if m.event == "key_down" || m.event == "key_up" || m.event == "key_cancel" {
+                    for i in 0..p.keys.len() {
+                        if p.keys[i].key != m.key { continue }
+                        let changed = if m.event == "key_down" {
+                            p.keys[i].down = std.sys.Clock.now()
+                            p.press(i)
+                        } else { p.release(i, m.event == "key_cancel") }
+                        if changed is .Some(settings) {
+                            let reply = blooddeck.plugins.set_settings(m.key, settings)
+                            std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(move reply, p.keys[i].context)))?
+                        }
+                    }
                 }
                 refresh = 0
             }
@@ -90,29 +124,36 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
         // Asking about sound, music and load means running programs or skewing averages, so not on
         // every turn.
         let now = std.sys.Clock.now()
+        p.tick_timers(now)
+        if p.repeat_volume(now) { refresh = 0 }
         if now < refresh || p.keys.is_empty() { continue }
-        let quick = name == "timer" || name == "stopwatch" || name == "clock" || name == "date"
+        let quick = name == "command-status" || name == "timer" || name == "stopwatch" || name == "clock" || name == "date"
         refresh = now + if quick { 0 } else { 2 * SECOND }
         if p.discovery(now) is .Some(found) { std.sys.Net.send(fd, blooddeck.plugins.encode(found))? }
         // The same for every key, so it is only asked once.
-        let heard = p.listen()
+        if name == "command-status" {
+            p.run_checks(fd.borrow().raw_fd())
+            if pending(fd.borrow().raw_fd()) { continue }
+        }
+        if name == "temperatures" { p.temperatures = blooddeck.sensors.temperatures() }
+        if p.listen() is .Some(choices) { std.sys.Net.send(fd, blooddeck.plugins.encode(choices))? }
         for i in 0..p.keys.len() {
-            let face = p.face(i, heard, now)
+            let face = p.face(i, now)
             let label = face.label.clone()
             let icon = face.icon.clone()
             if icon != p.keys[i].icon {
-                std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(p.keys[i].key, icon)))?
+                std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_icon(p.keys[i].key, icon), p.keys[i].context)))?
                 p.keys[i].icon = move icon
             }
             if face.reading is .Some(r) {
                 let old = if p.keys[i].reading is .Some(was) { was == r } else { false }
                 if !old {
-                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_reading(p.keys[i].key, r)))?
+                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_reading(p.keys[i].key, r), p.keys[i].context)))?
                     p.keys[i].reading = .Some(r.clone())
                 }
             }
             if label == p.keys[i].label { continue }
-            std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(p.keys[i].key, label)))?
+            std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_label(p.keys[i].key, label), p.keys[i].context)))?
             p.keys[i].label = move label
         }
     }
@@ -130,11 +171,14 @@ fn Plugin.discovery(mut p: Plugin, now: u64) -> Option<blooddeck.plugins.Message
 
 /// Milliseconds until there may be something new to show. A clock changes when the second does.
 fn Plugin.wait(p: Plugin) -> i32 needs { std.sys.Clock } {
+    for k in p.keys {
+        if k.repeat_at != 0 { return 50 }
+    }
     match p.name {
         "timer" => 250
         "stopwatch" => {
             for k in p.keys {
-                if text(k.settings, "shows") == "tenths" && p.since[k.key] != 0 { return 100 }
+                if text(k.settings, "shows") == "tenths" { return 100 }
             }
             250
         }
@@ -167,28 +211,6 @@ fn look(settings: std.json.Value, name: str, move plain: Face, move r: blooddeck
     Face { label: plain.label.clone(), icon: move drawn, reading: .Some(move r) }
 }
 
-/// The time now, with what the key's settings ask for.
-pub fn moment(settings: std.json.Value) -> Option<blooddeck.faces.Shown> needs { std.sys.Clock } {
-    let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return .None }
-    let how = text(settings, "date")
-    .Some(blooddeck.faces.Shown {
-        hour: t.time.hour.to_u64(), minute: t.time.minute.to_u64(), second: t.time.second.to_u64()
-        date: if how.is_empty() { "" } else { std.time.format_civil(t, how) }
-        twelve: number(settings, "hours", 24) == 12
-        seconds: settings.get_view("seconds") is .Some(v) && (v.as_bool() ?? false)
-    })
-}
-
-/// The clock's look. Just the time under an icon is left to the app, so that an icon of the user's
-/// own can take its place.
-fn clock_icon(settings: std.json.Value) -> str needs { std.sys.Clock } {
-    let style = text(settings, "style")
-    let plain = icon_for("clock", "")
-    let .Some(now) = moment(settings) else { return plain }
-    if now.date.is_empty() && (style.is_empty() || style == "icon") { return plain }
-    blooddeck.faces.draw(if style.is_empty() { "icon" } else { style }, now) ?? plain
-}
-
 /// Runs a program and returns what it printed, or `.None` if it failed.
 pub fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
     let words: Vec<str> = [program.clone()]
@@ -207,64 +229,117 @@ pub fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process,
     }
 }
 
+/// Sequences can run an action on another profile. It never takes over a
+/// visible key, repeats or holds an input.
+fn Plugin.invoke(mut p: Plugin, settings: std.json.Value) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    if p.name == "keylight" { return p.lights.press(settings) }
+    if media(p.name) { return p.tell_player(settings) }
+    if !sound(p.name) || p.name == "microphone" { return false }
+    let i = p.keys.len()
+    p.keys.push(Shown { key: 0, context: 0, settings: settings.clone(), name: "" })
+    let ok = p.adjust(i, false)
+    p.keys.truncate(i)
+    ok
+}
+
 /// Acts on a press. Returns settings to save, if they changed.
-fn Plugin.press(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
-    let settings: std.json.Value = .Null
-    for k in p.keys {
-        if k.key == key { settings = k.settings.clone() }
+fn Plugin.press(mut p: Plugin, i: u64) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let settings = p.keys[i].settings.clone()
+    let context = p.keys[i].context
+    p.keys[i].failure = ""
+    p.keys[i].failure_until = 0
+    if sound(p.name) {
+        if !p.adjust(i, false) {
+            p.keys[i].repeat_at = 0
+            p.keys[i].failure = "Unavailable"
+        }
+        return .None
     }
-    let percent = std.num.min(number(settings, "percent", 5), 100)
+    if media(p.name) {
+        if !p.tell_player(settings) { p.keys[i].failure = "Unavailable" }
+        return .None
+    }
     match p.name {
-        "keylight" => { if settings.is_object() { p.lights.press(settings) } }
+        "keylight" => { if settings.is_object() { let _ = p.lights.press(settings) } }
         "counter" => {
-            let new = blooddeck.plugins.with_number(settings, "count", counted(number(settings, "count", 0), number(settings, "step", 1), text(settings, "way") == "down"))
-            for k in mut p.keys {
-                if k.key == key { k.settings = new.clone() }
-            }
+            let new = blooddeck.plugins.with_number(settings, "count", counted(number(settings, "count", number(settings, "start", 0)), number(settings, "step", 1), text(settings, "way") == "down"))
+            p.keys[i].settings = new.clone()
             return .Some(new)
         }
         "timer" => {
-            let length = std.num.min(number(settings, "minutes", 5), 1440) * 60 * SECOND
-            p.ends[key] = if p.ends[key] == 0 { std.sys.Clock.now() + length } else { 0 }
+            if p.find_time(context) is .Some(at) { p.times[at].toggle(std.sys.Clock.now(), false) }
         }
-        "mute" => { let _ = ask("wpctl", ["set-mute", SINK, "toggle"]) }
-        "microphone" => { let _ = ask("wpctl", ["set-mute", SOURCE, if text(settings, "press") == "talk" { "0" } else { "toggle" }]) }
         "stopwatch" => {
-            let now = std.sys.Clock.now()
-            if p.since[key] != 0 {
-                p.lap[key] = now - p.since[key]
-                p.since[key] = 0
-            } else if p.lap[key] != 0 { p.lap[key] = 0 } else { p.since[key] = now }
+            if text(settings, "hold") != "lap" && p.find_time(context) is .Some(at) { p.times[at].stopwatch(std.sys.Clock.now(), false) }
         }
         "lock" => {
             if text(settings, "does") == "sleep" {
-                let _ = ask("systemctl", ["suspend"])
-                return .None
-            }
-            // GNOME has its own name for it.
-            for at in [("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"), ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver")] {
-                if ask("busctl", ["--user", "call", at.0.clone(), at.1.clone(), at.0.clone(), "Lock"]).is_some() { break }
+                if text(settings, "press") != "hold" && ask("systemctl", ["suspend"]).is_none() { p.keys[i].failure = "Sleep failed" }
+            } else {
+                p.keys[i].failure = "Lock failed"
+                for at in [("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"), ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver")] {
+                    if ask("busctl", ["--user", "call", at.0.clone(), at.1.clone(), at.0.clone(), "Lock"]).is_some() {
+                        p.keys[i].failure = ""
+                        break
+                    }
+                }
             }
         }
-        "volume-up" => { let _ = ask("wpctl", ["set-volume", "-l", if text(settings, "limit") == "150" { "1.5" } else { "1.0" }, SINK, "$percent%+"]) }
-        "volume-down" => { let _ = ask("wpctl", ["set-volume", SINK, "$percent%-"]) }
-        "play-pause" => tell_player("PlayPause")
-        "next-track" => tell_player("Next")
-        "previous-track" => tell_player("Previous")
         _ => {}
     }
     .None
 }
 
-/// Acts on a key that is let go. Returns settings to save, if they changed.
-fn Plugin.release(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
-    let long = std.sys.Clock.now() - p.down[key] > 800000000
-    for k in mut p.keys {
-        if k.key != key { continue }
-        if p.name == "microphone" && text(k.settings, "press") == "talk" { let _ = ask("wpctl", ["set-mute", SOURCE, "1"]) }
-        if p.name == "counter" && long && text(k.settings, "hold") == "zero" {
-            k.settings = blooddeck.plugins.with_number(k.settings, "count", 0)
-            return .Some(k.settings.clone())
+/// Resolve the default once. It may change while the key is down.
+fn microphone_id() -> str needs { std.sys.Process, std.sys.Fs } {
+    let info = ask("wpctl", ["inspect", SOURCE]) ?? ""
+    if info.starts_with("id ") {
+        let first = info.split(",")[0].clone()
+        let id = first[3..first.len()].trim()
+        if (std.num.parse_u64(id) ?? 0) > 0 { return id.clone() }
+    }
+    SOURCE
+}
+
+fn Plugin.silence(mut p: Plugin) needs { std.sys.Process, std.sys.Fs } {
+    for i in 0..p.keys.len() {
+        p.stop_talking(i)
+    }
+}
+
+fn Plugin.stop_talking(mut p: Plugin, i: u64) needs { std.sys.Process, std.sys.Fs } {
+    let source = std.mem.take(mut p.keys[i].talking)
+    if source.is_empty() { return }
+    for k in p.keys {
+        if k.talking == source { return }
+    }
+    if ask("wpctl", ["set-mute", source.clone(), "1"]).is_none() {
+        let _ = ask("wpctl", ["set-mute", source, "1"])
+    }
+}
+
+fn Plugin.release(mut p: Plugin, i: u64, cancel: bool) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let down = p.keys[i].down
+    if down == 0 { return .None }
+    p.keys[i].down = 0
+    p.keys[i].repeat_at = 0
+    p.stop_talking(i)
+    if cancel { return .None }
+    let now = std.sys.Clock.now()
+    let long = now - down >= 800000000
+    let settings = p.keys[i].settings.clone()
+    if p.find_time(p.keys[i].context) is .Some(at) {
+        if p.name == "timer" && long && text(settings, "press") == "pause" { p.times[at].toggle(now, true) }
+        if p.name == "stopwatch" && text(settings, "hold") == "lap" { p.times[at].stopwatch(now, long) }
+    }
+    if p.name == "lock" && text(settings, "does") == "sleep" && text(settings, "press") == "hold" && now - down >= SECOND {
+        if ask("systemctl", ["suspend"]).is_none() { p.keys[i].failure = "Sleep failed" }
+    }
+    if p.name == "counter" && long {
+        let hold = text(settings, "hold")
+        if hold == "zero" || hold == "reset" {
+            p.keys[i].settings = blooddeck.plugins.with_number(settings, "count", if hold == "reset" { number(settings, "start", 0) } else { 0 })
+            return .Some(p.keys[i].settings.clone())
         }
     }
     .None
@@ -277,32 +352,21 @@ fn usual(name: str, label: str) -> Face { Face { label: label.clone(), icon: ico
 fn titled(name: str, own: str, label: str) -> Face { Face { label: if own.is_empty() { label.clone() } else { own.clone() }, icon: icon_for(name, "") } }
 
 fn counted(count: u64, step: u64, down: bool) -> u64 {
-    if down { count - std.num.min(step, count) } else { count + step }
-}
-
-/// What the sound system or the player says.
-fn Plugin.listen(p: Plugin) -> str needs { std.sys.Process, std.sys.Fs } {
-    match p.name {
-        "mute" | "volume-up" | "volume-down" => ask("wpctl", ["get-volume", SINK]) ?? ""
-        "microphone" => ask("wpctl", ["get-volume", SOURCE]) ?? ""
-        "play-pause" => {
-            let .Some(now) = player() else { return "No player" }
-            let state = if now.playing { "Pause" } else { "Play" }
-            for k in p.keys {
-                if text(k.settings, "shows") == "title" { return "$state\n${title_of(ask("busctl", ["--user", "--json=short", "get-property", now.name.clone(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "Metadata"]) ?? "")}" }
-            }
-            state
-        }
-        _ => ""
-    }
+    if down { count - std.num.min(step, count) } else { count.saturating_add(step) }
 }
 
 /// What to put on the key at `i` of the plugin's keys.
-fn Plugin.face(mut p: Plugin, i: u64, heard: str, now: u64) -> Face needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+fn Plugin.face(mut p: Plugin, i: u64, now: u64) -> Face needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let settings = p.keys[i].settings.clone()
-    let key = p.keys[i].key
     let name = p.name.clone()
     let own = p.keys[i].name.clone()
+    let heard = p.keys[i].heard.clone()
+    if !p.keys[i].failure.is_empty() {
+        if p.keys[i].failure_until == 0 { p.keys[i].failure_until = now + 4 * SECOND }
+        if now < p.keys[i].failure_until { return usual(name, p.keys[i].failure) }
+        p.keys[i].failure = ""
+        p.keys[i].failure_until = 0
+    }
     if blooddeck.measuring.measures(name) {
         let source = blooddeck.measuring.source(settings)
         let at: Option<u64> = .None
@@ -317,32 +381,40 @@ fn Plugin.face(mut p: Plugin, i: u64, heard: str, now: u64) -> Face needs { std.
         }
         let index = at ?? p.meters.len() - 1
         p.meters[index].update(settings, now)
-        return look(settings, own, usual(name, p.meters[index].label), p.meters[index].reading.clone())
+        let reading = p.meters[index].display(settings)
+        let label = if reading.alert { "! ${p.meters[index].label}" } else { p.meters[index].label.clone() }
+        let heading = if name == "network" && text(settings, "shows") == "both" { "" } else { own.clone() }
+        return look(settings, heading, usual(name, label), move reading)
     }
     match name {
         "keylight" => {
             let r = p.lights.show(settings, now)
             look(settings, own, usual(r.icon, r.value), move r)
         }
-        "clock" => Face { label: if moment(settings) is .Some(time) { time.label() } else { "No time" }, icon: clock_icon(settings) }
-        "date" => date_face(settings)
+        "weather" => p.weather(settings, own, now)
+        "command-status" => p.status_face(settings, own)
+        "clock" | "date" => p.keys[i].calendar(name)
         "temperatures" => {
-            let list = blooddeck.measuring.overview(text(settings, "unit"))
+            let list = blooddeck.measuring.overview(settings, p.temperatures)
             Face { label: std.text.join(["${r.name} ${r.value}" for r in list], ", "), icon: blooddeck.meters.list(list) }
         }
-        "timer" => p.timer_face(key, settings, own, now)
-        "stopwatch" => {
-            let shown = if p.since[key] != 0 { now - p.since[key] } else { p.lap[key] }
-            let tenths = if text(settings, "shows") == "tenths" { ".${shown / 100000000 % 10}" } else { "" }
-            let value = "${countdown(shown / SECOND)}$tenths"
-            look(settings, own, usual(name, value), blooddeck.meters.Reading { name: if p.since[key] != 0 { "Running" } else if shown == 0 { "Ready" } else { "Stopped" }, value: value.clone(), percent: shown / SECOND % 60 * 100 / 60, calm: true, icon: "stopwatch" })
+        "timer" | "stopwatch" => {
+            let .Some(at) = p.find_time(p.keys[i].context) else { return usual(name, "") }
+            if name == "timer" { p.times[at].timer_face(now) } else { p.times[at].watch_face(now) }
         }
         "counter" => {
-            let count = number(settings, "count", 0)
+            let count = number(settings, "count", number(settings, "start", 0))
             let goal = number(settings, "goal", 0)
-            look(settings, own, usual(name, "$count"), blooddeck.meters.Reading { name: if goal == 0 { "Count" } else { "of $goal" }, value: "$count", percent: if goal == 0 { 0 } else { std.num.min(count * 100 / goal, 100) }, calm: true, icon: "counter" })
+            let progress: u64 = if goal == 0 { 0 } else if count >= goal { 100 } else { (count.to_f64() / goal.to_f64() * 100.0).to_u64() }
+            let r = blooddeck.meters.Reading {
+                name: if goal == 0 { "Count" } else { "of $goal" }
+                value: "$count", percent: progress, calm: true, icon: "counter"
+            }
+            look(settings, own, usual(name, "$count"), move r)
         }
+        "audio-device" => usual(name, heard)
         "mute" | "volume-up" | "volume-down" => {
+            if heard.is_empty() && !text(settings, "device").is_empty() { return usual(name, "Missing") }
             let value = volume_label(heard)
             let percent = std.num.parse_u64(value.replace("%", "")) ?? 0
             let r = blooddeck.meters.Reading { name: "Volume", value: value.clone(), percent: std.num.min(percent, 100), calm: true, icon: name.clone() }
@@ -356,55 +428,18 @@ fn Plugin.face(mut p: Plugin, i: u64, heard: str, now: u64) -> Face needs { std.
         "play-pause" => {
             let lines = heard.split("\n")
             let face = usual(name, lines[0])
-            if lines[0] == "No player" { face.label = "Play" }
-            if lines.len() > 1 && text(settings, "shows") == "title" && !lines[1].is_empty() { face.label = lines[1].clone() } else if !own.is_empty() { face.label = move own }
+            if lines[0] == "No player" { return face }
+            let press = text(settings, "press")
+            if press == "back" || press == "forward" {
+                return titled(if press == "back" { "previous-track" } else { "next-track" }, own, "${if press == "back" { "−" } else { "+" }}${std.num.clamp(number(settings, "seconds", 10), 1, 3600)} s")
+            }
+            if lines.len() > 1 && !text(settings, "shows").is_empty() && !lines[1].is_empty() { face.label = lines[1].clone() } else if !own.is_empty() { face.label = move own }
             face
         }
-        "next-track" => titled(name, own, "Next")
-        "previous-track" => titled(name, own, "Previous")
-        "lock" => titled(name, own, if text(settings, "does") == "sleep" { "Sleep" } else { "Lock" })
+        "next-track" | "previous-track" => if heard == "No player" { usual(name, "No player") } else { titled(name, own, if name == "next-track" { "Next" } else { "Previous" }) }
+        "lock" => titled(name, own, if text(settings, "does") != "sleep" { "Lock" } else if text(settings, "press") == "hold" { "Hold to sleep" } else { "Sleep" })
         _ => usual(name, "")
     }
-}
-
-fn Plugin.timer_face(mut p: Plugin, key: u64, settings: std.json.Value, own: str, now: u64) -> Face {
-    let length = std.num.min(number(settings, "minutes", 5), 1440) * 60 * SECOND
-    let then = text(settings, "then")
-    if then == "again" && p.ends[key] != 0 && now >= p.ends[key] && length != 0 { p.ends[key] = now + length - (now - p.ends[key]) % length }
-    let end = p.ends[key]
-    let label = if end == 0 { "${length / 60 / SECOND} min" } else if now >= end { "Done" } else { countdown((end - now + SECOND - 1) / SECOND) }
-    let icon = icon_for("timer", label)
-    if end != 0 && now >= end && then == "blink" {
-        let on = now / 500000000 % 2 == 0
-        let lit = blooddeck.meters.Reading { name: "Time is", value: "up", percent: if on { 100 } else { 0 } }
-        return Face { label: move label, icon: blooddeck.meters.draw("fill", lit, "red") ?? icon }
-    }
-    let left = if end == 0 { length } else if now >= end { 0 } else { std.num.min(end - now, length) }
-    let r = blooddeck.meters.Reading { name: "Timer", value: label.clone(), percent: if length == 0 { 0 } else { (left / 1000000) * 100 / (length / 1000000) }, scarce: true, icon: "timer" }
-    look(settings, own, Face { label: move label, icon: move icon }, move r)
-}
-
-/// A look of the date that fills the key, or its icon with the date.
-pub fn date_drawing(settings: std.json.Value, style: str) -> str needs { std.sys.Clock } {
-    let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return "" }
-    let how = text(settings, "date")
-    let label = std.time.format_civil(t, if how.is_empty() { "%a %d" } else { how })
-    match style {
-        "day" => blooddeck.faces.day(std.time.format_civil(t, "%a"), std.time.format_civil(t, "%e").trim())
-        "page" => blooddeck.faces.page(std.time.format_civil(t, "%b"), std.time.format_civil(t, "%e").trim(), std.time.format_civil(t, "%A"))
-        "number" => blooddeck.lettering.sheet(blooddeck.lettering.rows([blooddeck.lettering.Row { text: label, height: 17.0 }]))
-        _ => blooddeck.meters.draw("icon", blooddeck.meters.Reading { name: "", value: label, percent: 0, icon: "date" }, "") ?? ""
-    }
-}
-
-fn date_face(settings: std.json.Value) -> Face needs { std.sys.Clock } {
-    let icon = icon_for("date", "")
-    let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return Face { label: "No time", icon: move icon } }
-    let how = text(settings, "date")
-    let label = std.time.format_civil(t, if how.is_empty() { "%a %d" } else { how })
-    let style = text(settings, "style")
-    if !style.is_empty() && style != "icon" { icon = date_drawing(settings, style) }
-    Face { label: move label, icon: move icon }
 }
 
 /// The title and artist from what `busctl` prints about the music, cut to fit a key.
@@ -412,9 +447,7 @@ fn title_of(printed: str) -> str {
     let v = std.json.Value.parse(printed) catch { std.json.Bad { .. } => return "" }
     let .Some(data) = v.get_view("data") else { return "" }
     let .Some(field) = data.get_view("xesam:title") else { return "" }
-    let title = text(field, "data").replace("\n", " ")
-    if title.len() <= 16 { return title }
-    "${title[0..title.floor_char_boundary(15)].trim()}…"
+    short_text(text(field, "data"), 16)
 }
 
 fn countdown(seconds: u64) -> str {
@@ -436,27 +469,4 @@ fn volume_label(printed: str) -> str {
 fn microphone_label(printed: str) -> str {
     if printed.contains("MUTED") { return "Muted" }
     if printed.starts_with("Volume:") { "Mic on" } else { "No mic" }
-}
-
-struct Player {
-    name: str
-    playing: bool
-}
-
-/// The media player to control: one that is playing, or else any.
-fn player() -> Option<Player> needs { std.sys.Process, std.sys.Fs } {
-    let any: Option<Player> = .None
-    for line in (ask("busctl", ["--user", "list", "--acquired", "--no-legend"]) ?? "").lines() {
-        if !line.starts_with(PLAYER) { continue }
-        let name = line.split(" ")[0].clone()
-        let status = ask("busctl", ["--user", "get-property", name.clone(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"]) ?? ""
-        if status.contains("Playing") { return .Some(Player { name: move name, playing: true }) }
-        if any.is_none() { any = .Some(Player { name: move name, playing: false }) }
-    }
-    any
-}
-
-fn tell_player(what: str) needs { std.sys.Process, std.sys.Fs } {
-    let .Some(now) = player() else { return }
-    let _ = ask("busctl", ["--user", "call", now.name.clone(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", what.clone()])
 }

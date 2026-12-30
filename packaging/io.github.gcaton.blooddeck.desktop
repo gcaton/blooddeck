@@ -7,5 +7,5 @@ Exec=blooddeck-window
 Icon=io.github.gcaton.blooddeck
 Categories=Utility;
 Keywords=elgato;streamdeck;macro;hotkey;keys;
-StartupWMClass=blooddeck-window
+StartupWMClass=Blooddeck-window
 SingleMainWindow=true

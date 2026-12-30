@@ -1,0 +1,8 @@
+namespace blooddeck.bundled
+
+test "command status accepts only one complete percentage in range" {
+    assert percent_of("0") == .Some(0) && percent_of("99%") == .Some(99) && percent_of("100 %") == .Some(100)
+    assert percent_of("-1").is_none() && percent_of("101%").is_none() && percent_of("8% free").is_none()
+    let check = check_for(std.json.Value.parse("{\"interval\":0,\"timeout\":60}")?)
+    assert check.interval == 1 && check.timeout == 10
+}

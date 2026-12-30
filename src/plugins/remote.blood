@@ -1,0 +1,90 @@
+/// A single authenticated connection per service, shared by its visible keys.
+/// The protocol handlers only consume data and queue requests. Losing a
+/// connection discards all outstanding actions, including toggles.
+namespace blooddeck.remote
+
+struct Key {
+    key: u64
+    context: u64
+    name: str
+    action: str
+    target: str
+    value: str = ""
+    unit: str = ""
+    painted: str = ""
+}
+
+struct Board {
+    name: str
+    keys: Vec<Key> = []
+    /// Commands are sent only after an authenticated welcome.
+    started: bool = false
+    online: bool = false
+    denied: bool = false
+    warning: str = ""
+    serial: u64 = 0
+    outbox: Vec<str> = []
+    obs: Studio = Studio {}
+    scenes_changed: bool = false
+}
+
+fn key_for(name: str, k: blooddeck.plugins.PluginKey) -> Key {
+    Key {
+        key: k.key, context: k.context ?? 0, name: k.label.clone()
+        action: field(k.settings, "action")
+        target: field(k.settings, if name == "obs" { "scene" } else { "entity" })
+    }
+}
+
+fn field(v: std.json.Value, name: str) -> str { blooddeck.measuring.text(v, name) }
+
+fn part(v: std.json.Value, name: str) -> std.json.Value {
+    if v.get_view(name) is .Some(d) { d.to_owned() } else { .Null }
+}
+
+fn quote(value: str) -> str { std.json.encode(value) }
+
+fn Board.press(mut p: Board, key: u64) {
+    if !p.online { return }
+    for k in p.keys {
+        if k.key != key { continue }
+        let request = if p.name == "obs" { p.obs.press(k, p.serial + 1) } else { home_press(k, p.serial + 1) }
+        if request.is_empty() { return }
+        p.warning = ""
+        p.serial += 1
+        p.outbox.push(move request)
+        return
+    }
+}
+
+/// Keep long or multiline state values away from the deck and editor.
+fn brief(value: str, limit: u64) -> str {
+    let line = value.replace("\n", " ").replace("\r", " ").trim().clone()
+    if line.len() <= limit { return line }
+    "${line[0..line.floor_char_boundary(limit - 1)]}…"
+}
+
+struct Display {
+    label: str
+    icon: str
+    detail: str
+}
+
+fn Board.paint(mut p: Board, deck: std.os.Fd, label: str, detail: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    if p.scenes_changed {
+        std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.set_devices(p.obs.scenes.clone())))?
+        p.scenes_changed = false
+    }
+    for k in mut p.keys {
+        let face = if !p.online { Display { label: label.clone(), icon: p.name.clone(), detail: detail.clone() } }
+            else if p.name == "obs" { p.obs.display(k) } else { home_display(k) }
+        if !p.warning.is_empty() { face.detail = p.warning.clone() }
+        let stamp = "${face.icon}\n${face.label}\n${face.detail}"
+        if stamp == k.painted { continue }
+        k.painted = move stamp
+        let r = blooddeck.meters.Reading { name: p.name.clone(), value: face.label.clone(), percent: 0, detail: face.detail.clone() }
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, face.label), k.context))?
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}${face.icon}"), k.context))?
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, r), k.context))?
+    }
+}

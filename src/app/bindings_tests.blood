@@ -1,0 +1,57 @@
+namespace blooddeck.state
+
+test "replies follow a move, keep new counter options and never cross plugins" {
+    let text = """
+    {"profiles":[{"name":"a","keys":[{"key":0,"plugin":"counter","settings":{"step":2}}]},
+                 {"name":"b","keys":[{"key":0,"plugin":"counter","settings":{"step":3}}]}],
+     "plugins":[{"name":"counter"}]}
+    """
+    let s = State.new(blooddeck.config.parse(text)?)
+    let before = s.view_for("counter", true)
+    let id = before.keys[0].context ?? 0
+    assert id != 0 && before.active.len() == 2
+    assert s.view_for("counter", false).keys[0].context.is_none()
+    s.remember(text, "")
+    s.swap_bindings("a", 0, "b", 6)
+    let c = blooddeck.config.parse(text)?
+    c.swap_keys("a", 0, "b", 6)?
+    s.set_config(move c, "b")
+    let settings = std.json.Value.parse("{\"step\":5,\"count\":4}")?
+    assert !s.save_reply("other", 0, id, settings)
+    assert s.save_reply("counter", 0, id, settings)
+    assert s.unsaved[0].profile == "b" && s.unsaved[0].key == 6
+    let old = matching(s.unsaved, s.history[0].bindings)
+    assert old[0].profile == "a" && old[0].key == 0
+    for k in s.plugin_view("counter") {
+        if k.key == 0 { assert k.settings.encode() == "{\"step\":3}" } else { assert k.settings.encode() == "{\"step\":2,\"count\":4}" }
+    }
+    s.set_config(blooddeck.config.parse(text)?, "a")
+    assert !s.save_reply("counter", 0, id, settings) && s.unsaved.is_empty()
+}
+
+test "replacement starts a new action even when the plugin and position match" {
+    let text = """
+    {"profiles":[{"name":"a","keys":[{"key":3,"plugin":"counter"}]}],"plugins":[{"name":"counter"}]}
+    """
+    let s = State.new(blooddeck.config.parse(text)?)
+    let id = s.context("counter", 3)
+    s.peers.push(blooddeck.plugins.Peer { fd: 4, name: "counter" })
+    s.labels[3] = "42"
+    s.replace_binding("a", 3)
+    s.set_config(blooddeck.config.parse(text)?, "a")
+    assert id != 0 && id != s.context("counter", 3) && s.labels[3].is_empty()
+    assert !s.save_reply("counter", 3, id, std.json.Value.parse("{\"count\":42}")?)
+}
+
+test "a changed device must not offer the previous reading for capture" {
+    let text = """
+    {"profiles":[{"name":"a","keys":[{"key":0,"plugin":"keylight","settings":{"light":"one.local"}}]}],
+     "plugins":[{"name":"keylight"}]}
+    """
+    let s = State.new(blooddeck.config.parse(text)?)
+    s.peers.push(blooddeck.plugins.Peer { fd: 4, name: "keylight" })
+    let id = s.context("keylight", 0)
+    s.put_reading("keylight", 0, blooddeck.meters.Reading { name: "Desk", value: "42%", percent: 42 })
+    s.set_config(blooddeck.config.parse(text.replace("one.local", "two.local"))?, "a")
+    assert id == s.context("keylight", 0) && s.reading(0).is_none()
+}

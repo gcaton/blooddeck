@@ -15,6 +15,7 @@ fn run() needs { std.sys.Unix, std.sys.Net, std.sys.Env } fails { std.sys.IoErro
     let fd = std.sys.Unix.connect(path)?
     defer std.sys.Net.close_quiet(move fd)
     send(fd, blooddeck.plugins.hello("counter"))?
+    let contexts: Vec<u64> = Vec.filled(blooddeck.devices.MOST_KEYS, 0)
     let counts: Vec<u64> = Vec.filled(blooddeck.devices.MOST_KEYS, 0)
     let settings: Vec<std.json.Value> = Vec.filled(blooddeck.devices.MOST_KEYS, .Null)
     let peer = blooddeck.plugins.Peer { fd: 0 }
@@ -27,16 +28,17 @@ fn run() needs { std.sys.Unix, std.sys.Net, std.sys.Env } fails { std.sys.IoErro
             if m.event == "appear" {
                 for k in m.keys {
                     let key = k.key
+                    contexts[key] = k.context ?? 0
                     settings[key] = k.settings.clone()
                     counts[key] = number(k.settings, "count") ?? 0
-                    send(fd, blooddeck.plugins.set_label(key, "Count ${counts[key]}"))?
+                    send(fd, blooddeck.plugins.addressed(blooddeck.plugins.set_label(key, "Count ${counts[key]}"), contexts[key]))?
                 }
             }
             if m.event == "key_down" {
-                counts[m.key] += number(settings[m.key], "step") ?? 1
+                counts[m.key] = counts[m.key].saturating_add(number(settings[m.key], "step") ?? 1)
                 settings[m.key] = blooddeck.plugins.with_number(settings[m.key], "count", counts[m.key])
-                send(fd, blooddeck.plugins.set_settings(m.key, settings[m.key].clone()))?
-                send(fd, blooddeck.plugins.set_label(m.key, "Count ${counts[m.key]}"))?
+                send(fd, blooddeck.plugins.addressed(blooddeck.plugins.set_settings(m.key, settings[m.key].clone()), contexts[m.key]))?
+                send(fd, blooddeck.plugins.addressed(blooddeck.plugins.set_label(m.key, "Count ${counts[m.key]}"), contexts[m.key]))?
             }
         }
     }

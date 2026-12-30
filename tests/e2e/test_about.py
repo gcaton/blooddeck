@@ -3,7 +3,7 @@ import pathlib
 import re
 import time
 
-from harness import Session, Window, until
+from harness import GLib, Session, Window, until
 
 def versions():
     """The version in each place that has one."""
@@ -28,7 +28,20 @@ with Session() as s:
     w = Window(s, app)
     until(lambda: len(deck.drawn) == 15)
     s.check("nothing is saved unasked", "brightness" not in s.load())
+    launcher = pathlib.Path(__file__).parents[2] / "packaging/io.github.gcaton.blooddeck.desktop"
+    wm_class = w.xprop("-id", hex(w.id), "WM_CLASS").split('"')[-2]
+    s.check("the launcher matches the mapped X window", f"StartupWMClass={wm_class}" in launcher.read_text().splitlines(), wm_class)
 
+    assert until(lambda: s.desktop.tray_items)
+    props, = s.desktop._call(s.desktop.tray_items[-1], "/StatusNotifierItem", "org.freedesktop.DBus.Properties",
+                             "GetAll", GLib.Variant("(s)", ("org.kde.StatusNotifierItem",))).unpack()
+    s.check("the tray uses the launcher icon", props["IconName"] == "io.github.gcaton.blooddeck")
+    sizes = [w for w, h, pixels in props["IconPixmap"] if w == h and len(pixels) == w * h * 4]
+    s.check("the tray also has pixels for uninstalled builds", sizes == [16, 22, 24, 32, 48, 64], sizes)
+    for prop in ("IconName", "IconPixmap"):
+        value, = s.desktop._call(s.desktop.tray_items[-1], "/StatusNotifierItem", "org.freedesktop.DBus.Properties",
+                                 "Get", GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", prop))).unpack()
+        s.check("the tray can also request just " + prop, value == props[prop])
     w.click_on("deck/top/settings")
     time.sleep(0.3)
     w.click_on("side/form/model/brightness")
@@ -40,6 +53,7 @@ with Session() as s:
     s.check("it doesn't start at login by itself", not entry.exists())
     w.click_on("side/form/login/segments/pick1")
     s.check("it starts at login once asked", until(entry.exists))
+    s.check("autostart uses the same icon", f'Icon={props["IconName"]}' in entry.read_text().splitlines())
     w.click_on("side/form/login/segments/pick0")
     s.check("until asked not to", until(lambda: not entry.exists()))
 

@@ -31,6 +31,7 @@ pub struct Key {
     @std.Json(default: true, omit_empty: true) run: Vec<str>
     @std.Json(default: true, omit_empty: true) profile: str
     @std.Json(default: true, omit_empty: true) hotkey: str
+    @std.Json(omit_empty: true) sequence: Option<Vec<Step>> = .None
     @std.Json(default: true, omit_empty: true) plugin: str
     /// Anything the plugin wants to know about this key.
     @std.Json(default: true, omit_empty: true) settings: Option<std.json.Value>
@@ -51,10 +52,14 @@ pub enum Action {
     Run { command: Vec<str> }
     Profile { index: u64 }
     Hotkey { keys: str }
+    Sequence { steps: Vec<Step> }
 }
 
 /// Settings a plugin gave one of its keys.
 pub struct KeySettings {
+    context: u64 = 0
+    /// A counter owns its count. Do not overwrite options changed since the press.
+    count_only: bool = false
     profile: str
     key: u64
     plugin: str
@@ -114,6 +119,7 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     if !k.run.is_empty() { count += 1 }
     if !k.profile.is_empty() { count += 1 }
     if !k.hotkey.is_empty() { count += 1 }
+    if k.sequence.is_some() { count += 1 }
     if k.settings is .Some(v) {
         if k.plugin.is_empty() { fail Invalid { reason: "$place has settings but no plugin" } }
         if !v.is_object() { fail Invalid { reason: "$place: settings must look like {\"name\": value}" } }
@@ -126,6 +132,15 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
             if p.name == k.plugin { known = true }
         }
         if !known { fail Invalid { reason: "$place names a missing plugin: ${k.plugin}" } }
+    }
+    if k.sequence is .Some(steps) {
+        for i in 0..steps.len() {
+            let step = steps[i]
+            let .Some(used) = c.lookup(step) else { fail Invalid { reason: "$place needs key ${step.key} on ${step.profile}. Remove that step first." } }
+            if !c.can_use(used) { fail Invalid { reason: "$place can't use key ${step.key} on ${step.profile} as a step." } }
+            if !used.profile.is_empty() && i + 1 != steps.len() { fail Invalid { reason: "A profile switch must be the last step." } }
+        }
+        return .Sequence { steps: steps.clone() }
     }
     if !k.run.is_empty() { return .Run { command: k.run.clone() } }
     if !k.hotkey.is_empty() {
@@ -142,7 +157,7 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
 }
 
 pub fn Key.is_blank(k: Key) -> bool {
-    k.label.is_empty() && k.icon.is_empty() && k.color.is_empty() && k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty()
+    k.label.is_empty() && k.icon.is_empty() && k.color.is_empty() && k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty() && k.sequence.is_none()
 }
 
 /// Makes key `a` of one profile and key `b` of another, or of the same, trade places. Either may have
@@ -159,6 +174,11 @@ pub fn Config.swap_keys(mut c: Config, profile: str, a: u64, other: str, b: u64)
     if move here is .Some(k) {
         k.key = a
         c.profiles[from].keys.push(move k)
+    }
+    c.retarget { step =>
+        if step.profile == profile && step.key == a { Step { profile: other.clone(), key: b } }
+        else if step.profile == other && step.key == b { Step { profile: profile.clone(), key: a } }
+        else { step.clone() }
     }
     for i in [from, to] {
         c.profiles[i].keys.sort_by() { x, y => x.key.cmp(y.key) }
@@ -217,6 +237,11 @@ pub fn Config.put_settings(mut c: Config, new: KeySettings) {
         if p.name != new.profile { continue }
         for k in mut p.keys {
             if k.key != new.key || k.plugin != new.plugin { continue }
+            if new.count_only && new.settings.get_view("count") is .Some(value) {
+                let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
+                k.settings = .Some(blooddeck.plugins.with_value(old, "count", value))
+                continue
+            }
             k.settings = if new.settings.len() == 0 { .None } else { .Some(new.settings.clone()) }
         }
     }
@@ -288,6 +313,7 @@ pub fn Config.rename_profile(mut c: Config, old: str, name: str) fails { Invalid
     if name == old { fail Invalid { reason: "Type a new name first." } }
     c.check_new_name(name)?
     c.profiles[place].name = name.clone()
+    c.retarget { step => if step.profile == old { Step { profile: name.clone(), key: step.key } } else { step.clone() } }
     for p in mut c.profiles {
         for k in mut p.keys {
             if k.profile == old { k.profile = name.clone() }

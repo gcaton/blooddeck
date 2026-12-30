@@ -1,0 +1,9 @@
+namespace blooddeck.accounts
+
+test "private services use a verified address and allow clear text only on loopback" {
+    assert valid(usual("obs")) && valid(usual("home-assistant"))
+    assert valid("ws://localhost:9810") && valid("wss://house.example.net") && valid("wss://192.168.1.2:8123")
+    for bad in ["", "ws://host", "ws://127.0.0.1.evil.com", "ws://localhost@elsewhere", "wss://user:pass@host", "wss://host/path", "wss://host#fragment", "wss://x:65536", "wss://x:0", "wss://x?token=123", "wss://", "wss://host\n", "file:///tmp/a"] {
+        assert !valid(bad)
+    }
+}

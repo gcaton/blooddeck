@@ -1,0 +1,16 @@
+namespace blooddeck.logo
+
+test "the tray and window use the launcher artwork" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("packaging/$ID.svg")?.trim() == SVG.trim()
+    }
+    for side in [16u32, 24u32, 32u32, 64u32, 128u32] {
+        let n = side.to_u64()
+        let p = pixmap(side)
+        assert p.len() == n * n * 4 && p[0] == 0
+        let drop = (n * 7 / 10 * n + n * 7 / 10) * 4
+        assert p[drop] == 255 && p[drop + 1] > 190 && p[drop + 2] < 100
+        let key = (n / 4 * n + n / 4) * 4
+        assert p[key] == 255 && p[key + 1] > 175 && p[key + 3] > 200
+    }
+}

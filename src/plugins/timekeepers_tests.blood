@@ -1,0 +1,29 @@
+namespace blooddeck.bundled
+
+test "a short timer can pause, resume, finish once and reset" {
+    let t = Timepiece { context: 1, name: "", settings: std.json.Value.parse("{\"minutes\":0,\"seconds\":10,\"press\":\"pause\"}")? }
+    t.toggle(SECOND, false)
+    t.toggle(4 * SECOND, false)
+    assert t.paused == 7 * SECOND && !t.advance(19 * SECOND)
+    t.toggle(20 * SECOND, false)
+    assert t.timer_face(21 * SECOND).label == "0:06"
+    assert t.advance(27 * SECOND) && !t.advance(28 * SECOND)
+    t.toggle(29 * SECOND, true)
+    assert t.timer_face(30 * SECOND).label == "0:10"
+}
+
+test "a focus timer alternates without drifting when a tick comes late" {
+    let t = Timepiece { context: 1, name: "", settings: std.json.Value.parse("{\"minutes\":25,\"then\":\"focus\",\"break\":5}")? }
+    t.toggle(0, false)
+    assert t.advance(1501 * SECOND) && t.resting && t.end == 1800 * SECOND
+    assert t.advance(1800 * SECOND) && !t.resting && t.end == 3300 * SECOND
+    assert t.advance(5405 * SECOND) && !t.resting && t.end == 6900 * SECOND
+}
+
+test "a lap holds the reading while the stopwatch continues" {
+    let t = Timepiece { context: 1, name: "", settings: .Null }
+    t.stopwatch(SECOND, false)
+    t.stopwatch(8 * SECOND, true)
+    assert t.watch_face(9 * SECOND).label == "Lap 0:07"
+    assert t.watch_face(13 * SECOND).label == "0:12"
+}

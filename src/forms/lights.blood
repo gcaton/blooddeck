@@ -1,0 +1,72 @@
+/// A group belongs to the preset. Disconnected members remain editable.
+namespace blooddeck.editor
+
+pub struct Lamp {
+    id: str
+    brightness: ui.TextField = ui.TextField {}
+    kelvin: ui.TextField = ui.TextField {}
+}
+
+pub fn Editor.grouped(e: Editor) -> bool { e.plugin == "keylight" && e.picked("light") == "\"group\"" }
+
+fn Editor.lamp_fields(e: Editor) -> str {
+    if !e.grouped() { return "" }
+    std.text.join(["${l.id} ${l.brightness.value} ${l.kelvin.value}" for l in e.lamps], "\n")
+}
+
+fn Editor.read_lamps(mut e: Editor, settings: std.json.Value) {
+    let .Some(group) = settings.get_view("members") else { return }
+    if group is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let lamp = Lamp { id: keys[i].clone() }
+            lamp.brightness.value = if values[i].get_view("brightness") is .Some(value) { value.encode() } else { "60" }
+            lamp.kelvin.value = if values[i].get_view("kelvin") is .Some(value) { value.encode() } else { "5000" }
+            e.lamps.push(move lamp)
+        }
+    }
+}
+
+fn Editor.members(e: Editor) -> std.json.Value {
+    let out = std.json.object()
+    for l in e.lamps {
+        let settings = blooddeck.plugins.with_number(.Null, "brightness", std.num.parse_u64(l.brightness.value.trim()) ?? 0)
+        out.push(l.id, blooddeck.plugins.with_number(settings, "kelvin", std.num.parse_u64(l.kelvin.value.trim()) ?? 0))
+    }
+    out.finish()
+}
+
+pub fn Editor.includes(e: Editor, id: str) -> bool {
+    for l in e.lamps {
+        if l.id == id { return true }
+    }
+    false
+}
+
+pub fn Editor.toggle_lamp(mut e: Editor, id: str) {
+    if e.includes(id) {
+        e.lamps.retain { l => l.id != id }
+        return
+    }
+    let lamp = Lamp { id: id.clone() }
+    lamp.brightness.value = "60"
+    lamp.kelvin.value = "5000"
+    e.lamps.push(move lamp)
+}
+
+/// Copy reported values into the ordinary form so Undo works and no PUT is sent.
+pub fn Editor.capture(mut e: Editor, lights: Vec<blooddeck.keylight.Sample>) {
+    if lights.is_empty() || e.plugin != "keylight" { return }
+    let group = e.grouped() || e.picked("light") == "\"all\""
+    for o in mut e.options {
+        if o.setting.name == "action" { o.pick_value("\"preset\"") }
+        if o.setting.name == "light" && group { o.pick_value("\"group\"") }
+        if o.setting.name == "brightness" { o.number = ui.TextField { value: "${lights[0].brightness}" } }
+        if o.setting.name == "kelvin" { o.number = ui.TextField { value: "${lights[0].kelvin}" } }
+    }
+    if group {
+        e.lamps = []
+        for sample in lights {
+            e.lamps.push(Lamp { id: sample.id.clone(), brightness: ui.TextField { value: "${sample.brightness}" }, kelvin: ui.TextField { value: "${sample.kelvin}" } })
+        }
+    }
+}

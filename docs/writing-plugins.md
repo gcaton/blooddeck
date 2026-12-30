@@ -31,7 +31,7 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
    for line in host.makefile("r"):
        message = json.loads(line)
        if message["event"] == "appear":
-           for key in message["keys"]:
+           for key in message.get("keys", []):
                send(event="set_label", key=key["key"], label="Roll")
        elif message["event"] == "key_down":
            send(event="set_label", key=message["key"], label="6")
@@ -47,7 +47,8 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
    { "key": 2, "plugin": "dice", "settings": { "sides": 6 } }
    ```
 
-   You can also put it on a key in the window, where the library has it under Your plugins. Its `settings` are only in the file.
+   You can also put it on a key from **Your plugins** in the library. The editor accepts a JSON object in **Settings**.
+   Press Enter to save. The plugin receives the same object on the next `appear`.
 
 5. **Draw**, if a label isn't enough. Send an SVG as the icon and it fills the whole key:
 
@@ -76,7 +77,13 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
 | `{"event":"appear","keys":[{"key":2,"settings":{"step":5},"label":"Mine"}]}` | The plugin's keys on the deck now, with the user's own label if there is one; sent at the start, on a profile switch and when the config changes |
 | `{"event":"key_down","key":2}`, `{"event":"key_up","key":2}` | A key was pressed or released |
 
-A key's `settings` in the config can be any JSON object, passed on as it is:
+An `appear` replaces the whole visible list. When there are no visible keys it includes `"keys":[]`.
+Accept a missing list too for compatibility with older hosts. A new connection receives its own
+initial list. An unrelated plugin connecting doesn't cause another `appear`. Only a connection
+that received `key_down` gets the matching release. If its view changes during a hold, the default
+protocol sends `key_up` before the new list. The physical release won't go to the replacement key.
+
+A key's `settings` in the config can be any JSON object. For example, a counter might use this key.
 
 ```json
 { "key": 2, "plugin": "counter", "settings": { "step": 5 } }
@@ -85,13 +92,60 @@ A key's `settings` in the config can be any JSON object, passed on as it is:
 A plugin can save settings too. The app writes them to `config.json` within about a second, in the
 standard layout, and never over an edit it hasn't read or can't use. It sends no `appear` for them.
 
+### Keeping state across profiles
+
+A key number identifies a position on the current profile. For a timer, a delayed reply or an action
+that runs while held, opt into stable identities. The following messages show a timer moving from
+key 2 to key 7, with an intervening profile on which neither timer is visible.
+
+```json
+{"event":"hello","name":"my-timer","contexts":true}
+{"event":"appear","keys":[{"key":2,"context":19,"settings":{}}],"active":[19,22]}
+{"event":"key_down","key":2}
+{"event":"key_cancel","key":2}
+{"event":"appear","keys":[],"active":[19,22]}
+{"event":"appear","keys":[{"key":7,"context":19,"settings":{}}],"active":[19,22]}
+```
+
+- Read the current `context` from `appear.keys`. It belongs to that action for this host session.
+  Use the visible mapping when a press starts. Save the ID with any slow work.
+- Echo the ID in `set_settings`, `set_label`, `set_icon` and `set_reading`. A delayed settings reply
+  such as `{"event":"set_settings","key":2,"context":19,"settings":{"seconds":40}}` follows
+  the moved action. A visual reply for the wrong position or profile is ignored. Replies without
+  an ID still refer to the current position. The Blood counter example uses `addressed` for this.
+- `active` lists all configured IDs for this plugin, including hidden ones. An absent `active` means
+  none on a host supporting contexts. Drop state for removed IDs. Never put these IDs in the config.
+- End a hold on `key_cancel` or disconnect without taking an ordinary release action. For example,
+  mute the input that was opened on press, even if the default input has changed. A cancelled hold
+  mustn't run a reset or sleep action. The app sends `key_cancel` only to clients opting in.
+
+### Lifetime and trust
+
 A plugin that exits is started again after 1 second, then 2, 4 and so on up to 60 if it keeps
 failing. Bad JSON, or not reading its messages, ends the connection and restarts the plugin. Removing
 it from the config, or quitting the app, stops it and everything it started.
 
-A plugin can only change its own keys. Plugins run with your full user rights, and any program of
-yours can connect under any name.
-A plugin named like a bundled one replaces that.
+The host checks that key updates belong to the named plugin. Any program of yours can connect under
+any name. Only install trusted plugins and configs. Plugins run with your full user rights, and a
+plugin named like a bundled one replaces it. Keep credentials outside `config.json` and the socket.
+The service plugins use user-only files that keep the trusted destination with the credential.
+
+### Messages used by bundled plugins
+
+- `set_devices` replaces the list of discovered choices for this plugin. Give each device a stable
+  `id` and a display `title`. One list can populate several pickers such as two audio outputs.
+- `set_reading` supplies preview data to the editor. For example,
+  `{"event":"set_reading","key":2,"context":19,"reading":{"name":"Desk","value":"40%","percent":40}}`.
+  Optional `detail` holds status text. The fields of `Reading` are in `src/looks/meters.blood`.
+- Multi-action keys use `invoke` and `complete` internally. A step can refer to a hidden key.
+  Use the supplied `settings` instead of looking up the visible key at that position. Send
+  `{"event":"complete","ticket":17}` after finishing ticket 17, or include a non-empty `label` with
+  the failure reason. The host accepts only the pending ticket from the selected connection.
+  On a macro timeout, the host sends `cancel` with the outstanding ticket to release held keys and stop playback.
+  Only bundled actions explicitly allowed by `Config.can_use` can be steps.
+- The service editor sends `retry` to reconnect and `sign_out` to forget Discord's token.
+  The built-in Desktop controls plugin receives the configured brightness in `appear.settings`.
+  Only the host changes deck brightness.
 
 ## Adding one to the app
 
@@ -116,7 +170,9 @@ Bundled plugins are part of the app's program, show in the library, and have opt
      `m.put(name, value, label, amount, full)`, or `m.miss(name, why)`. All looks then work.
    - Anything else: `Plugin.face` in `src/plugins/bundled.blood` gives what a key shows, `Plugin.press` and `Plugin.release` what
      a press does, `Plugin.wait` how soon to look again.
-   - Needs a loop of its own, like `macros` or `discord`: write a `serve` and call it from `run` in `bundled.blood`.
+   - For a loop of its own, like `macros` or `discord`, write a `serve` and call it from `run` in `bundled.blood`.
+   - For a sequence step, add it to `Config.can_use` in `src/app/steps.blood` only after it handles
+     `invoke` and reports success or failure. Keep slow work in the plugin process.
 4. **Tests**: unit tests beside the file, as `NAME_tests.blood`. The present ones already check that every plugin in the
    catalog has an icon. In `tests/e2e/`, `test_gauges.py` runs plugins in the real app with a pretend deck.
 5. Add it to the table in `README.md`, then run `just test` and `just e2e`.

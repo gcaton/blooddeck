@@ -1,0 +1,9 @@
+namespace blooddeck.desktop
+
+test "deck brightness uses the configured pair and has a bounded fixed setting" {
+    let pair = std.json.Value.parse("{\"does\":\"brightness\",\"way\":\"pair\",\"percent\":75,\"evening\":20}")?
+    assert brightness(pair, .None) == .Some(75) && brightness(pair, .Some(75)) == .Some(20)
+    assert brightness(pair, .Some(20)) == .Some(75)
+    assert brightness(std.json.Value.parse("{\"does\":\"brightness\",\"percent\":200}")?, .Some(50)) == .Some(100)
+    assert brightness(std.json.Value.parse("{\"does\":\"quiet\"}")?, .Some(50)).is_none()
+}

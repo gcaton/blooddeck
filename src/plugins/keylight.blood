@@ -3,6 +3,14 @@ namespace blooddeck.keylight
 
 const SECOND: u64 = 1000000000
 
+/// A live setting for one named lamp. Capture is an explicit editor action.
+@derive(std.Json, Eq)
+pub struct Sample {
+    id: str
+    brightness: u64
+    kelvin: u64
+}
+
 fn number(s: std.json.Value, field: str, otherwise: u64) -> u64 {
     if s.get_view(field) is .Some(v) { v.as_u64() ?? 0 } else { otherwise }
 }
@@ -19,6 +27,19 @@ fn manual(s: std.json.Value) -> str { blooddeck.elgato.manual(text(s, "host", ""
 
 /// The same checks for what is typed in the form and what comes from config.json.
 pub fn problem(s: std.json.Value) -> str {
+    if target(s) == "group" {
+        let .Some(members) = s.get_view("members") else { return "Choose lights for this group." }
+        if !members.is_object() || members.len() == 0 { return "Choose lights for this group." }
+        if members is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let brightness = number(values[i], "brightness", 60)
+                let kelvin = number(values[i], "kelvin", 5000)
+                if !values[i].is_object() || brightness < 1 || brightness > 100 || kelvin < 2900 || kelvin > 7000 {
+                    return "Choose 1–100% and 2900–7000 K for ${keys[i]}."
+                }
+            }
+        }
+    }
     if target(s) == "manual" {
         let port = number(s, "port", 9123)
         if port == 0 || port > 65535 { return "Choose a port from 1 to 65535." }
@@ -110,11 +131,36 @@ fn Lights.urls(p: Lights, s: std.json.Value) -> Vec<str> {
     if wanted == "manual" { return [manual(s)] }
     let out: Vec<str> = []
     for lamp in p.lamps {
-        if wanted != "all" && lamp.id != wanted { continue }
+        if wanted == "group" {
+            let .Some(members) = s.get_view("members") else { continue }
+            if members.get_view(lamp.id).is_none() { continue }
+        } else if wanted != "all" && lamp.id != wanted { continue }
         let url = lamp.url()
         if !out.contains(url) { out.push(move url) }
     }
     out
+}
+
+fn Lights.identifier(p: Lights, s: std.json.Value, url: str) -> str {
+    if target(s) == "manual" { return url.clone() }
+    for lamp in p.lamps {
+        if lamp.url() == url { return lamp.id.clone() }
+    }
+    ""
+}
+
+fn expected(s: std.json.Value, found: u64) -> u64 {
+    if target(s) == "group" && s.get_view("members") is .Some(members) { members.len() } else { found }
+}
+
+fn for_lamp(s: std.json.Value, id: str) -> std.json.Value {
+    if target(s) == "group" && s.get_view("members") is .Some(group) && group.get_view(id) is .Some(own) {
+        let action = text(s, "action", "toggle")
+        if action == "preset" || action == "brightness" || action == "temperature" {
+            return blooddeck.plugins.with_value(own, "action", std.json.Value.Str { value: action })
+        }
+    }
+    s.clone()
 }
 
 /// Share a poll between all visible keys for this light. Cache failures too, to bound retries.
@@ -132,19 +178,23 @@ fn Lights.ask(mut p: Lights, url: str, fields: str, now: u64, fresh: bool) -> Op
 
 /// A phone or another key may have changed the light since the last poll. Read before writing.
 /// A group toggle turns everything off if any light is on, or everything on otherwise.
-pub fn Lights.press(mut p: Lights, s: std.json.Value) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    if !problem(s).is_empty() { return }
+pub fn Lights.press(mut p: Lights, s: std.json.Value) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !problem(s).is_empty() { return false }
+    let urls = p.urls(s)
     let ready: Vec<(str, blooddeck.elgato.Light)> = []
     let any_on = false
-    for url in p.urls(s) {
+    for url in urls {
         if p.ask(url, "", std.sys.Clock.now(), true) is .Some(l) {
             any_on = any_on || l.on == 1
             ready.push((url.clone(), l))
         }
     }
+    let ok = !ready.is_empty() && ready.len() == expected(s, urls.len())
     for pair in ready {
-        let _ = p.ask(pair.0, change(s, pair.1, any_on), std.sys.Clock.now(), true)
+        let settings = for_lamp(s, p.identifier(s, pair.0))
+        if p.ask(pair.0, change(settings, pair.1, any_on), std.sys.Clock.now(), true).is_none() { ok = false }
     }
+    ok
 }
 
 fn status(value: str, detail: str) -> blooddeck.meters.Reading {
@@ -235,8 +285,20 @@ pub fn Lights.show(mut p: Lights, s: std.json.Value, now: u64) -> blooddeck.mete
         return status(if target(s) == "all" { "No lights" } else { "Offline" }, "Check that the light is on the same network, or choose Enter an address.")
     }
     let states: Vec<blooddeck.elgato.Light> = []
+    let samples: Vec<Sample> = []
     for url in urls {
-        if p.ask(url, "", now, false) is .Some(l) { states.push(l) }
+        if p.ask(url, "", now, false) is .Some(l) {
+            states.push(l)
+            let temp = std.num.clamp(((kelvin(l.temperature) + 25) / 50) * 50, 2900, 7000)
+            samples.push(Sample { id: p.identifier(s, url), brightness: std.num.clamp(l.brightness, 1, 100), kelvin: temp })
+        }
     }
-    reading(s, states, urls.len())
+    let total = expected(s, urls.len())
+    let result = reading(s, states, total)
+    if target(s) == "group" && text(s, "action", "") == "preset" && !states.is_empty() {
+        result.value = if total == states.len() { "$total lights" } else { "${total - states.len()} offline" }
+        result.percent = states.len() * 100 / total
+    }
+    if samples.len() == total { result.lights = move samples }
+    result
 }

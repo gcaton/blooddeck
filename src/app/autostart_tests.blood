@@ -1,6 +1,7 @@
 namespace blooddeck.autostart
 
 test "entry quotes the program" {
+    assert entry("/a b/x")?.contains("Icon=io.github.gcaton.blooddeck\n")
     assert entry("/a b/x")?.contains("Exec=\"/a b/x\" --hidden\n")
 }
 

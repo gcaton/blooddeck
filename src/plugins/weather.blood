@@ -1,0 +1,108 @@
+/// Opt-in weather from Open-Meteo. Only an explicit pair of numbers can
+/// reach the network. Each place shares a request across keys and units.
+namespace blooddeck.bundled
+
+struct Forecast {
+    place: str
+    due: u64
+    data: std.json.Value
+}
+
+fn coordinate(input: str, limit: f64) -> Option<str> {
+    let value = input.trim()
+    if value.is_empty() || value.len() > 16 { return .None }
+    for b in std.bytes.of_str(value) {
+        if b != '-' && b != '.' && (b < '0' || b > '9') { return .None }
+    }
+    let n = std.num.parse_f64(value) ?? return .None
+    if !n.is_finite() || n < -limit || n > limit { return .None }
+    // City-level precision is enough for this forecast.
+    .Some("${(n * 100.0).round() / 100.0}")
+}
+
+pub fn place_query(location: str) -> Option<str> {
+    let pair = location.split(",")
+    if pair.len() != 2 { return .None }
+    let lat = coordinate(pair[0], 90.0) ?? return .None
+    let lon = coordinate(pair[1], 180.0) ?? return .None
+    .Some("latitude=$lat&longitude=$lon")
+}
+
+fn forecast(place: str, now: u64) -> Forecast needs { std.sys.Process, std.sys.Fs } {
+    let url = "https://api.open-meteo.com/v1/forecast?$place&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_min,temperature_2m_max&timezone=auto&forecast_days=2"
+    let answer = ask("curl", ["-q", "-fsS", "--proto", "=https", "--max-time", "2", "--max-filesize", "65536", url]) ?? ""
+    let data = std.json.Value.parse(answer) ?? std.json.Value.Null
+    let seconds: u64 = if data.get_view("current").is_some() { 900 } else { 300 }
+    Forecast { place: place.clone(), due: now + seconds * SECOND, data: move data }
+}
+
+fn Plugin.weather(mut p: Plugin, settings: std.json.Value, name: str, now: u64) -> Face needs { std.sys.Process, std.sys.Fs } {
+    let .Some(place) = place_query(text(settings, "location")) else { return usual("weather", "Set place") }
+    p.forecasts.retain { f => f.due > now }
+    for f in p.forecasts {
+        if f.place == place { return sky(f.data, settings, name) }
+    }
+    // Bound the cache even while editing lots of different locations.
+    if p.forecasts.len() >= 72 { p.forecasts = p.forecasts.slice(1, p.forecasts.len()) }
+    let f = forecast(place, now)
+    let answer = sky(f.data, settings, name)
+    p.forecasts.push(move f)
+    answer
+}
+
+fn weather_field(data: std.json.Value, key: str, day: Option<u64>) -> Option<f64> {
+    let section = if day.is_none() { "current" } else { "daily" }
+    let .Some(v) = data.get_view(section) else { return .None }
+    let .Some(field) = v.get_view(key) else { return .None }
+    if day is .Some(i) {
+        if field is .List { items } && i < items.len() { return items[i].as_f64() }
+        return .None
+    }
+    field.as_f64()
+}
+
+fn temperature_label(celsius: f64, fahrenheit: bool) -> str {
+    let n = if fahrenheit { celsius * 1.8 + 32.0 } else { celsius }
+    if n > 500.0 || n < -500.0 { return "?" }
+    "${n.round().to_i64()}°"
+}
+
+/// WMO weather interpretation codes for the current time or the day's
+/// most severe condition.
+fn condition(code: u64, night: bool) -> (str, str) {
+    match code {
+        0 | 1 => ("Clear", if night { "moon" } else { "sun" })
+        2 | 3 => ("Cloudy", "weather")
+        45 | 48 => ("Fog", "fog")
+        51 | 53 | 55 | 56 | 57 => ("Drizzle", "rain")
+        61 | 63 | 65 | 66 | 67 | 80 | 81 | 82 => ("Rain", "rain")
+        71 | 73 | 75 | 77 | 85 | 86 => ("Snow", "snow")
+        95 | 96 | 99 => ("Storm", "storm")
+        _ => ("Weather", "weather")
+    }
+}
+
+fn sky(data: std.json.Value, settings: std.json.Value, own: str) -> Face {
+    let day: Option<u64> = match text(settings, "shows") {
+        "today" => .Some(0)
+        "tomorrow" => .Some(1)
+        _ => .None
+    }
+    let fahrenheit = text(settings, "unit") == "f"
+    let unit = if fahrenheit { "F" } else { "C" }
+    let value = if day.is_none() {
+        let .Some(t) = weather_field(data, "temperature_2m", day) else { return usual("weather", "No weather") }
+        "${temperature_label(t, fahrenheit)}$unit"
+    } else {
+        let .Some(lo) = weather_field(data, "temperature_2m_min", day) else { return usual("weather", "No forecast") }
+        let .Some(hi) = weather_field(data, "temperature_2m_max", day) else { return usual("weather", "No forecast") }
+        "${temperature_label(lo, fahrenheit)}–${temperature_label(hi, fahrenheit)}$unit"
+    }
+    let raw = weather_field(data, "weather_code", day) ?? 100.0
+    let code = if raw >= 0.0 && raw < 100.0 { raw.to_u64() } else { 100 }
+    let (state, icon) = condition(code, day.is_none() && weather_field(data, "is_day", .None) == .Some(0.0))
+    let when = if day == .Some(1) { "Tomorrow" } else if day == .Some(0) { "Today" } else { "Now" }
+    let detail = "$when · $state · $value"
+    let label = if !own.is_empty() { "$own $value" } else if day.is_some() { "$when $value" } else { value.clone() }
+    Face { label: move label, icon: icon_for(icon, ""), reading: .Some(blooddeck.meters.Reading { name: when, value, percent: 0, detail, icon }) }
+}

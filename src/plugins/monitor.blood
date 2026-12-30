@@ -2,7 +2,7 @@
 namespace blooddeck.monitor
 
 /// How long until settings are read again, as the monitor's own buttons change them too.
-const STALE: u64 = 30000000000
+const STALE: u64 = 6000000000
 
 /// Inputs as the standard numbers them, and as Dell does for USB-C.
 pub const INPUTS: [(str, str); 6] = [
@@ -19,6 +19,8 @@ const RETRY: u64 = 3000000000
 
 struct Shown {
     key: u64
+    context: u64
+    reading: Option<blooddeck.meters.Reading> = .None
     settings: std.json.Value
     /// What the user calls it, or empty.
     name: str = ""
@@ -55,6 +57,13 @@ fn explain(t: blooddeck.ddc.Trouble) -> str {
     }
 }
 
+fn preset(settings: std.json.Value, level: blooddeck.ddc.Level, evening: bool) -> u64 {
+    let field = if evening { "evening" } else { "day" }
+    let base: u64 = if evening { 30 } else { 80 }
+    let percent = if settings.get_view(field) is .Some(v) { v.as_u64() ?? base } else { base }
+    (std.num.min(percent, 100) * level.full + 50) / 100
+}
+
 /// What a press should set, given what is set now. `.None` changes nothing.
 fn target(settings: std.json.Value, level: blooddeck.ddc.Level) -> Option<u64> {
     match text(settings, "does") {
@@ -72,6 +81,7 @@ fn target(settings: std.json.Value, level: blooddeck.ddc.Level) -> Option<u64> {
             .Some(match text(settings, "way") {
                 "down" => if level.now > step { level.now - step } else { 0 }
                 "set" => step
+                "pair" => preset(settings, level, level.now == preset(settings, level, false))
                 _ => std.num.min(level.now + step, level.full)
             })
         }
@@ -85,30 +95,58 @@ fn input_name(number: u64) -> str {
     "Input $number"
 }
 
-/// The icon and the label. `own` is what the user calls it, or empty.
-fn face(settings: std.json.Value, own: str, k: Known) -> (str, str) {
+fn percentage(level: blooddeck.ddc.Level) -> u64 {
+    if level.full == 0 { 0 } else { std.num.min((level.now * 100 + level.full / 2) / level.full, 100) }
+}
+
+/// Keep the live reading and the editor's preview on the same scale.
+fn face(settings: std.json.Value, own: str, list: Vec<Known>) -> (str, str, blooddeck.meters.Reading) {
+    let only = [k.clone() for k in list if k.trouble.is_empty()]
+    let missing = list.len() - only.len()
     let plain = "${blooddeck.glyphs.PREFIX}monitor"
-    if !k.trouble.is_empty() { return (plain, k.trouble.clone()) }
+    let r = blooddeck.meters.Reading { name: "Monitor", value: "", percent: 0, calm: true, icon: "monitor" }
+    if only.is_empty() {
+        r.value = if list.is_empty() { "No monitor" } else { list[0].trouble.clone() }
+        r.detail = r.value.clone()
+        return (plain, r.value.clone(), move r)
+    }
     let does = text(settings, "does")
+    let current = only[0].level.now % 256
+    let icon = plain.clone()
     if does == "power" {
-        let on = k.level.now % 256 == 1
-        return (if on { plain } else { "${blooddeck.glyphs.PREFIX}monitor-off" }, if on { "On" } else { "Off" })
-    }
-    if does == "input" {
+        let on = [k.level.now for k in only if k.level.now % 256 == 1].len()
+        r.percent = on * 100 / only.len()
+        r.value = if on == 0 { "Off" } else if on == only.len() { "On" } else { "$on/${only.len()} on" }
+        if on == 0 { icon = "${blooddeck.glyphs.PREFIX}monitor-off" }
+        r.detail = r.value.clone()
+    } else if does == "input" {
         let to = std.num.parse_u64(text(settings, "input")) ?? 17
-        return (if k.level.now % 256 == to { "${blooddeck.glyphs.PREFIX}monitor-on" } else { plain }, input_name(to))
+        let chosen = [k.level.now for k in only if k.level.now % 256 == to].len()
+        if chosen == only.len() { icon = "${blooddeck.glyphs.PREFIX}monitor-on" }
+        r.value = input_name(to)
+        r.detail = if only.len() > 1 { "$chosen of ${only.len()} on ${r.value}" } else { "Now on ${input_name(current)}" }
+    } else {
+        let total: u64 = 0
+        for k in only {
+            total += percentage(k.level)
+        }
+        r.percent = (total + only.len() / 2) / only.len()
+        r.name = match does {
+            "contrast" => "Contrast"
+            "volume" => "Volume"
+            _ => "Bright"
+        }
+        r.value = "${r.percent}%"
+        r.detail = if only.len() > 1 { "${only.len()} monitors · ${r.value} average" } else { "${r.name} · ${r.value}" }
+        if !own.is_empty() { r.name = own.clone() }
+        let style = text(settings, "style")
+        if !style.is_empty() && style != "icon" { icon = blooddeck.meters.draw(style, r, text(settings, "color")) ?? plain.clone() }
     }
-    let percent = if k.level.full == 0 { 0 } else { std.num.min((k.level.now * 100 + k.level.full / 2) / k.level.full, 100) }
-    let name = match does {
-        "contrast" => "Contrast"
-        "volume" => "Volume"
-        _ => "Bright"
+    if missing > 0 {
+        r.detail.push(" · $missing offline")
+        return (plain, "$missing offline", move r)
     }
-    if !own.is_empty() { name = own.clone() }
-    let r = blooddeck.meters.Reading { name, value: "$percent%", percent, calm: true, icon: "monitor" }
-    let style = text(settings, "style")
-    if style.is_empty() || style == "icon" { return (plain, "$percent%") }
-    (blooddeck.meters.draw(style, r, text(settings, "color")) ?? plain, "$percent%")
+    (move icon, r.value.clone(), move r)
 }
 
 struct Plugin {
@@ -151,17 +189,44 @@ fn Plugin.keep(mut p: Plugin, k: Known) {
     p.known.push(k.clone())
 }
 
-fn Plugin.press(mut p: Plugin, settings: std.json.Value) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.os.Libc, blooddeck.hotkey.Uinput } {
-    let k = p.ask(settings, true)
-    // One that is off may not answer, but can still be told to turn on.
-    let off = text(settings, "does") == "power" && k.trouble == "No answer"
-    if !k.trouble.is_empty() && !off { return }
-    let .Some(value) = target(settings, k.level) else { return }
-    k.trouble = ""
-    k.level = blooddeck.ddc.Level { now: value, full: k.level.full }
-    blooddeck.ddc.set(k.bus, k.code, value) catch { t => { k.trouble = explain(t) } }
-    k.at = std.sys.Clock.now()
-    p.keep(k)
+fn monitors(settings: std.json.Value) -> Vec<std.json.Value> needs { std.sys.Env, std.sys.Fs } {
+    if text(settings, "sensor") != "all" { return [settings.clone()] }
+    [blooddeck.plugins.with_value(settings, "sensor", std.json.Value.Str { value: m.id.clone() }) for m in blooddeck.sensors.monitors()]
+}
+
+fn Plugin.press(mut p: Plugin, settings: std.json.Value) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let screens = monitors(settings)
+    let current: Vec<Known> = []
+    let daytime = true
+    let any_on = false
+    for screen in screens {
+        let k = p.ask(screen, true)
+        if k.level.now % 256 == 1 { any_on = true }
+        if k.level.now != preset(settings, k.level, false) { daytime = false }
+        current.push(move k)
+    }
+    let ok = !current.is_empty()
+    for k in mut current {
+        let power = text(settings, "does") == "power"
+        if !k.trouble.is_empty() && !(power && k.trouble == "No answer") {
+            ok = false
+            continue
+        }
+        let .Some(value) = target(settings, k.level) else { continue }
+        let to = value
+        if power { to = if any_on { 4 } else { 1 } } else if text(settings, "way") == "pair" && k.code != blooddeck.ddc.INPUT {
+            to = preset(settings, k.level, daytime)
+        }
+        k.trouble = ""
+        k.level = blooddeck.ddc.Level { now: to, full: k.level.full }
+        blooddeck.ddc.set(k.bus, k.code, to) catch { t => {
+            k.trouble = explain(t)
+            ok = false
+        } }
+        k.at = std.sys.Clock.now()
+        p.keep(k)
+    }
+    ok
 }
 
 /// Runs the plugin until the app closes the connection.
@@ -174,9 +239,17 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
     let keys: Vec<Shown> = []
     loop {
         for k in mut keys {
-            let (icon, label) = face(k.settings, k.name, p.ask(k.settings, false))
-            if icon != k.icon { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(k.key, icon)))? }
-            if label != k.label { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, label)))? }
+            let list: Vec<Known> = []
+            for screen in monitors(k.settings) {
+                list.push(p.ask(screen, false))
+            }
+            let (icon, label, reading) = face(k.settings, k.name, list)
+            if !(k.reading is .Some(old) && old == reading) {
+                std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, reading), k.context))?
+                k.reading = .Some(reading.clone())
+            }
+            if icon != k.icon { std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, icon), k.context))? }
+            if label != k.label { std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, label), k.context))? }
             k.icon = icon.clone()
             k.label = label.clone()
         }
@@ -185,10 +258,15 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
         let chunk = std.bytes.Bytes.new()
         if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
         for m in peer.receive(chunk.view_of()) {
-            if m.event == "appear" { keys = [Shown { key: k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys] }
+            if m.event == "appear" { keys = [Shown { key: k.key, context: k.context ?? 0, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys] }
+            if m.event == "invoke" && m.ticket is .Some(ticket) {
+                let settings: std.json.Value = if m.settings is .Some(v) { v.clone() } else { std.json.object().finish() }
+                let ok = p.press(settings)
+                std.sys.Net.send(fd, blooddeck.plugins.complete(ticket, if ok { "" } else { "Monitor unavailable" }))?
+            }
             if m.event != "key_down" { continue }
             for k in keys {
-                if k.key == m.key { p.press(k.settings) }
+                if k.key == m.key { let _ = p.press(k.settings) }
             }
         }
     }

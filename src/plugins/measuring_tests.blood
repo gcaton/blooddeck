@@ -61,7 +61,7 @@ test "temperatures say what they are of" {
         assert m.label == "76°" && m.reading.name == "Core 0"
         m.temperature("gone", "")
         assert m.label == "No sensor" && m.reading.percent == 0
-        assert [r.value.clone() for r in overview("")] == ["81°", "56°"]
+        assert [r.value.clone() for r in overview(.Null, list)] == ["81°", "90°"]
     }
 }
 
@@ -77,4 +77,79 @@ test "fans and batteries, the computer's before a mouse's" {
         m.battery("Good Mouse")
         assert m.label == "20%" && m.reading.name == "Mouse"
     }
+}
+
+test "a missing adapter never measures traffic from a remaining one" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/sys/class/net/eth0/device")?
+        std.sys.Fs.make_dir_all("/proc/net")?
+        std.sys.write_text("/proc/net/dev", "eth0: 1200 3 4 0 0 0 0 0 70\n")?
+        let m = Meter.new("network", .Null)
+        m.network("missing0", "", "", SECOND)
+        std.sys.write_text("/proc/net/dev", "eth0: 9200 3 4 0 0 0 0 0 70\n")?
+        m.network("missing0", "", "", SECOND)
+        assert m.label == "No adapter" && m.before.is_empty()
+        m.network("eth0", "both", "", SECOND)
+        std.sys.write_text("/proc/net/dev", "eth0: 10200 3 4 0 0 0 0 0 2070\n")?
+        m.network("eth0", "both", "", SECOND)
+        assert m.label == "Down 1 kB Up 2 kB"
+        std.sys.write_text("/proc/net/dev", "other: 4200 3 4 0 0 0 0 0 70\n")?
+        m.network("eth0", "both", "", SECOND)
+        assert m.label == "No adapter" && m.before.is_empty() && m.reading.history.is_empty()
+    }
+}
+
+test "a drive is never a fallback for the processor" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/sys/class/hwmon/hwmon0")?
+        std.sys.write_text("/sys/class/hwmon/hwmon0/name", "nvme")?
+        std.sys.write_text("/sys/class/hwmon/hwmon0/temp1_input", "49000")?
+        let m = Meter.new("temperature", .Null)
+        m.temperature("", "")
+        assert m.label == "No sensor"
+        m.temperature("drive", "")
+        assert m.reading.name == "SSD" && m.label == "49°"
+    }
+}
+
+test "custom temperature rows, battery charging and a low fan warning" {
+    provide { std.sys.MemFs } {
+        computer()?
+        let settings = std.json.Value.parse("{\"row1\":\"spd5118/temp1\",\"row2\":\"gone\",\"row3\":\"coretemp/Core 0\"}")?
+        let list = overview(settings, blooddeck.sensors.temperatures())
+        assert [r.value.clone() for r in list] == ["56°", "none", "76°"]
+        let m = Meter.new("fan", .Null)
+        m.fan("")
+        assert m.display(std.json.Value.parse("{\"warn\":2500}")?).alert
+        assert !m.display(std.json.Value.parse("{\"warn\":2000}")?).alert
+        std.sys.write_text("/sys/class/power_supply/b/status", "Charging")?
+        m.battery("")
+        assert m.label == "+81%" && m.reading.name == "Charging"
+    }
+}
+
+test "graphics card choices are stable across driver numbering changes" {
+    provide { std.sys.MemFs } {
+        for i in [0u64, 2] {
+            let path = "/sys/class/drm/card$i/device"
+            std.sys.Fs.make_dir_all(path)?
+            std.sys.write_text("$path/gpu_busy_percent", "${20 + i}")?
+            std.sys.write_text("$path/uevent", "PCI_SLOT_NAME=0000:0$i:00.0\n")?
+        }
+        let list = blooddeck.sensors.graphics()
+        assert list.len() == 2 && list[1].id == "0000:02:00.0"
+    }
+}
+
+test "disk free space and load warnings are per key" {
+    let warning = std.json.Value.parse("{\"warn\":10}")?
+    let d = Meter.new("disk", .Null)
+    d.put("Disk", "", "", 50, 100)
+    d.free = 9999999999
+    assert d.display(warning).alert && !d.display(.Null).alert
+    d.free = 10000000000
+    assert !d.display(warning).alert
+    let c = Meter.new("cpu", .Null)
+    c.put("CPU", "", "", 10, 100)
+    assert c.display(warning).alert && !c.display(.Null).alert
 }

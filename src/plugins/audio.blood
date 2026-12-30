@@ -1,0 +1,262 @@
+/// WirePlumber and MPRIS. Names go in the config. Numeric PipeWire ids
+/// are resolved afresh and held only for the duration of a press.
+namespace blooddeck.bundled
+
+struct Node {
+    id: str
+    name: str
+    title: str
+    input: bool
+    current: bool
+}
+
+fn audio_nodes(list: str, input: bool) -> Vec<Node> {
+    let nodes: Vec<Node> = []
+    for line in list.lines() {
+        let fields = line.split("\t")
+        if fields.len() < 3 || fields[1].is_empty() || (std.num.parse_u64(fields[0]) ?? 0) == 0 { continue }
+        let name = fields[1].clone()
+        let title = name.replace("alsa_output.", "").replace("alsa_input.", "").replace("bluez_output.", "").replace("bluez_input.", "").replace("_", " ")
+        let current = fields.len() >= 4 && fields[3].trim() == "*"
+        let duplicate = false
+        for node in mut nodes {
+            if node.name == name {
+                node.current = node.current || current
+                duplicate = true
+            }
+        }
+        if !duplicate { nodes.push(Node { id: fields[0].clone(), name: move name, title: move title, input, current }) }
+    }
+    nodes
+}
+
+fn devices(input: bool) -> Vec<Node> needs { std.sys.Process, std.sys.Fs } {
+    audio_nodes(ask("wpctl", ["list", "audio", if input { "sources" } else { "sinks" }]) ?? "", input)
+}
+
+fn sound(name: str) -> bool {
+    name == "microphone" || name == "mute" || name == "volume-up" || name == "volume-down" || name == "audio-device"
+}
+
+fn media(name: str) -> bool {
+    name == "play-pause" || name == "next-track" || name == "previous-track"
+}
+
+fn audio_id(nodes: Vec<Node>, device: str, input: bool) -> str {
+    if device.is_empty() { return if input { SOURCE } else { SINK } }
+    for node in nodes {
+        if node.input == input && node.name == device { return node.id.clone() }
+    }
+    ""
+}
+
+/// With no first device, cycle the available outputs or inputs. One named device
+/// always selects it. With two, alternate, starting with the first.
+fn switch_to(nodes: Vec<Node>, first: str, other: str) -> str {
+    if first.is_empty() || first == "@inputs" {
+        let ids = [n.id.clone() for n in nodes if n.input == (first == "@inputs")]
+        if ids.is_empty() { return "" }
+        for n in nodes {
+            if !n.current { continue }
+            for i in 0..ids.len() {
+                if ids[i] == n.id { return ids[(i + 1) % ids.len()].clone() }
+            }
+        }
+        return ids[0].clone()
+    }
+    for n in nodes {
+        if n.name != first { continue }
+        if n.current && !other.is_empty() { return audio_id(nodes, other, n.input) }
+        return n.id.clone()
+    }
+    ""
+}
+
+fn default_label(nodes: Vec<Node>, first: str, other: str) -> str {
+    let input = first == "@inputs"
+    let found = first.is_empty() || input
+    for n in nodes {
+        if n.name == first {
+            input = n.input
+            found = true
+        }
+    }
+    if !found || (!other.is_empty() && !first.is_empty() && first != "@inputs" && audio_id(nodes, other, input).is_empty()) { return "Missing" }
+    for n in nodes {
+        if n.current && n.input == input { return short_text(n.title, 18) }
+    }
+    "No device"
+}
+
+fn Plugin.adjust(mut p: Plugin, i: u64, again: bool) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let settings = p.keys[i].settings.clone()
+    let device = text(settings, "device")
+    let input = p.name == "microphone"
+    if p.name == "audio-device" {
+        let nodes = devices(false)
+        nodes.append_move(devices(true))
+        let to = switch_to(nodes, device, text(settings, "other"))
+        return !to.is_empty() && ask("wpctl", ["set-default", to]).is_some()
+    }
+    let id = if again { p.keys[i].target.clone() } else if device.is_empty() {
+        if input && text(settings, "press") == "talk" { microphone_id() } else if input { SOURCE } else { SINK }
+    } else { audio_id(devices(input), device, input) }
+    if id.is_empty() { return false }
+    let percent = std.num.min(number(settings, "percent", 5), 100)
+    if input && text(settings, "press") == "talk" {
+        // Never unmute a moving default that we cannot identify again on release.
+        if id == SOURCE { return false }
+        p.keys[i].talking = id.clone()
+        return ask("wpctl", ["set-mute", id, "0"]).is_some()
+    }
+    if p.name == "mute" && text(settings, "press") == "set" {
+        return ask("wpctl", ["set-volume", id, "${std.num.min(number(settings, "percent", 50), 100)}%"]).is_some()
+    }
+    if input || p.name == "mute" { return ask("wpctl", ["set-mute", id, "toggle"]).is_some() }
+    let repeat = number(settings, "repeat", 0)
+    if repeat != 0 {
+        p.keys[i].target = id.clone()
+        p.keys[i].repeat_at = std.sys.Clock.now() + if again { std.num.clamp(repeat, 100, 3000) * 1000000 } else { SECOND / 2 }
+    }
+    if p.name == "volume-down" { return ask("wpctl", ["set-volume", id, "$percent%-"]).is_some() }
+    let limit = if text(settings, "limit") == "150" { "1.5" } else { "1.0" }
+    ask("wpctl", ["set-volume", "-l", limit, id, "$percent%+"]).is_some()
+}
+
+fn Plugin.repeat_volume(mut p: Plugin, now: u64) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let ran = false
+    for i in 0..p.keys.len() {
+        if p.keys[i].repeat_at == 0 || now < p.keys[i].repeat_at { continue }
+        if !p.adjust(i, true) {
+            p.keys[i].repeat_at = 0
+            p.keys[i].failure = "Unavailable"
+        }
+        ran = true
+    }
+    ran
+}
+
+fn Plugin.volumes(mut p: Plugin) -> Vec<blooddeck.plugins.Device> needs { std.sys.Process, std.sys.Fs } {
+    let input = p.name == "microphone"
+    let nodes = devices(input)
+    if p.name == "audio-device" { nodes.append_move(devices(true)) }
+    let levels: Map<str, str> = Map.new()
+    for k in mut p.keys {
+        let device = text(k.settings, "device")
+        if p.name == "audio-device" {
+            k.heard = default_label(nodes, device, text(k.settings, "other"))
+            continue
+        }
+        let id = audio_id(nodes, device, input)
+        k.heard = ""
+        if id.is_empty() { continue }
+        if (try levels.get(id)) is .Ok(value) { k.heard = value.clone() } else {
+            k.heard = ask("wpctl", ["get-volume", id.clone()]) ?? ""
+            let _ = levels.insert(id.clone(), k.heard.clone())
+        }
+    }
+    [blooddeck.plugins.Device { id: n.name.clone(), title: "${if n.input { "Input" } else { "Output" }} · ${n.title}" } for n in nodes]
+}
+
+const MPRIS_PATH: str = "/org/mpris/MediaPlayer2"
+const MPRIS_INTERFACE: str = "org.mpris.MediaPlayer2.Player"
+
+struct Player {
+    name: str
+    playing: bool
+    title: str = ""
+    artist: str = ""
+}
+
+fn players(metadata: bool) -> Vec<Player> needs { std.sys.Process, std.sys.Fs } {
+    let out: Vec<Player> = []
+    for line in (ask("busctl", ["--user", "list", "--acquired", "--no-legend"]) ?? "").lines() {
+        if !line.starts_with(PLAYER) { continue }
+        let name = line.split(" ")[0].clone()
+        let .Some(status) = ask("busctl", ["--user", "get-property", name.clone(), MPRIS_PATH, MPRIS_INTERFACE, "PlaybackStatus"]) else { continue }
+        let now = Player { name: name.clone(), playing: status.contains("Playing") }
+        if metadata {
+            let printed = ask("busctl", ["--user", "--json=short", "get-property", name.clone(), MPRIS_PATH, MPRIS_INTERFACE, "Metadata"]) ?? ""
+            now.title = title_of(printed)
+            now.artist = artist_of(printed)
+        }
+        out.push(move now)
+    }
+    out
+}
+
+/// Stay with a player when it pauses. A fixed choice never falls back to another app.
+fn choose_player(list: Vec<Player>, preferred: str, last: str) -> Option<Player> {
+    let choice: Option<u64> = .None
+    let score: u64 = 0
+    for i in 0..list.len() {
+        let p = list[i]
+        if !preferred.is_empty() && preferred != p.name { continue }
+        let weight: u64 = (if p.playing { 3 } else { 1 }) + if p.name == last { 1 } else { 0 }
+        if weight > score {
+            score = weight
+            choice = .Some(i)
+        }
+    }
+    if choice is .Some(i) { .Some(list[i].clone()) } else { .None }
+}
+
+fn short_text(text: str, limit: u64) -> str {
+    let clean = text.replace("\n", " ").replace("\r", " ").trim().clone()
+    if clean.len() <= limit { return clean }
+    "${clean[0..clean.floor_char_boundary(limit - 1)].trim()}…"
+}
+
+fn artist_of(printed: str) -> str {
+    let v = std.json.Value.parse(printed) ?? std.json.Value.Null
+    let .Some(data) = v.get_view("data") else { return "" }
+    let .Some(artist) = data.get_view("xesam:artist") else { return "" }
+    let .Some(names) = artist.get_view("data") else { return "" }
+    if names is .List { items } && items.len() != 0 { return short_text(items[0].as_str() ?? "", 14) }
+    ""
+}
+
+fn Plugin.music(mut p: Plugin) -> Vec<blooddeck.plugins.Device> needs { std.sys.Process, std.sys.Fs } {
+    let metadata = false
+    for k in p.keys {
+        if !text(k.settings, "shows").is_empty() { metadata = true }
+    }
+    let list = players(metadata)
+    if choose_player(list, "", p.last_player) is .Some(auto) { p.last_player = auto.name.clone() }
+    for k in mut p.keys {
+        let .Some(target) = choose_player(list, text(k.settings, "player"), p.last_player) else {
+            k.heard = "No player"
+            continue
+        }
+        let title = if text(k.settings, "shows") == "artist" && !target.artist.is_empty() { "${target.artist} · ${target.title}" } else { target.title.clone() }
+        k.heard = "${if target.playing { "Pause" } else { "Play" }}\n$title"
+    }
+    [blooddeck.plugins.Device { id: player.name.clone(), title: player.name.replace(PLAYER, "") } for player in list]
+}
+
+fn Plugin.tell_player(mut p: Plugin, settings: std.json.Value) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let preferred = text(settings, "player")
+    let .Some(now) = choose_player(players(false), preferred, p.last_player) else { return false }
+    if preferred.is_empty() { p.last_player = now.name.clone() }
+    let direction = text(settings, "press")
+    if direction == "back" || direction == "forward" {
+        let can = ask("busctl", ["--user", "get-property", now.name.clone(), MPRIS_PATH, MPRIS_INTERFACE, "CanSeek"]) ?? ""
+        if can.trim() != "b true" { return false }
+        let delta = std.num.clamp(number(settings, "seconds", 10), 1, 3600).to_i64() * 1000000
+        let offset = if direction == "back" { -delta } else { delta }
+        return ask("busctl", ["--user", "--", "call", now.name.clone(), MPRIS_PATH, MPRIS_INTERFACE, "Seek", "x", "$offset"]).is_some()
+    }
+    let action = match p.name {
+        "next-track" => "Next"
+        "previous-track" => "Previous"
+        _ => "PlayPause"
+    }
+    ask("busctl", ["--user", "call", now.name.clone(), MPRIS_PATH, MPRIS_INTERFACE, action]).is_some()
+}
+
+fn Plugin.listen(mut p: Plugin) -> Option<blooddeck.plugins.Message> needs { std.sys.Process, std.sys.Fs } {
+    let found = if sound(p.name) { p.volumes() } else if media(p.name) { p.music() } else { return .None }
+    if found == p.choices { return .None }
+    p.choices = found.clone()
+    .Some(blooddeck.plugins.set_devices(move found))
+}

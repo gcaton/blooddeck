@@ -191,4 +191,14 @@ with Session() as s:
     sent, told = asked()[-1], discord.args["AUTHORIZE"]
     proof = base64.urlsafe_b64encode(hashlib.sha256(sent.get("code_verifier", "").encode()).digest()).rstrip(b"=").decode()
     s.check("with a proof that matches", "client_secret" not in sent and len(sent["code_verifier"]) == 64 and told["code_challenge"] == proof and told["code_challenge_method"] == "S256", (sent, told))
+    # Reconnect using the saved credentials, then discard the token without
+    # deleting the app or starting another consent flow.
+    previous = discord.seen.count("SUBSCRIBE")
+    w.click_on("side/form/connection/actions/retry")
+    s.check("retry reconnects without a new grant", until(lambda: discord.seen.count("SUBSCRIBE") > previous))
+    grants = discord.seen.count("AUTHORIZE")
+    w.click_on("side/form/connection/actions/sign-out")
+    s.check("signing out removes only the token", until(lambda: not token_file.exists()) and app_file.exists())
+    time.sleep(.6)
+    s.check("signing out does not request access", discord.seen.count("AUTHORIZE") == grants)
     s.check("the app is still running", app.alive())

@@ -20,6 +20,24 @@ build-window: _folder
     @test -f /usr/local/lib/libwgpu_native.so -a -f /usr/local/include/webgpu/webgpu.h || { echo "wgpu-native v29 is missing from /usr/local, see README.md"; exit 1; }
     {{blood}} build blooddeck.window.main -o {{window_bin}}
 
+# Add the built window to the current user's application menu
+install-desktop:
+    #!/usr/bin/env bash
+    set -eu
+    program=$(realpath -e "{{window_bin}}")
+    test -x "$program" || { echo "Build the window first." >&2; exit 1; }
+    case "$program" in
+        *'\'*|*'"'*|*'`'*|*'$'*|*'%'*|*$'\n'*|*$'\r'*) echo "This path cannot be used in a desktop file." >&2; exit 1 ;;
+    esac
+    data="${XDG_DATA_HOME:-$HOME/.local/share}"
+    id=io.github.gcaton.blooddeck
+    install -Dm644 "packaging/$id.svg" -t "$data/icons/hicolor/scalable/apps"
+    mkdir -p "$data/applications"
+    # The Wayland app id comes from the window title. X11 uses StartupWMClass.
+    while IFS= read -r line; do
+        if [[ $line == Exec=* ]]; then printf 'Exec="%s"\n' "$program"; else printf '%s\n' "$line"; fi
+    done < "packaging/$id.desktop" > "$data/applications/blooddeck.desktop"
+
 # Open a window that mirrors the deck
 window: build-window
     {{window_bin}}

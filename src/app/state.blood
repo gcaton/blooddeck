@@ -112,7 +112,10 @@ pub struct State {
     /// Whether the last way to leave the form was refused, so that the next one drops the changes.
     refused_leave: bool = false
     /// The config before each change the user made, oldest first.
-    history: Vec<str> = []
+    history: Vec<Change> = []
+    bindings: Vec<Binding> = []
+    sequence: Sequence = Sequence {}
+    serial: u64 = 0
     /// Which field the last of them was typed in, as one change is enough for all its letters.
     history_field: str = ""
     /// What is being dragged, once it moved.
@@ -160,6 +163,7 @@ pub struct State {
 
 pub fn State.new(move config: blooddeck.config.Config) -> State {
     let s = State { config: move config, held: Vec.filled(blooddeck.devices.MOST_KEYS, false), labels: [] }
+    s.bind_keys()
     s.show_profile(0)
     s
 }
@@ -167,6 +171,7 @@ pub fn State.new(move config: blooddeck.config.Config) -> State {
 /// Switches profile and resets every label to the one in the config.
 pub fn State.show_profile(mut s: State, index: u64) {
     s.profile = index
+    s.sequence = Sequence {}
     s.readings = []
     s.labels = Vec.filled(blooddeck.devices.MOST_KEYS, "")
     s.icon_names = Vec.filled(blooddeck.devices.MOST_KEYS, "")
@@ -291,7 +296,7 @@ pub fn State.turned(s: State, by: i64) -> u64 {
 pub fn State.remember(mut s: State, text: str, field: str) {
     if !field.is_empty() && field == s.history_field { return }
     s.history_field = field.clone()
-    s.history.push(text.clone())
+    s.history.push(Change { text: text.clone(), bindings: s.bindings.clone() })
     if s.history.len() > HISTORY { s.history = s.history.slice(1, s.history.len()) }
 }
 
@@ -312,17 +317,19 @@ pub fn State.reading(s: State, key: u64) -> Option<blooddeck.meters.Reading> {
 /// A plugin can supply choices only for its own form, including one that is already open.
 pub fn State.set_devices(mut s: State, name: str, devices: Vec<blooddeck.plugins.Device>) {
     let .Some(entry) = blooddeck.catalog.meant(s.config, name) else { return }
+    let found = blooddeck.catalog.Found {
+        source: name.clone()
+        picks: [blooddeck.catalog.Pick { value: std.json.encode(d.id), title: d.title.clone() } for d in devices]
+    }
+    let used = false
     for setting in entry.options {
         if setting.source != name { continue }
-        let found = blooddeck.catalog.Found {
-            source: name.clone()
-            picks: [blooddeck.catalog.Pick { value: std.json.encode(d.id), title: d.title.clone() } for d in devices]
-        }
-        s.discovered.retain { f => f.source != name }
+        used = true
         if s.editor.plugin == name { s.editor.update_found(setting, found) }
-        s.discovered.push(move found)
-        return
     }
+    if !used { return }
+    s.discovered.retain { f => f.source != name }
+    s.discovered.push(move found)
 }
 
 /// Forgets the pictures of looks.
@@ -372,9 +379,6 @@ pub fn State.profile_name(s: State) -> str { s.config.profiles[s.profile].name.c
 
 /// Swaps in a new config and shows its profile called `show`, or the first one if it has none.
 pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show: str) {
-    for new in s.unsaved {
-        config.put_settings(new)
-    }
     if s.brightness_unsaved { config.brightness = s.config.brightness }
     let index: u64 = 0
     for i in 0..config.profiles.len() {
@@ -385,16 +389,25 @@ pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show
     if s.profile_name() == show {
         for k in config.profiles[index].keys {
             if blooddeck.catalog.meant(config, k.plugin).is_none() || !s.plugin_keys(k.plugin).contains(k.key) || !s.has_peer(k.plugin) { continue }
+            if s.context(k.plugin, k.key) == 0 { continue }
+            let old = s.config.lookup(blooddeck.config.Step { profile: show.clone(), key: k.key }) ?? continue
+            let same = std.json.encode(old.settings) == std.json.encode(k.settings)
             let own = s.icon_names[k.key] == plugin_icon_name(k.key)
-            stay.push(Shown { key: k.key, label: s.labels[k.key].clone(), icon: if own { s.icon_names[k.key].clone() } else { tinted(k.icon, k.color) } })
+            stay.push(Shown { key: k.key, keep_reading: same, label: s.labels[k.key].clone(), icon: if own { s.icon_names[k.key].clone() } else { tinted(k.icon, k.color) } })
         }
     }
     let readings = std.mem.take(mut s.readings)
     s.config = move config
+    s.bind_keys()
+    s.unsaved = matching(s.unsaved, s.bindings)
+    for new in s.unsaved {
+        s.config.put_settings(new)
+    }
     s.show_profile(index)
     for k in stay {
         s.labels[k.key] = k.label.clone()
         s.icon_names[k.key] = k.icon.clone()
+        if !k.keep_reading { continue }
         for m in readings {
             if m.key == k.key { s.readings.push(Measured { key: m.key, reading: m.reading.clone() }) }
         }
@@ -404,6 +417,7 @@ pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show
 /// What a key showed before the config changed.
 struct Shown {
     key: u64
+    keep_reading: bool
     label: str
     icon: str
 }
@@ -531,19 +545,25 @@ pub fn State.put_plugin_icon(mut s: State, key: u64, move icon: blooddeck.icons.
 
 /// Takes new settings for a key of plugin `name`, to be written to the config file soon. They must be
 /// a JSON object. Nothing on screen changes.
-pub fn State.plugin_settings(mut s: State, name: str, key: u64, settings: std.json.Value) -> bool {
-    if !s.plugin_keys(name).contains(key) || !settings.is_object() { return false }
-    let profile = s.profile_name()
-    s.unsaved.retain { old => old.key != key || old.profile != profile }
-    let new = blooddeck.config.KeySettings { profile: move profile, key, plugin: name.clone(), settings: settings.clone() }
-    s.config.put_settings(new)
-    s.unsaved.push(move new)
-    true
+/// A reply with a context follows a moved key, even if another profile is showing.
+pub fn State.save_reply(mut s: State, name: str, key: u64, context: u64, settings: std.json.Value) -> bool {
+    if !settings.is_object() { return false }
+    let id = if context == 0 { s.context(name, key) } else { context }
+    for b in s.bindings {
+        if b.id != id || b.plugin != name { continue }
+        s.unsaved.retain { old => old.context != id }
+        let new = blooddeck.config.KeySettings { context: id, profile: b.profile.clone(), key: b.key, plugin: name.clone(), settings: settings.clone(), count_only: name == "counter" && blooddeck.catalog.meant(s.config, name).is_some() }
+        s.config.put_settings(new)
+        s.unsaved.push(move new)
+        return true
+    }
+    false
 }
 
 /// Applies a label from plugin `name`. Plugins can only change their own keys.
 pub fn State.plugin_label(mut s: State, name: str, key: u64, label: str) -> bool {
     if !s.plugin_keys(name).contains(key) { return false }
-    s.labels[key] = label.clone()
+    if s.sequence.ticks != 0 && s.sequence.key == key { s.sequence.label = label.clone() }
+    else { s.labels[key] = label.clone() }
     true
 }

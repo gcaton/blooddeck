@@ -32,3 +32,15 @@ test "the name of a monitor is in its description" {
     assert blooddeck.sensors.monitor_name(edid) == "DELL U4025QW"
     assert blooddeck.sensors.monitor_name([]) == "Monitor"
 }
+
+test "day and evening alternate and the reading matches the real levels" {
+    let settings = std.json.Value.parse("{\"way\":\"pair\",\"day\":74,\"evening\":18}")?
+    assert target(settings, blooddeck.ddc.Level { now: 10, full: 50 }) == .Some(37)
+    assert target(settings, blooddeck.ddc.Level { now: 37, full: 50 }) == .Some(9)
+    let first = Known { bus: "one", code: blooddeck.ddc.BRIGHTNESS, level: blooddeck.ddc.Level { now: 37, full: 50 } }
+    let other = Known { bus: "two", code: blooddeck.ddc.BRIGHTNESS, level: blooddeck.ddc.Level { now: 22, full: 100 } }
+    assert face(settings, "", [first.clone()]).2.percent == 74
+    assert face(settings, "", [first.clone(), other.clone()]).2.percent == 48
+    other.trouble = "No answer"
+    assert face(settings, "", [first, other]).1 == "1 offline"
+}

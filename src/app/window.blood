@@ -117,7 +117,7 @@ fn upload_icons(mut s: blooddeck.state.State, mut w: ui.Window, config_dir: str)
             s.list_icons.push(blooddeck.state.ListIcon { name: g.0.clone(), id: w.upload_image(picture.pixels, side.to_u64(), side.to_u64()) })
         }
         let card = card_size(s.model)
-        for f in [("drop", DROP, 80u32, 104u32), ("empty", dashes(100.0, 100.0, 10.8, 1.6, EMPTY_EDGE, PLUS), 288, 288), ("new", dashes(card.w, card.h, 12.0, 2.0, OUTLINE, ""), (card.w * 2.0).to_u32(), (card.h * 2.0).to_u32())
+        for f in [("logo", blooddeck.logo.SVG, 128u32, 128u32), ("empty", dashes(100.0, 100.0, 10.8, 1.6, EMPTY_EDGE, PLUS), 288, 288), ("new", dashes(card.w, card.h, 12.0, 2.0, OUTLINE, ""), (card.w * 2.0).to_u32(), (card.h * 2.0).to_u32())
             ("up", arrow(UP), 48, 48), ("down", arrow(DOWN), 48, 48), ("left", arrow(LEFT), 48, 48), ("right", arrow(RIGHT), 48, 48)] {
             let picture = blooddeck.icons.drawing(f.1, f.2, f.3) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => continue }
             s.list_icons.push(blooddeck.state.ListIcon { name: "@${f.0}", id: w.upload_image(picture.pixels, f.2.to_u64(), f.3.to_u64()) })
@@ -318,6 +318,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                 match msg {
                     .DeckReady => deck_input(mut s)
                     .Tick => {
+                        tick_actions(mut s)
                         if s.deck < 0 { find_deck(mut s) }
                         tend_plugins(mut s, at.socket)
                         await_access(mut s)
@@ -393,6 +394,27 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         s.editor.select(option, from, to)
                         cmds.focus(ui.key("all").child("root").child("side").child("head").child("option$option"))
                     }
+                    .AddAction { step } => {
+                        s.open_list = ""
+                        let index = s.editor.sequence.len()
+                        if index > 0 && s.config.lookup(s.editor.sequence[index - 1]) is .Some(last) && !last.profile.is_empty() { index -= 1 }
+                        s.editor.sequence.insert(index, step) catch { NotFound { .. } => return }
+                        let _ = save_form(mut s, mut config_text, "", at)
+                    }
+                    .EditAction { index, delta } => {
+                        let step = s.editor.sequence.remove(index) catch { NotFound { .. } => return }
+                        if delta != 0 {
+                            let to = if delta < 0 { index - 1 } else { index + 1 }
+                            s.editor.sequence.insert(to, step) catch { NotFound { .. } => return }
+                        }
+                        let _ = save_form(mut s, mut config_text, "", at)
+                    }
+                    .MoveStep { option, from, earlier } => {
+                        let (steps, start, end) = blooddeck.macros.reorder(s.editor.options[option].number.value, from, if earlier { .Earlier } else { .Later }, s.editor.picked("speed") == "\"fast\"")
+                        s.editor.set_words(steps)
+                        s.editor.select(option, start, end)
+                        let _ = save_form(mut s, mut config_text, "", at)
+                    }
                     .Recorded { step, typed, at } => {
                         let was = std.mem.replace(mut s.recorder, .None)
                         if move was is .Some(r) {
@@ -434,6 +456,8 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         }
                         if s.typed > 0 { s.typed -= 1 }
                     }
+                    .Retry => service_event(mut s, "retry")
+                    .SignOut => service_event(mut s, "sign_out")
                     .SaveNow => { let _ = save_form(mut s, mut config_text, "", at) }
                     .Press { index } => {
                         s.open_list = ""
@@ -467,6 +491,16 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         s.panel = .EditKey
                         let _ = save_form(mut s, mut config_text, "", at)
                     }
+                    .CaptureLights => {
+                        if s.editor.profile == s.profile_name() && s.reading(s.editor.key) is .Some(r) {
+                            s.editor.capture(r.lights)
+                            let _ = save_form(mut s, mut config_text, "", at)
+                        }
+                    }
+                    .ToggleLamp { id } => {
+                        s.editor.toggle_lamp(id)
+                        let _ = save_form(mut s, mut config_text, "", at)
+                    }
                     .Choice { option, index } => {
                         s.open_list = ""
                         s.editor.choose(option, index)
@@ -489,11 +523,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         if leave_key(mut s, mut config_text, at) { s.panel = .Library }
                     }
                     .Clear => clear_key(mut s, mut config_text, at)
-                    .Brightness { percent } => {
-                        s.config.brightness = .Some(percent)
-                        s.brightness_unsaved = true
-                        dim(mut s)
-                    }
+                    .Brightness { percent } => choose_brightness(mut s, percent)
                     .StartAtLogin { on } => start_at_login(mut s, on)
                     .Done => {
                         if s.panel == .PickIcon {
@@ -536,8 +566,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
     if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
     let _ = save_brightness(mut s, config_text, at.config)
     if !s.unsaved.is_empty() { std.sys.Stdio.eprintln("blooddeck: some plugin settings could not be saved") }
+    for p in s.peers {
+        let _ = std.os.Libc.shutdown(p.fd, SHUT_RDWR) catch { std.os.Errno { .. } => 0 }
+    }
     for r in s.runs {
-        blooddeck.launch.stop(r.pid)
+        finish_child(r, s.has_peer(r.name))
     }
     0
 }

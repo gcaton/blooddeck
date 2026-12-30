@@ -58,8 +58,8 @@ test "the notice names every problem" {
 test "settings a plugin saves are kept until written" {
     let s = State.new(blooddeck.config.parse(TEXT)?)
     s.labels[2] = "5"
-    assert s.plugin_settings("p", 2, std.json.Value.parse("{\"n\":1}")?)
-    assert s.plugin_settings("p", 2, std.json.Value.parse("{\"n\":2}")?)
+    assert s.save_reply("p", 2, 0, std.json.Value.parse("{\"n\":1}")?)
+    assert s.save_reply("p", 2, 0, std.json.Value.parse("{\"n\":2}")?)
     assert s.unsaved.len() == 1
     assert s.labels[2] == "5"
     assert s.plugin_view("p")[0].settings.encode() == "{\"n\":2}"
@@ -71,9 +71,9 @@ test "settings a plugin saves are kept until written" {
 test "a plugin can only save objects, for its own keys" {
     let s = State.new(blooddeck.config.parse(TEXT)?)
     let good = std.json.Value.parse("{}")?
-    assert !s.plugin_settings("p", 0, good)
-    assert !s.plugin_settings("", 0, good)
-    assert !s.plugin_settings("p", 2, std.json.Value.parse("[1]")?)
+    assert !s.save_reply("p", 0, 0, good)
+    assert !s.save_reply("", 0, 0, good)
+    assert !s.save_reply("p", 2, 0, std.json.Value.parse("[1]")?)
     assert s.unsaved.is_empty()
 }
 
@@ -84,11 +84,11 @@ test "typing one word is one change to undo, and old changes are let go" {
     s.remember("2", "target")
     s.remember("3", "")
     s.remember("4", "")
-    assert s.history == ["0", "2", "3", "4"]
+    assert [h.text.clone() for h in s.history] == ["0", "2", "3", "4"]
     for i in 0..100u64 {
         s.remember("$i", "")
     }
-    assert s.history.len() == HISTORY && s.history[HISTORY - 1] == "99"
+    assert s.history.len() == HISTORY && s.history[HISTORY - 1].text == "99"
 }
 
 test "what a bundled plugin drew stays through a change of the config" {

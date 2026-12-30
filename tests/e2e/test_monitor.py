@@ -122,3 +122,23 @@ with Session() as s:
     w.shot("allowed.png")
     deck.tap(0)
     s.check("then the monitor can be changed", until(lambda: m.values[0x10] == 60), m.values)
+
+
+with Session() as s:
+    a, b = Monitor(s.folder / "left"), Monitor(s.folder / "right")
+    s.env["BLOODDECK_MONITOR"] = f"{s.folder}/left:{s.folder}/right"
+    s.save({"profiles": [{"name": "main", "keys": [
+        key(0, sensor="all", way="pair", day=83, evening=26), key(1, sensor="Pretend #2", way="set", percent=41)]}],
+        "plugins": [{"name": "monitor"}]})
+    deck = s.plug_in()
+    app = s.start()
+    w = Window(s, app)
+    assert until(lambda: len(deck.images) == 15 and deck.images[0] != deck.images[14])
+    w.click_key(0)
+    s.check("monitor readings reach the editor", until(lambda: w.place("side/form/option1/detail")))
+    deck.tap(0)
+    s.check("all monitors take the day preset", until(lambda: a.values[0x10] == b.values[0x10] == 83))
+    deck.tap(0)
+    s.check("another press selects evening", until(lambda: a.values[0x10] == b.values[0x10] == 26))
+    deck.tap(1)
+    s.check("one monitor can still change independently", until(lambda: b.values[0x10] == 41) and a.values[0x10] == 26)

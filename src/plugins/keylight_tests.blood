@@ -94,3 +94,13 @@ test "Key Light discovery refreshes an open form without changing its selection 
     assert s.editor.label.value == "Desk" && s.editor.picked("light") == "\"right.local\""
     assert !s.editor.presses && s.editor.looks().is_some()
 }
+
+test "a selected group uses its own per-lamp preset and reports missing members" {
+    let s = std.json.Value.parse("""
+    {"light":"group","action":"preset","members":{"a":{"brightness":31,"kelvin":4000},"b":{"brightness":72,"kelvin":5000}}}
+    """)?
+    assert problem(s).is_empty() && expected(s, 1) == 2
+    assert change(for_lamp(s, "a"), lamp(0, 50, 200), false) == "\"on\":1,\"brightness\":31,\"temperature\":250"
+    assert change(for_lamp(s, "b"), lamp(0, 50, 200), false) == "\"on\":1,\"brightness\":72,\"temperature\":200"
+    assert !problem(key("\"light\":\"group\",\"members\":{}")?).is_empty()
+}
