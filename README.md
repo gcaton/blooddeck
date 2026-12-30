@@ -1,10 +1,10 @@
 # blooddeck
 
-Spike: a native stream controller app written in [Blood](https://blood-lang.org/). No HTML, no
-webview, no legacy plugins. Linux and Stream Deck MK.2 only.
+A native Stream Deck app for Linux, written in [Blood](https://blood-lang.org/). No HTML, no webview,
+no legacy plugins.
 
 Needs Blood 0.0.26 in `~/.blood`, Clang 16+, `just`, and udev rules that give you access to the
-deck. Quit other deck software first, or both will draw on the same keys.
+deck, such as `packaging/60-blooddeck.rules`. Quit other deck software first, or both will draw on the same keys.
 
 Run `just` to list commands, `just watch` for the terminal demo, `just window` for the window.
 
@@ -12,11 +12,26 @@ The window also needs `wgpu-native` v29 (library in `/usr/local/lib`, headers in
 `/usr/local/include/webgpu`), a Vulkan driver, and development packages for Wayland, XCB,
 xkbcommon, FreeType, HarfBuzz and Fontconfig.
 
+`just flatpak` builds a Flatpak instead, see `packaging/README.md`.
+
+## Decks
+
+Only the MK.2 has been tried on real hardware. The others follow what the `elgato-streamdeck` crate
+says about them and pass the same tests with a pretend deck: the first Stream Deck, V2, Mini, Neo, XL,
++, + XL, Pedal and the modules. Dials, touch strips and the Neo's screen do nothing yet. With several
+decks connected, the app uses the first it finds.
+
+To add a model that talks like one of these, add a row to `all` in `devices.blood`: its USB product
+id, columns, rows, picture size, and how the picture is turned. The window, the pictures and the keys
+follow from that. One that talks differently also needs a `Wire` there and its reports in
+`protocol.blood`.
+
 ## Config
 
 The window app reads `~/.config/blooddeck/config.json` at start and writes an example if there is
 none. Saved changes apply within about a second; a file with mistakes is ignored and the window says
-why. Keys are numbered 0 to 14, left to right, top to bottom. Each key can have a
+why. Keys are numbered from 0, left to right, top to bottom. Keys that the
+connected deck lacks, up to 35, are kept. Each key can have a
 `label`, an `icon`, a background `color` such as `"#234a9c"` and at most one action:
 
 | Field | Example | Does |
@@ -35,6 +50,8 @@ Or edit keys in the window: click one, fill in the form, press Enter or Save. Sa
 `sh -c '...'`. Unknown fields in the file are
 refused, so a misspelt one is never dropped.
 
+`"brightness": 60` at the top level sets the deck's brightness; without it the deck keeps its own.
+
 Hotkeys need write access to `/dev/uinput`. They send key positions, so letters follow a US layout.
 
 Closing the window hides it in the tray when the desktop has one; otherwise it quits.
@@ -42,18 +59,25 @@ Closing the window hides it in the tray when the desktop has one; otherwise it q
 
 The deck can be unplugged and plugged back in at any time, or be missing at start.
 
+**Move** in the form makes the key trade places with the next one you click, and **Clear** empties it.
+Clicking another key saves what you typed; **Close** drops it.
+
+**Settings** has the brightness, start at login, the config folder, and the version. The tray menu
+opens it too.
+
 **Edit profile** in the window renames the profile showing, adds a new one after it, or deletes it.
 Keys that switch to a renamed profile follow. A profile that keys elsewhere switch to can't be
-deleted until those keys are changed.
+deleted until those keys are changed. It also lists all profiles, to pick one.
 
 The keys grow and shrink with the window.
 
 ## Plugins
 
-Some plugins come with the app: clock, date, timer, counter, mute, volume, media keys, processor,
-memory and Discord. The list beside the keys searches them. **Install** adds one and **Remove** takes it away. Or
+Some plugins come with the app: clock, date, timer, stopwatch, counter, mute, volume, microphone,
+media keys, lock screen, processor, temperature, memory, disk, network, battery and Discord. The list beside the keys searches them. **Install** adds one and **Remove** takes it away. Or
 click a key and press **Use** next to a plugin, which installs it too if need be. The sound plugins
-need `wpctl` (WirePlumber); the media keys need `busctl` and a player that supports MPRIS.
+need `wpctl` (WirePlumber); the media keys and lock screen need `busctl`, and the media keys a player
+that supports MPRIS.
 
 Each has an icon that follows its state. An icon you set on the key wins. `glyphs.blood` has them all;
 any key or plugin can use one by name, such as `blooddeck:mic-off`.
@@ -144,18 +168,19 @@ touch your deck, your config or a running copy. They need GNOME's `mutter` with 
 of them; `BLOODDECK_E2E_KEEP=1` keeps the files each run made.
 
 `BLOODDECK_DEVICE=/dev/hidrawN` makes the app use that device and no other. The tests name a
-pseudo-terminal there.
+pseudo-terminal there, and the model in `BLOODDECK_PRODUCT`, such as `006c`.
 
 ## Files
 
 | File | Role |
 |---|---|
-| `protocol.blood`, `hid.blood` | MK.2 wire format; Linux hidraw access |
+| `devices.blood` | Every known deck, one row each |
+| `protocol.blood`, `hid.blood` | Wire formats; Linux hidraw access |
 | `config.blood`, `state.blood` | Config file; app state, no input or output |
 | `window.blood` | The app: window, key actions, plugin host |
 | `editor.blood`, `command.blood` | The form that edits a key; splitting command lines |
 | `profiles.blood` | The form that adds, renames and deletes profiles |
-| `render.blood`, `art.blood` | Key pictures; the drop picture and JPEG |
+| `render.blood`, `art.blood` | Key pictures; the drop picture, turning and encoding |
 | `browse.blood`, `colors.blood` | What the icon browser lists; key colours |
 | `icons.blood`, `glyphs.blood` | Finding, loading and fitting icons; the app's own icons |
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
@@ -165,12 +190,14 @@ pseudo-terminal there.
 | `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
 | `titlebar.blood` | Uses X11 on GNOME, which then draws the title bar |
 | `main.blood`, `autostart.blood` | Command line; start at login |
+| `sandbox.blood`, `about.blood` | Reaching outside a Flatpak; version and links |
+| `packaging/` | Flatpak, desktop entry, app icon, udev rules |
 | `e2e/` | End-to-end tests |
 
 ## Licence
 
 GPL-3.0-or-later, see `LICENSE.md`. Informed by [OpenDeck](https://github.com/nekename/OpenDeck)
-(GPL-3.0-or-later). `protocol.blood` is derived from
+(GPL-3.0-or-later). `protocol.blood` and `devices.blood` are derived from
 [elgato-streamdeck](https://github.com/OpenActionAPI/rust-elgato-streamdeck) (MPL-2.0).
 
 Not affiliated with Elgato.

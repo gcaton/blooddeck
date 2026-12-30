@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.gcaton.blooddeck</id>
+  <name>blooddeck</name>
+  <summary>Set up the keys of a Stream Deck</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.gcaton">
+    <name>gcaton</name>
+  </developer>
+  <description>
+    <p>
+      blooddeck runs a Stream Deck: click a key in the window, give it a label, an icon and a colour,
+      and pick what it does.
+    </p>
+    <ul>
+      <li>Keys start programs, type key combinations or switch to another profile</li>
+      <li>Plugins for the clock, timers, volume, microphone, media players, Discord and the state of the computer</li>
+      <li>Write your own plugins in any language</li>
+      <li>One readable config file</li>
+    </ul>
+    <p>
+      Your computer has to let you use the deck, which takes a udev rule that a Flatpak can't install.
+      The project's page has it. Only the Stream Deck MK.2 has been tried on real hardware so far.
+    </p>
+    <p>Not affiliated with Elgato.</p>
+  </description>
+  <launchable type="desktop-id">io.github.gcaton.blooddeck.desktop</launchable>
+  <url type="homepage">https://github.com/gcaton/blooddeck</url>
+  <url type="bugtracker">https://github.com/gcaton/blooddeck/issues</url>
+  <url type="vcs-browser">https://github.com/gcaton/blooddeck</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The deck's keys, and the plugins to give them</caption>
+      <image>https://raw.githubusercontent.com/gcaton/blooddeck/v0.1.0/packaging/screenshot.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#f3c9c9</color>
+    <color type="primary" scheme_preference="dark">#4a1515</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-30">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

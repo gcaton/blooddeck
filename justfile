@@ -41,13 +41,17 @@ build-dev:
 run *ARGS: build
     {{bin}} {{ARGS}}
 
+# Build the Flatpak and install it for this user, see packaging/README.md
+flatpak:
+    flatpak-builder --user --install --force-clean --state-dir={{cache_directory()}}/blooddeck-flatpak/state {{cache_directory()}}/blooddeck-flatpak/build packaging/io.github.gcaton.blooddeck.yml
+
 # Show the connected deck and its firmware
 info: (run "info")
 
 # Set brightness, 0 to 100
 brightness PERCENT: (run "brightness" PERCENT)
 
-# Draw the drop picture on KEY, 0 to 14
+# Draw the drop picture on KEY, counted from 0
 draw KEY: (run "draw" KEY)
 
 # Draw every key, then light each one while it is pressed

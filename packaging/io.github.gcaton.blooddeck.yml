@@ -1,0 +1,103 @@
+# Build and install for yourself: just flatpak
+id: io.github.gcaton.blooddeck
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.llvm20
+command: blooddeck-window
+
+finish-args:
+  # The window. Always X11, because the app can't draw a title bar on Wayland, see titlebar.blood.
+  - --share=ipc
+  - --socket=x11
+  - --unset-env=WAYLAND_DISPLAY
+  # The deck (hidraw), the virtual keyboard (uinput) and the graphics card.
+  - --device=all
+  # The tray icon.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Keys start the user's programs, and plugins run wpctl and busctl. All of that is outside.
+  - --talk-name=org.freedesktop.Flatpak
+  # Icons of installed apps.
+  - --filesystem=host-os:ro
+  - --filesystem=/var/lib/flatpak/exports/share:ro
+  - --filesystem=xdg-data/flatpak/exports/share:ro
+  - --filesystem=xdg-data/applications:ro
+  - --filesystem=xdg-data/icons:ro
+  # The Discord plugin: Discord's local socket, and signing in at discord.com.
+  - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord
+  - --share=network
+
+modules:
+  - name: wgpu-native
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 lib/libwgpu_native.so -t /app/lib
+      - install -Dm644 include/webgpu/*.h -t /app/include/webgpu
+      # Blood trusts headers in the folder beside its compiler's.
+      - install -Dm755 clang -t /app/bin
+    cleanup:
+      - /include
+      - /bin/clang
+    sources:
+      - type: file
+        path: clang
+      # Flathub prefers this built from source.
+      - type: archive
+        only-arches: [x86_64]
+        strip-components: 0
+        url: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+        sha256: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+      - type: archive
+        only-arches: [aarch64]
+        strip-components: 0
+        url: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-aarch64-release.zip
+        sha256: 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
+
+  # The compiler. Not in the project's folder, whose every .blood file it would read.
+  - name: blood
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/blood && cp -r . /app/blood
+    cleanup: ['*']
+    build-options:
+      strip: false
+      no-debuginfo: true
+    sources:
+      - type: archive
+        only-arches: [x86_64]
+        strip-components: 0
+        url: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+        sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+      - type: archive
+        only-arches: [aarch64]
+        strip-components: 0
+        url: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-arm64.tar.gz
+        sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+
+  - name: blooddeck
+    buildsystem: simple
+    build-options:
+      # Lets Blood fetch its packages, which it checks against package.lock. Flathub builds have no
+      # network, see packaging/README.md.
+      build-args: [--share=network]
+      append-path: /usr/lib/sdk/llvm20/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
+      env:
+        BLOOD_CC: /app/bin/clang
+        BLOOD_PKG_CACHE: /tmp/blood-packages
+    build-commands:
+      # In one command, because the next one gets a new /tmp. Blood wants its cache outside the project.
+      - /app/blood/blood pkg fetch &&
+        /app/blood/blood --db /tmp/blood-store --frozen build blooddeck.window.main -o blooddeck-window
+      - install -Dm755 blooddeck-window -t /app/bin
+      - install -Dm644 packaging/$FLATPAK_ID.desktop -t /app/share/applications
+      - install -Dm644 packaging/$FLATPAK_ID.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 packaging/$FLATPAK_ID.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 LICENSE.md -t /app/share/licenses/$FLATPAK_ID
+    sources:
+      # For Flathub, replace this with a git source: the public repository, a tag and its commit.
+      - type: dir
+        path: ..
+        skip: [.git, .blood, blooddeck, blooddeck-window, blooddeck-counter]

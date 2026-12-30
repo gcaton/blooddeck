@@ -1,9 +1,20 @@
 """Settings and about: brightness, start at login, links, and what the app says about itself."""
+import pathlib
+import re
 import time
 
 from harness import Session, Window, until
 
+def versions():
+    """The version in each place that has one."""
+    top = pathlib.Path(__file__).parent.parent
+    places = {"package.blood": r'version: "([^"]+)"', "about.blood": r'VERSION: str = "([^"]+)"',
+              "packaging/io.github.gcaton.blooddeck.metainfo.xml": r'<release version="([^"]+)"'}
+    return {place: re.search(pattern, (top / place).read_text())[1] for place, pattern in places.items()}
+
+
 with Session() as s:
+    s.check("every file has the same version", len(set(versions().values())) == 1, versions())
     # Stands in for the real one, which would open a browser.
     tools, opened = s.folder / "tools", s.folder / "opened"
     tools.mkdir()

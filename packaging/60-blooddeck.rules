@@ -1,0 +1,4 @@
+# Lets whoever sits at the computer use Elgato's decks, and type hotkeys through a virtual keyboard.
+# sudo cp 60-blooddeck.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess", OPTIONS+="static_node=uinput"

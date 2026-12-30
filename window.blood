@@ -344,7 +344,7 @@ fn draw_browser(s: blooddeck.state.State, mut v: ui.View<Msg>) {
                 }
             }
         }
-        draw_caption(mut v, "own-tip", "To add pictures, put them in ~/.config/blooddeck/icons.")
+        draw_caption(mut v, "own-tip", "To add pictures, put them in a folder called icons in the config folder, which Settings opens.")
     }
 }
 
