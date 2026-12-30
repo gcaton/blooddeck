@@ -211,7 +211,7 @@ fn look(settings: std.json.Value, name: str, move plain: Face, move r: blooddeck
     let style = text(settings, "style")
     if !name.is_empty() { r.name = name.clone() }
     if style.is_empty() || style == "icon" {
-        let label = if name.is_empty() { plain.label.clone() } else { "$name ${plain.label}" }
+        let label = blooddeck.meters.under_icon(name, plain.label)
         return Face { label: move label, icon: plain.icon.clone(), reading: .Some(move r) }
     }
     let .Some(drawn) = blooddeck.meters.draw(style, r, text(settings, "color")) else { return plain }
@@ -375,23 +375,22 @@ fn Plugin.face(mut p: Plugin, i: u64, now: u64) -> Face needs { std.sys.Process,
         p.keys[i].failure_until = 0
     }
     if blooddeck.measuring.measures(name) {
-        let source = blooddeck.measuring.source(settings)
+        let source = blooddeck.measuring.source(name, settings)
         let at: Option<u64> = .None
         for m in 0..p.meters.len() {
             if p.meters[m].source == source { at = .Some(m) }
         }
         if at.is_none() {
             // Those no key asks for any more go when a new one comes.
-            let used = [blooddeck.measuring.source(k.settings) for k in p.keys]
+            let used = [blooddeck.measuring.source(name, k.settings) for k in p.keys]
             p.meters.retain { m => used.contains(m.source) }
             p.meters.push(blooddeck.measuring.Meter.new(name, settings))
         }
         let index = at ?? p.meters.len() - 1
         p.meters[index].update(settings, now)
         let reading = p.meters[index].display(settings)
-        let label = if reading.alert { "! ${p.meters[index].label}" } else { p.meters[index].label.clone() }
-        let heading = if name == "network" && text(settings, "shows") == "both" { "" } else { own.clone() }
-        return look(settings, heading, usual(name, label), move reading)
+        let label = p.meters[index].caption(reading)
+        return look(settings, own, usual(name, label), move reading)
     }
     match name {
         "keylight" => {

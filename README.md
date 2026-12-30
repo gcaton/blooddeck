@@ -279,16 +279,26 @@ The editor previews each look with the current reading. Depending on the key, yo
 Fill, Blood, Blocks, Ring, Gauge, Number, Chart, Bars or Icon. Processor also offers **Cores**,
 temperature has **Tube** and Battery has **Cell**.
 
-For all but Icon and Number, **Colour of the amount** changes the meter independently of the
-[key background](#key-colours-and-themes). Choose a fixed colour, **Match text** or **Automatic**
-to follow the reading. Your own icon replaces the built-in one on the Icon look.
+**Colour of the amount** changes the meter independently of the [key background](#key-colours-and-themes).
+Choose a fixed colour, **Match text** or **Automatic** to follow the reading. Icon and Number usually
+have no meter. Your own icon replaces the built-in one on the Icon look.
+
+**Network** shows rates in bytes per second (`MB/s`) or bits per second (`Mb/s`). Pick an adapter
+or leave **All** to combine them. **Both** puts download on top and upload underneath, at the same
+size. **Rate colour → By direction** keeps download blue and upload orange at any speed. A fixed
+colour or **Match text** applies to both. The arrows still show the direction, even on **Number**.
+
+**Fill** gives each direction its own horizontal meter when showing both. A dot means there's
+traffic below 1% of the scale. **Chart** and **Bars** show each direction's last 12 readings,
+newest on the right. Both rows use the same scale, set by the highest visible rate in those
+12 readings, with a minimum of 100 kB/s (800 kb/s). The editor shows the current scale.
 
 **Processor heat** and **Drive heat** start with different sensors. Both let you choose from the
 temperature sensors Linux reports, including individual cores, SSDs, memory, graphics and the
 mainboard where available. Linux names some sensors only by number.
 
 Graphics supports AMD and Intel, and Nvidia with `nvidia-smi`. Only Intel has been tried on real hardware.
-A missing adapter or sensor is shown as missing. The network **All** choice combines adapters. The
+A missing adapter or sensor is shown as missing. The
 `warn` setting uses percent for CPU, memory and graphics, decimal GB free for disk, and rpm for fans.
 Zero keeps the usual colour behaviour.
 

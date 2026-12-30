@@ -7,6 +7,32 @@ test "volume labels" {
     assert volume_label("") == "No sound"
 }
 
+test "network previews show the same rates as the deck, including a shared label" {
+    provide { std.sys.Host } {
+        for shows in ["both", "up", ""] {
+            for style in ["fill", "number", "chart", "bars", "icon"] {
+                let s = std.json.Value.parse("{\"shows\":\"$shows\",\"style\":\"$style\"}")?
+                let r = blooddeck.measuring.rates([(20000000, 6000000), (40000000, 153000)], s)
+                let f = look(s, "Wired", usual("network", r.value), r.clone())
+                let wire = blooddeck.plugins.encode(blooddeck.plugins.set_reading(1, r))
+                let saved = std.json.decode<blooddeck.plugins.Message>(wire)?
+                assert saved.reading == .Some(r.clone())
+                let preview = blooddeck.catalog.drawing("network", style, s, saved.reading, "Wired")
+                let _ = blooddeck.icons.picture("x", preview, "#ffffff")?
+                if style == "icon" {
+                    assert f.icon == "blooddeck:network"
+                    if shows == "both" { assert f.label == "Wired\nDown 40 MB/s\nUp 153 kB/s" }
+                } else {
+                    assert f.icon == preview && blooddeck.plugins.encode(blooddeck.plugins.set_icon(1, f.icon)).len() < 65536
+                    if style == "fill" && shows != "both" {
+                        assert f.icon.contains(if shows == "up" { "#ffb03b" } else { "#8fc1e3" })
+                    }
+                }
+            }
+        }
+    }
+}
+
 test "times" {
     assert countdown(299) == "4:59"
     assert countdown(61) == "1:01"

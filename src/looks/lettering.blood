@@ -79,7 +79,7 @@ fn outline(letter: u32, weight: Weight) -> (str, f64) {
     }
 }
 
-fn width(text: str, size: f64, weight: Weight) -> f64 {
+pub fn width(text: str, size: f64, weight: Weight) -> f64 {
     let wide: f64 = 0.0
     for c in text.chars() {
         wide += outline(c, weight).1

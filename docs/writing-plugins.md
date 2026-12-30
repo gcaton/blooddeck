@@ -89,6 +89,10 @@ initial list. An unrelated plugin connecting doesn't cause another `appear`. Onl
 that received `key_down` gets the matching release. If its view changes during a hold, the default
 protocol sends `key_up` before the new list. The physical release won't go to the replacement key.
 
+Under an icon, a label can have two or three lines. Separate them with `\n` in JSON, as in
+`"label":"Down 40 MB/s\nUp 153 kB/s"`. All lines shrink together to fit the longest one.
+An SVG that fills the key still hides the label.
+
 A key's `settings` in the config can be any JSON object. For example, a counter might use this key.
 
 ```json
@@ -168,7 +172,11 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   the saved action or the target ID.
 - `set_reading` supplies preview data to the editor. For example,
   `{"event":"set_reading","key":2,"context":19,"reading":{"name":"Desk","value":"40%","percent":40}}`.
-  Optional `detail` holds status text. The fields of `Reading` are in `src/looks/meters.blood`.
+  Optional `detail` holds status text. The Network plugin uses it to explain the current scale.
+  For a single direction, `accent` selects the automatic meter colour. A user's colour choice
+  takes precedence. When showing both directions, `rates` contains download followed by upload. Each has an `amount`,
+  a `unit` such as `kB` and a `history` of percentages on the shared scale, newest last.
+  The fields of `Reading` are in `src/looks/meters.blood`.
 - Multi-action keys use `invoke` and `complete` internally. A step can refer to a hidden key.
   Use the supplied `settings` instead of looking up the visible key at that position. Send
   `{"event":"complete","ticket":17}` after finishing ticket 17, or include a non-empty `label` with

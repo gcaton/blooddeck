@@ -1,6 +1,9 @@
 """Plugins that show an amount, their options, and the example in Python."""
+import io
 import pathlib
 import time
+
+from PIL import Image
 
 from harness import Session, Window, until
 
@@ -48,3 +51,40 @@ with Session() as s:
     time.sleep(0.4)
     w.shot("temperature.png")
     s.check("little work while idle", (busy := app.ticks(4)) < 60, f"{busy} ticks in 4 s")
+
+    net = NAMES.index("network")
+    w.click_key(net)
+    w.pick("side/form/option0", 2)
+    s.check("both network directions on one key", until(lambda: s.entry(net)["settings"].get("shows") == "both"))
+    w.shot("network.png")
+
+    def network_image():
+        # The MK.2 receives its pictures upside down.
+        return Image.open(io.BytesIO(deck.images[net])).convert("RGB").transpose(Image.Transpose.ROTATE_180)
+
+    def directions():
+        # Only sample the arrows. Their colours don't depend on traffic on the test machine.
+        picture = network_image()
+        down, up = picture.getpixel((9, 15)), picture.getpixel((9, 51))
+        return down[2] > down[0] + 40 and up[0] > up[2] + 80
+
+    adapters = any(":" in line and line.partition(":")[0].strip() != "lo" for line in pathlib.Path("/proc/net/dev").read_text().splitlines())
+    if adapters:
+        s.check("blue download and orange upload", until(directions))
+    w.look(1)
+    w.click_on("side/form/option4/swatches/color4")
+    s.check("Number lets you recolour both arrows", until(lambda: s.entry(net)["settings"].get("color") == "green"))
+    w.click_on("side/form/option4/head/auto")
+    if adapters:
+        s.check("By direction restores both colours", until(directions))
+    w.look(4)
+    w.click_on("side/form/icons/row0/icon0")
+    if adapters:
+        def two_rates():
+            picture = network_image()
+            return all(sum(min(picture.getpixel((x, y))) > 150 for x in range(72) for y in band) > 30
+                       for band in (range(33, 45), range(51, 63)))
+
+        s.check("both rates fit below a custom icon", until(two_rates))
+    s.check("the network icon can still be changed", s.entry(net).get("icon") == "blooddeck:folder")
+    w.shot("network-icon.png")

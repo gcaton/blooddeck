@@ -325,7 +325,10 @@ pub fn Editor.matters(e: Editor, option: u64) -> bool {
     }
     if e.grouped() && (s.name == "brightness" || s.name == "kelvin") { return false }
     if e.plugin == "audio-device" && s.name == "other" && (e.picked("device") == "\"\"" || e.picked("device") == "\"@inputs\"") { return false }
-    if s.name == "color" && (e.picked("style") == "\"icon\"" || e.picked("style") == "\"number\"") { return false }
+    if s.name == "color" {
+        let arrows = e.plugin == "network" && e.picked("shows") == "\"both\""
+        if e.picked("style") == "\"icon\"" || (e.picked("style") == "\"number\"" && !arrows) { return false }
+    }
     s.over.is_empty() || s.among.contains(e.picked(s.over))
 }
 

@@ -6,6 +6,8 @@ const SECOND: u64 = 1000000000
 const PAUSE: u64 = 1500000000
 /// After this long without one, the old ones say little.
 const STALE: u64 = 10000000000
+/// Minimum full scale in bytes per second, so a few stray packets don't look like a busy link.
+priv const QUIET: u64 = 100000
 
 /// The sensor setting that means the first drive that has one.
 const DRIVE: str = "drive"
@@ -23,6 +25,8 @@ pub struct Meter {
     adapters: Vec<str> = []
     /// The last amounts as they were measured.
     raw: Vec<u64> = []
+    /// Paired bytes per second, before a key chooses directions or units.
+    priv traffic: Vec<(u64, u64)> = []
     /// Counters when last read: busy and total time of each processor, or bytes, or idle time.
     before: Vec<(u64, u64)> = []
 }
@@ -40,12 +44,13 @@ pub fn text(settings: std.json.Value, name: str) -> str {
 }
 
 /// The settings that change what is measured, and not how it looks.
-pub fn source(settings: std.json.Value) -> str {
+pub fn source(plugin: str, settings: std.json.Value) -> str {
+    if plugin == "network" { return text(settings, "sensor") }
     std.text.join([text(settings, "sensor"), text(settings, "shows"), text(settings, "unit")], "\n")
 }
 
 pub fn Meter.new(plugin: str, settings: std.json.Value) -> Meter {
-    Meter { plugin: plugin.clone(), source: source(settings), reading: blooddeck.meters.Reading { name: "", value: "...", percent: 0 }, label: "..." }
+    Meter { plugin: plugin.clone(), source: source(plugin, settings), reading: blooddeck.meters.Reading { name: "", value: "...", percent: 0 }, label: "..." }
 }
 
 /// Measures again, if it is time.
@@ -63,7 +68,7 @@ pub fn Meter.update(mut m: Meter, settings: std.json.Value, now: u64) needs { st
         "temperature" => m.temperature(text(settings, "sensor"), text(settings, "unit"))
         "fan" => m.fan(text(settings, "sensor"))
         "disk" => m.disk(text(settings, "sensor"), text(settings, "shows"))
-        "network" => m.network(text(settings, "sensor"), text(settings, "shows"), text(settings, "unit"), past)
+        "network" => m.network(text(settings, "sensor"), past)
         "battery" => m.battery(text(settings, "sensor"))
         _ => {}
     }
@@ -99,6 +104,7 @@ fn Meter.miss(mut m: Meter, name: str, why: str) {
     m.before = []
     m.adapters = []
     m.raw = []
+    m.traffic = []
     m.label = why.clone()
 }
 
@@ -279,7 +285,7 @@ fn disk_of(printed: str) -> (u64, u64) {
     (words[0], std.num.min(words[1], words[0]))
 }
 
-fn Meter.network(mut m: Meter, wanted: str, shows: str, unit: str, past: u64) needs { std.sys.Fs } {
+fn Meter.network(mut m: Meter, wanted: str, past: u64) needs { std.sys.Fs } {
     let only = [s.id.clone() for s in blooddeck.sensors.adapters() if wanted.is_empty() || s.id == wanted]
     if !wanted.is_empty() && only.is_empty() { return m.miss("Network", "No adapter") }
     let table = std.sys.Fs.read_text("/proc/net/dev") ?? ""
@@ -294,19 +300,10 @@ fn Meter.network(mut m: Meter, wanted: str, shows: str, unit: str, past: u64) ne
     let down = carried(table, only, false)
     let up = carried(table, only, true)
     if m.adapters == seen && !m.before.is_empty() && down >= m.before[0].0 && up >= m.before[0].1 {
-        let ms = std.num.max(past / 1000000, 1)
-        let received = (down - m.before[0].0) * 1000 / ms
-        let sent = (up - m.before[0].1) * 1000 / ms
-        let both = shows == "both"
-        let rate = if both { std.num.max(received, sent) } else if shows == "up" { sent } else { received }
-        let value = if both { "Up ${speed(sent, unit)}" } else { speed(rate, unit) }
-        let name = if both { "Down ${speed(received, unit)}" } else if shows == "up" { "Up" } else { "Down" }
-        let label = if both { "$name $value" } else { "$value/s" }
-        let most: u64 = 100000
-        for x in m.raw {
-            most = std.num.max(most, x)
-        }
-        m.put(name, value, label, rate, std.num.max(most, rate))
+        let received = std.sys.telemetry_mul_div(down - m.before[0].0, SECOND, past)
+        let sent = std.sys.telemetry_mul_div(up - m.before[0].1, SECOND, past)
+        m.traffic.push((received, sent))
+        if m.traffic.len() > blooddeck.meters.HISTORY { m.traffic.drop_front(1) }
     } else {
         m.miss("Network", "Measuring")
         m.reading.value = "..."
@@ -315,12 +312,61 @@ fn Meter.network(mut m: Meter, wanted: str, shows: str, unit: str, past: u64) ne
     m.before = [(down, up)]
 }
 
-fn speed(rate: u64, unit: str) -> str {
-    if unit == "bits" { size(rate * 8, 1000).replace("B", "b") } else { size(rate, 1000) }
+priv fn speed(bytes: u64, bits: bool) -> (u64, str) {
+    let (amount, unit) = scaled(if bits { bytes.saturating_mul(8) } else { bytes }, 1000)
+    (amount, if bits { unit.replace("B", "b") } else { unit.clone() })
 }
 
-/// Thresholds belong to each key, even when two keys share the same measurement.
+priv fn rate(samples: Vec<(u64, u64)>, up: bool, bits: bool, most: u64) -> blooddeck.meters.Rate {
+    let last = samples[samples.len() - 1]
+    let (amount, unit) = speed(if up { last.1 } else { last.0 }, bits)
+    let history = [std.sys.telemetry_mul_div(if up { pair.1 } else { pair.0 }, 100, most) for pair in samples]
+    blooddeck.meters.Rate { amount, unit, history }
+}
+
+/// One scale for all the visible samples, even when the two rates use different units.
+pub fn rates(samples: Vec<(u64, u64)>, settings: std.json.Value) -> blooddeck.meters.Reading {
+    let r = blooddeck.meters.Reading { name: "", value: "...", percent: 0, icon: "network", calm: true }
+    if samples.is_empty() { return r }
+    let shows = text(settings, "shows")
+    let up = shows == "up"
+    let both = shows == "both"
+    let bits = text(settings, "unit") == "bits"
+    let most = QUIET
+    for pair in samples {
+        if !up { most = std.num.max(most, pair.0) }
+        if up || both { most = std.num.max(most, pair.1) }
+    }
+    let (amount, unit) = speed(most, bits)
+    r.detail = if most == QUIET { "Full scale starts at $amount $unit/s." } else { "Full scale follows the recent peak, now $amount $unit/s." }
+    let first = rate(samples, up, bits, most)
+    if both {
+        let second = rate(samples, true, bits, most)
+        r.value = "Down ${first.text()}\nUp ${second.text()}"
+        r.rates = [move first, move second]
+    } else {
+        r.name = if up { "Up" } else { "Down" }
+        r.accent = if up { "orange" } else { "blue" }
+        r.value = first.text()
+        r.percent = first.history[first.history.len() - 1]
+        r.history = move first.history
+    }
+    r
+}
+
+/// Keys on the same adapter can have different units and directions.
+pub fn Meter.caption(m: Meter, reading: blooddeck.meters.Reading) -> str {
+    if !m.traffic.is_empty() { return reading.value.clone() }
+    if reading.alert { "! ${m.label}" } else { m.label.clone() }
+}
+
+/// Units, directions and thresholds belong to each key, even when two keys share a measurement.
 pub fn Meter.display(m: Meter, settings: std.json.Value) -> blooddeck.meters.Reading {
+    if !m.traffic.is_empty() {
+        let r = rates(m.traffic, settings)
+        r.tick = m.reading.tick
+        return r
+    }
     let r = m.reading.clone()
     let limit = if settings.get_view("warn") is .Some(v) { v.as_u64() ?? 0 } else { 0 }
     if limit == 0 || m.raw.is_empty() { return r }
@@ -352,11 +398,16 @@ fn carried(table: str, only: Vec<str>, sent: bool) -> u64 {
 
 /// An amount of bytes in at most three digits. `step` is 1000, or 1024 for memory.
 pub fn size(bytes: u64, step: u64) -> str {
+    let (amount, unit) = scaled(bytes, step)
+    "$amount $unit"
+}
+
+priv fn scaled(bytes: u64, step: u64) -> (u64, str) {
     let left = bytes
     for unit in ["B", "kB", "MB", "GB"] {
-        if left < 1000 { return "$left $unit" }
+        if left < 1000 { return (left, unit.clone()) }
         // Rounded, but only at the end would it be exact.
-        left = (left + step / 2) / step
+        left = left.saturating_add(step / 2) / step
     }
-    "$left TB"
+    (left, "TB")
 }

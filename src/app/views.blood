@@ -477,6 +477,21 @@ fn draw_face(s: blooddeck.state.State, mut v: ui.View<Msg>, label: str, icon: st
     if picture is .Some(id) && id.raw != 0 {
         // Its picture has the key's colour in it, which would hide that the key is down.
         if whole { return v.image_styled("icon", ui.Size.new(side, side), id, v.style(ui.Style { opacity: if held { 0.6 } else { 1.0 } })) }
+        if blooddeck.render.caption(label) is .Some(c) {
+            v.rect("above", ui.Box { h: .Fixed(side * 0.05) })
+            v.image("icon", ui.Size.new(side * c.icon, side * c.icon), id)
+            v.rect("over", ui.Box { h: .Fixed(side * (c.top - c.icon - 0.05)) })
+            let size = side * c.step * 0.76
+            for line in c.lines {
+                size = fitting(mut v, line, blooddeck.fonts.KEY, size, side * 0.89)
+            }
+            for i in 0..c.lines.len() {
+                v.col("line$i", ui.Box { h: .Fixed(side * c.step), align: .Center, justify: .Center }) { mut v =>
+                    write(mut v, "label", c.lines[i], blooddeck.fonts.KEY, size, blooddeck.render.ink_on(color))
+                }
+            }
+            return
+        }
         let size = side * if label.is_empty() { 0.82 } else { 0.486 }
         v.rect("above", ui.Box { h: .Fixed(if label.is_empty() { (side - size) / 2.0 } else { side * 0.12 }) })
         v.image("icon", ui.Size.new(size, size), id)
@@ -759,6 +774,15 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             if leads(e, i) { draw_option(s, mut v, i, width) }
         }
         if looks is .Some(option) { draw_looks(s, mut v, option, width) }
+        if e.plugin == "network" && looks.is_some() {
+            let style = e.picked("style")
+            if e.picked("shows") == "\"both\"" && e.picked("color") == "\"levels\"" && style != "\"icon\"" {
+                draw_tip(mut v, "directions", "Blue shows download. Orange shows upload.")
+            }
+            if style != "\"icon\"" && style != "\"number\"" && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
+                draw_tip(mut v, "scale", r.detail)
+            }
+        }
         if e.has_icon() { draw_icons(s, mut v, width) }
         if e.has_label {
             v.col("name", group()) { mut v =>

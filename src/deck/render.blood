@@ -50,12 +50,32 @@ pub struct Paint {
     color: str
 }
 
-struct Tile {
-    label: str
+priv struct Tile {
+    lines: Vec<str>
     paint: Paint
     pt: f32
-    left: f32
+    left: Vec<f32>
     top: f32
+    step: f32
+}
+
+/// Leave space for two readings under an icon, and optionally a shared heading.
+/// The window and the deck use the same positions, in fractions of a key.
+pub struct Caption {
+    pub lines: Vec<str>
+    pub icon: f32
+    pub top: f32
+    pub step: f32
+}
+
+pub fn caption(label: str) -> Option<Caption> {
+    if !label.contains("\n") { return .None }
+    let lines = label.split("\n")
+    match lines.len() {
+        2 => .Some(Caption { lines, icon: 0.36, top: 0.43, step: 0.25 })
+        3 => .Some(Caption { lines, icon: 0.26, top: 0.31, step: 0.21 })
+        _ => .None
+    }
 }
 
 pub struct Renderer {
@@ -101,16 +121,20 @@ fn badge(side: u32, label: str, icon: blooddeck.icons.Icon) -> Badge fails { ima
     let grow = side.to_f32() / BASE
     let usual = if label.is_empty() { blooddeck.icons.LARGE } else { blooddeck.icons.SMALL }
     let size = (usual.to_f32() * grow).to_u32()
+    let above = ICON_TOP * grow
+    if caption(label) is .Some(c) {
+        size = (c.icon * side.to_f32()).to_u32()
+        above = side.to_f32() * 0.05
+    }
     let left = (side - size) / 2
-    let top = if label.is_empty() { left } else { (ICON_TOP * grow).to_u32() }
+    let top = if label.is_empty() { left } else { above.to_u32() }
     let picture = if size == blooddeck.icons.LARGE { icon.large.clone() } else if size == blooddeck.icons.SMALL { icon.small.clone() } else { image.resample(icon.window, size, size, .Lanczos)? }
     Badge { picture, left, top }
 }
 
 /// The key picture with an icon, above the label if there is one.
 pub fn Renderer.icon_pixels(mut r: Renderer, label: str, paint: Paint, icon: blooddeck.icons.Icon) -> Vec<u8> needs { ui.WindowHost } fails { image.Error } {
-    let grow = r.side.to_f32() / BASE
-    let bytes = r.pixels_at(if icon.whole { "" } else { label }, paint, SMALL_TEXT_PT * grow, SMALL_TEXT_TOP * grow)
+    let bytes = r.caption_pixels(if icon.whole { "" } else { label }, paint)
     let b = badge(r.side, label, icon)?
     blooddeck.icons.paint(mut bytes, r.side, b.picture, b.left, b.top)
     bytes
@@ -133,8 +157,7 @@ pub fn Renderer.foreground(mut r: Renderer, label: str, icons: Vec<blooddeck.ico
     // Light ink on a black ground gives the antialiasing mask for the
     // label. Apply the key's real ink to that mask.
     let black = Paint { look: .Idle, color: "#000000" }
-    let grow = r.side.to_f32() / BASE
-    let pixels = if index.is_some() { r.pixels_at(label, black, SMALL_TEXT_PT * grow, SMALL_TEXT_TOP * grow) } else { r.pixels(label, black) }
+    let pixels = if index.is_some() { r.caption_pixels(label, black) } else { r.pixels(label, black) }
     for i in 0..pixels.len() / 4 {
         pixels[i * 4 + 3] = std.num.min(255, (pixels[i * 4].to_u32() * 255 + 122) / 245).to_u8()
         pixels[i * 4] = if dark { 24 } else { 245 }
@@ -155,12 +178,20 @@ pub fn Foreground.over(f: Foreground, side: u32, background: Vec<u8>) -> Vec<u8>
 /// The key picture with just a label.
 pub fn Renderer.pixels(mut r: Renderer, label: str, paint: Paint) -> Vec<u8> needs { ui.WindowHost } {
     let pt = TEXT_PT * r.side.to_f32() / BASE
-    r.pixels_at(label, paint, pt, (r.side.to_f32() - pt * 1.3) / 2.0)
+    r.pixels_at([label.clone()], paint, pt, (r.side.to_f32() - pt * 1.3) / 2.0, 0.0)
 }
 
-/// Upright RGBA pixels with the label's line at `top`. Long labels shrink to fit.
-fn Renderer.pixels_at(mut r: Renderer, label: str, paint: Paint, size: f32, top: f32) -> Vec<u8> needs { ui.WindowHost } {
-    if label.is_empty() {
+priv fn Renderer.caption_pixels(mut r: Renderer, label: str, paint: Paint) -> Vec<u8> needs { ui.WindowHost } {
+    let side = r.side.to_f32()
+    if caption(label) is .Some(c) {
+        return r.pixels_at(c.lines.clone(), paint, side * c.step * 0.76, side * c.top, side * c.step)
+    }
+    r.pixels_at([label.clone()], paint, SMALL_TEXT_PT * side / BASE, SMALL_TEXT_TOP * side / BASE, 0.0)
+}
+
+/// Upright RGBA pixels. All lines shrink together to fit the widest one.
+priv fn Renderer.pixels_at(mut r: Renderer, move lines: Vec<str>, paint: Paint, size: f32, top: f32, step: f32) -> Vec<u8> needs { ui.WindowHost } {
+    if lines.len() == 1 && lines[0].is_empty() {
         let c = shade(paint.look, paint.color)
         let pixels = Vec.filled(r.side.to_u64() * r.side.to_u64() * 4, 255u8)
         for i in 0..pixels.len() / 4 {
@@ -172,13 +203,15 @@ fn Renderer.pixels_at(mut r: Renderer, label: str, paint: Paint, size: f32, top:
     }
     let side = r.side.to_f32()
     let widest = MAX_TEXT_WIDTH * side / BASE
-    let pt = size
-    let width = r.window.measure_text(label, pt, blooddeck.fonts.KEY, "")
-    if width > widest {
-        pt = pt * widest / width
-        width = r.window.measure_text(label, pt, blooddeck.fonts.KEY, "")
+    let widths = [r.window.measure_text(line, size, blooddeck.fonts.KEY, "") for line in lines]
+    let width = widest
+    for w in widths {
+        width = std.num.max(width, w)
     }
-    let tile = Tile { label: label.clone(), paint: Paint { look: paint.look, color: paint.color.clone() }, pt, left: (side - width) / 2.0, top: top + (size - pt) * 0.65 }
+    let pt = size * widest / width
+    if width > widest { widths = [r.window.measure_text(line, pt, blooddeck.fonts.KEY, "") for line in lines] }
+    let left = [(side - w) / 2.0 for w in widths]
+    let tile = Tile { lines, paint: Paint { look: paint.look, color: paint.color.clone() }, pt, left, top: top + (size - pt) * 0.65, step }
     let scene = ui.Scene.open<()>(16, side, side)
     scene.prefer(.Instant)
     let kind = scene.step_with(tile, mut r.window, ui.OutlineText { advance: 8.5 }, draw)
@@ -197,12 +230,12 @@ fn Renderer.pixels_at(mut r: Renderer, label: str, paint: Paint, size: f32, top:
 }
 
 fn draw(t: Tile, mut v: ui.View<()>) {
-    let back = v.style(ui.Style {
-        bg: .Some(face(t.paint.look, t.paint.color))
-        pad: ui.Insets { left: t.left, top: t.top, right: 0.0, bottom: 0.0, specified: true }
-    })
+    let back = v.style(ui.Style { bg: .Some(face(t.paint.look, t.paint.color)) })
     let text = v.style(ui.Style { color: .Some(ink_on(t.paint.color)), font: ui.Font { size_pt: t.pt, face: blooddeck.fonts.KEY } })
-    v.col("tile", ui.Box { h: .Fill, style: back }) { mut v =>
-        if !t.label.is_empty() { v.text("label", t.label, text) }
+    v.stack("tile", ui.Box { h: .Fill, style: back }) { mut v =>
+        for i in 0..t.lines.len() {
+            let pad = ui.Insets { left: t.left[i], top: t.top + t.step * i.to_f32(), specified: true }
+            v.col("row$i", ui.Box { pad }) { mut v => v.text("label", t.lines[i], text) }
+        }
     }
 }

@@ -11,6 +11,16 @@ const WIDEST: f64 = 90.0
 const FROM_72: str = "scale(1.3889)"
 const BLOOD: str = "#d7263d"
 
+/// One direction of traffic, with the number and unit kept separate for alignment.
+@derive(std.Json, Eq)
+pub struct Rate {
+    pub amount: u64
+    pub unit: str
+    pub history: Vec<u64>
+}
+
+pub fn Rate.text(r: Rate) -> str { "${r.amount} ${r.unit}/s" }
+
 /// Something measured.
 @derive(std.Json, Eq)
 pub struct Reading {
@@ -29,6 +39,10 @@ pub struct Reading {
     @std.Json(omit_empty: true) history: Vec<u64> = []
     /// Its parts on the same scale, such as the cores of a processor.
     @std.Json(omit_empty: true) parts: Vec<u64> = []
+    /// Download and upload together, newest sample last in each row.
+    @std.Json(omit_empty: true) pub rates: Vec<Rate> = []
+    /// A fixed automatic colour when the amount alone says nothing about severity.
+    @std.Json(omit_empty: true) pub accent: str = ""
     /// Whether little is worse than much, as with a battery.
     scarce: bool = false
     /// Whether no amount is bad, as with the volume.
@@ -75,12 +89,13 @@ pub const COLORS: [(str, str); 9] = [
 /// The picture for a look, or `.None` if there is no such look.
 pub fn draw(look: str, r: Reading, picked: str) -> Option<str> {
     let color = if picked.is_empty() { "levels" } else { picked.clone() }
+    if r.rates.len() == 2 && look != "icon" { return traffic(look, r, color) }
     let inside = match look {
-        "icon" => "<g transform='translate(26 12) scale(2)' stroke-width='1.7'>${blooddeck.glyphs.shapes(r.icon)}</g>${label(r.value, 50.0, 83.0, 19.0)}"
+        "icon" => icon_preview(r)
         "fill" => "${fill(r, r.tone(color))}${label(r.name, 50.0, 34.0, 17.0)}${value(r.value, 50.0, 70.0, 36.0)}"
         "drop" => drop(r, color)
-        "chart" => "${chart(r, r.tone(color))}${label(r.name, 50.0, 23.0, 16.0)}${value(r.value, 50.0, 53.0, 32.0)}"
-        "bars" => "${bars(r, r.tone(color))}${label(r.name, 50.0, 23.0, 16.0)}${value(r.value, 50.0, 53.0, 32.0)}"
+        "chart" => "${chart(r.history, r.tone(color), 97.0, 36.0)}${label(r.name, 50.0, 23.0, 16.0)}${value(r.value, 50.0, 53.0, 32.0)}"
+        "bars" => "${bars(r.history, r.tone(color), 93.0, 32.0)}${label(r.name, 50.0, 23.0, 16.0)}${value(r.value, 50.0, 53.0, 32.0)}"
         "ring" => ring(r, r.tone(color))
         "dial" => gauge(r, r.tone(color))
         "blocks" => blocks(r, r.tone(color))
@@ -101,12 +116,16 @@ struct Tone {
     deep: str
 }
 
+priv const BLUE: Tone = Tone { ink: "#8fc1e3", deep: "#2b5876" }
+priv const ORANGE: Tone = Tone { ink: "#ffb03b", deep: "#8a5300" }
+
 /// The one for an amount, or the one that was picked.
 fn Reading.tone(r: Reading, color: str) -> Tone { r.tone_at(color, r.percent) }
 
 fn Reading.tone_at(r: Reading, color: str, percent: u64) -> Tone {
     if r.alert { return level(100) }
     if fixed(color) is .Some(t) { return t.clone() }
+    if !r.accent.is_empty() && fixed(r.accent) is .Some(t) { return t.clone() }
     level(if r.calm { 0 } else if r.scarce { 100 - std.num.min(percent, 100) } else { percent })
 }
 
@@ -114,11 +133,11 @@ fn fixed(color: str) -> Option<Tone> {
     match color {
         "plain" => .Some(Tone { ink: "currentColor", deep: "currentColor" })
         "red" => .Some(level(100))
-        "orange" => .Some(level(75))
+        "orange" => .Some(ORANGE)
         "yellow" => .Some(Tone { ink: "#ffe059", deep: "#75620e" })
         "green" => .Some(Tone { ink: "#63e491", deep: "#186638" })
         "teal" => .Some(Tone { ink: "#53ddd6", deep: "#126266" })
-        "blue" => .Some(level(0))
+        "blue" => .Some(BLUE)
         "purple" => .Some(Tone { ink: "#c79dff", deep: "#653794" })
         _ => .None
     }
@@ -139,7 +158,7 @@ pub fn swatches(background: str) -> [(str, str); 8] {
 
 /// Blue while all is well, then amber, then red.
 fn level(bad: u64) -> Tone {
-    if bad >= 90 { Tone { ink: "#ff6b70", deep: "#a3182d" } } else if bad >= 75 { Tone { ink: "#ffb03b", deep: "#8a5300" } } else { Tone { ink: "#8fc1e3", deep: "#2b5876" } }
+    if bad >= 90 { Tone { ink: "#ff6b70", deep: "#a3182d" } } else if bad >= 75 { ORANGE } else { BLUE }
 }
 
 /// A large area in the deep colour. The colour of text needs to let the text show.
@@ -198,35 +217,97 @@ fn drop(r: Reading, color: str) -> str {
 }
 
 /// Where the last measurements start, so that the newest is always on the right.
-fn Reading.shown(r: Reading) -> (u64, u64) { (r.history.len() - std.num.min(r.history.len(), HISTORY), HISTORY - std.num.min(r.history.len(), HISTORY)) }
+priv fn shown(count: u64) -> (u64, u64) { (count - std.num.min(count, HISTORY), HISTORY - std.num.min(count, HISTORY)) }
 
 /// The last measurements as a line.
-fn chart(r: Reading, t: Tone) -> str {
-    if r.history.len() < 2 { return "" }
+fn chart(history: Vec<u64>, t: Tone, base: f64, height: f64) -> str {
+    if history.len() < 2 { return "" }
     let line = ""
-    let (skip, first) = r.shown()
+    let (skip, first) = shown(history.len())
     let start: f64 = 0.0
-    for i in skip..r.history.len() {
+    for i in skip..history.len() {
         let x = (first + i - skip).to_f64() * 102.0 / (HISTORY - 1).to_f64() - 1.0
         if i == skip { start = x }
-        line.push("${if i == skip { "M" } else { "L" }}${n(x)} ${n(97.0 - share(r.history[i]) * 36.0)}")
+        line.push("${if i == skip { "M" } else { "L" }}${n(x)} ${n(base - share(history[i]) * height)}")
     }
-    "<path ${t.area()} d='${line}V102H${n(start)}z'/><path stroke='${t.line()}' stroke-width='2.5' d='$line'/>"
+    "<path ${t.area()} d='${line}V${n(base + 5.0)}H${n(start)}z'/><path stroke='${t.line()}' stroke-width='2.5' d='$line'/>"
 }
 
 /// The last measurements as columns.
-fn bars(r: Reading, t: Tone) -> str {
+fn bars(history: Vec<u64>, t: Tone, base: f64, height: f64) -> str {
     let out = ""
-    let (skip, first) = r.shown()
+    let (skip, first) = shown(history.len())
     for i in 0..HISTORY {
         let x = 9.0 + i.to_f64() * 7.45
         if i < first {
-            out.push("<path stroke-linecap='butt' stroke-width='5' stroke-opacity='$UNLIT' d='M${n(x)} 93v-1.5'/>")
+            out.push("<path stroke-linecap='butt' stroke-width='5' stroke-opacity='$UNLIT' d='M${n(x)} ${n(base)}v-1.5'/>")
             continue
         }
-        out.push("<path stroke-linecap='butt' stroke='${t.line()}' stroke-width='5' d='M${n(x)} 93V${n(91.5 - share(r.history[skip + i - first]) * 32.0)}'/>")
+        out.push("<path stroke-linecap='butt' stroke='${t.line()}' stroke-width='5' d='M${n(x)} ${n(base)}V${n(base - 1.5 - share(history[skip + i - first]) * height)}'/>")
     }
     out
+}
+
+/// A heading belongs above a pair of readings, alongside a single one.
+pub fn under_icon(name: str, text: str) -> str {
+    if name.is_empty() { return text.clone() }
+    if text.contains("\n") { "$name\n$text" } else { "$name $text" }
+}
+
+priv fn icon_preview(r: Reading) -> str {
+    let glyph = blooddeck.glyphs.shapes(r.icon)
+    let .Some(c) = blooddeck.render.caption(r.value) else {
+        return "<g transform='translate(26 12) scale(2)' stroke-width='1.7'>$glyph</g>${label(r.value, 50.0, 83.0, 19.0)}"
+    }
+    let side = c.icon.to_f64() * 100.0
+    let out = "<g transform='translate(${n(50.0 - side / 2.0)} 5) scale(${n(side / 24.0)})' stroke-width='1.7'>$glyph</g>"
+    let size = c.step.to_f64() * 76.0
+    for line in c.lines {
+        let wide = blooddeck.lettering.width(line, size, .Semibold)
+        if wide > WIDEST { size = size * WIDEST / wide }
+    }
+    for i in 0..c.lines.len() {
+        let y = (c.top.to_f64() + c.step.to_f64() * (i.to_f64() + 0.5)) * 100.0
+        out.push(label(c.lines[i], 50.0, y + size * 0.34, size))
+    }
+    out
+}
+
+/// Each rate gets half the key. A caption, if present, belongs to both.
+priv fn traffic(look: str, r: Reading, color: str) -> Option<str> {
+    let top = if r.name.is_empty() { 0.0 } else { 16.0 }
+    let step = (100.0 - top) / 2.0
+    let out = label(r.name, 50.0, 14.0, 15.0)
+    for i in 0..2u64 {
+        let rate = r.rates[i]
+        let t = fixed(color) ?? if i == 0 { BLUE } else { ORANGE }
+        let bottom = top + step * (i + 1).to_f64()
+        let base = match look {
+            "number" => bottom - step / 2.0 + 8.0
+            "fill" => bottom - 21.0
+            "chart" | "bars" => bottom - step * 0.5
+            _ => return .None
+        }
+        let arrow = if i == 0 { "M13 -15V0M7 -6l6 6 6-6" } else { "M13 0V-15M7 -9l6-6 6 6" }
+        out.push("<path transform='translate(0 ${n(base)})' stroke='${t.line()}' stroke-width='3.2' d='$arrow'/>")
+        out.push(blooddeck.lettering.text("${rate.amount}", 42.0, base, 23.0, 40.0, .Bold))
+        out.push(blooddeck.lettering.text("${rate.unit}/s", 79.0, base, 15.0, 32.0, .Semibold))
+        match look {
+            "fill" => {
+                let y = n(bottom - 10.0)
+                out.push("<path stroke-opacity='$UNLIT' stroke-width='6' d='M10 $y H90'/>")
+                if rate.amount > 0 && !rate.history.is_empty() {
+                    // A dot distinguishes a trickle below one percent from an idle link.
+                    let part = std.num.max(0.01, share(rate.history[rate.history.len() - 1]))
+                    out.push("<path stroke='${t.line()}' stroke-width='6' d='M10 $y H${n(10.0 + part * 80.0)}'/>")
+                }
+            }
+            "chart" => out.push(chart(rate.history, t, bottom - 5.0, step * 0.5 - 10.0))
+            "bars" => out.push(bars(rate.history, t, bottom - 6.0, step * 0.5 - 11.0))
+            _ => {}
+        }
+    }
+    .Some(blooddeck.lettering.wide_sheet(out))
 }
 
 fn ring(r: Reading, t: Tone) -> str {

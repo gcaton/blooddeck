@@ -85,18 +85,66 @@ test "a missing adapter never measures traffic from a remaining one" {
         std.sys.Fs.make_dir_all("/proc/net")?
         std.sys.write_text("/proc/net/dev", "eth0: 1200 3 4 0 0 0 0 0 70\n")?
         let m = Meter.new("network", .Null)
-        m.network("missing0", "", "", SECOND)
+        m.network("missing0", SECOND)
         std.sys.write_text("/proc/net/dev", "eth0: 9200 3 4 0 0 0 0 0 70\n")?
-        m.network("missing0", "", "", SECOND)
+        m.network("missing0", SECOND)
         assert m.label == "No adapter" && m.before.is_empty()
-        m.network("eth0", "both", "", SECOND)
+        m.network("eth0", SECOND)
         std.sys.write_text("/proc/net/dev", "eth0: 10200 3 4 0 0 0 0 0 2070\n")?
-        m.network("eth0", "both", "", SECOND)
-        assert m.label == "Down 1 kB Up 2 kB"
+        m.network("eth0", SECOND)
+        let both = std.json.Value.parse("{\"shows\":\"both\"}")?
+        assert m.display(both).value == "Down 1 kB/s\nUp 2 kB/s"
         std.sys.write_text("/proc/net/dev", "other: 4200 3 4 0 0 0 0 0 70\n")?
-        m.network("eth0", "both", "", SECOND)
-        assert m.label == "No adapter" && m.before.is_empty() && m.reading.history.is_empty()
+        m.network("eth0", SECOND)
+        assert m.label == "No adapter" && m.before.is_empty() && m.display(both).rates.is_empty()
     }
+}
+
+test "network directions share samples, a scale and a time window" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/sys/class/net/eth0/device")?
+        std.sys.Fs.make_dir_all("/proc/net")?
+        let both = std.json.Value.parse("{\"shows\":\"both\",\"sensor\":\"eth0\"}")?
+        let up = std.json.Value.parse("{\"shows\":\"up\",\"sensor\":\"eth0\",\"unit\":\"bits\"}")?
+        let m = Meter.new("network", both)
+        assert m.source == source("network", up) && m.source != source("network", .Null)
+        std.sys.write_text("/proc/net/dev", "eth0: 0 0 0 0 0 0 0 0 0\n")?
+        m.network("eth0", SECOND)
+        assert m.label == "Measuring" && m.display(both).rates.is_empty()
+        std.sys.write_text("/proc/net/dev", "eth0: 80000000 0 0 0 0 0 0 0 20000000\n")?
+        m.network("eth0", 2 * SECOND)
+        std.sys.write_text("/proc/net/dev", "eth0: 85000000 0 0 0 0 0 0 0 30000000\n")?
+        m.network("eth0", 2 * SECOND)
+        let pair = m.display(both)
+        assert pair.rates[0].history == [100, 6] && pair.rates[1].history == [25, 12]
+        assert pair.detail.contains("40 MB/s")
+        let sent = m.display(up)
+        assert sent.name == "Up" && sent.value == "40 Mb/s" && sent.history == [100, 50]
+        assert sent.detail.contains("80 Mb/s")
+        for i in 1..blooddeck.meters.HISTORY {
+            std.sys.write_text("/proc/net/dev", "eth0: ${85000000 + i * 1000000} 0 0 0 0 0 0 0 ${30000000 + i * 500000}\n")?
+            m.network("eth0", SECOND)
+        }
+        let next = m.display(both)
+        assert next.rates[0].history.len() == blooddeck.meters.HISTORY && next.rates[0].history[0] == 50
+        assert next.rates[1].history[0] == 100 && next.detail.contains("5 MB/s")
+        std.sys.write_text("/proc/net/dev", "eth0: 0 0 0 0 0 0 0 0 0\n")?
+        m.network("eth0", SECOND)
+        assert m.label == "Measuring" && m.display(both).rates.is_empty()
+    }
+}
+
+test "network rates show units per second and reserve headroom for quiet links" {
+    let both = std.json.Value.parse("{\"shows\":\"both\"}")?
+    let bits = std.json.Value.parse("{\"shows\":\"both\",\"unit\":\"bits\"}")?
+    let sample: Vec<(u64, u64)> = [(40000000, 153000)]
+    assert rates(sample, both).value == "Down 40 MB/s\nUp 153 kB/s"
+    assert rates(sample, bits).value == "Down 320 Mb/s\nUp 1 Mb/s"
+    let quiet = rates([(0, 0), (10000, 5000)], bits)
+    assert quiet.rates[0].history == [0, 10] && quiet.rates[1].history == [0, 5]
+    assert quiet.detail.contains("800 kb/s")
+    assert rates([(0, 0)], both).value == "Down 0 B/s\nUp 0 B/s"
+    assert rates([], both).rates.is_empty()
 }
 
 test "a drive is never a fallback for the processor" {

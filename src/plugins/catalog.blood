@@ -89,7 +89,14 @@ fn plus(names: [str], extra: str) -> Vec<str> {
 }
 
 /// An amount for a look before the plugin measured one, with a past that goes up and down.
-fn example(plugin: str) -> blooddeck.meters.Reading {
+fn example(plugin: str, settings: std.json.Value) -> blooddeck.meters.Reading {
+    if plugin == "network" {
+        return blooddeck.measuring.rates([
+            (8000000, 3000000), (6000000, 5000000), (11000000, 4000000), (18000000, 2000000)
+            (15000000, 3000000), (13000000, 6000000), (7000000, 9000000), (5000000, 12000000)
+            (10000000, 8000000), (14000000, 5000000), (16000000, 7000000), (12000000, 4000000)
+        ], settings)
+    }
     let (name, value, percent): (str, str, u64) = match plugin {
         "cpu" => ("CPU", "36%", 36)
         "memory" => ("RAM", "48%", 48)
@@ -97,7 +104,6 @@ fn example(plugin: str) -> blooddeck.meters.Reading {
         "temperature" => ("CPU", "58°", 47)
         "fan" => ("Fan rpm", "2300", 57)
         "disk" => ("Disk", "62%", 62)
-        "network" => ("Down", "12 MB", 66)
         "battery" => ("Battery", "62%", 62)
         "timer" => ("Timer", "3:12", 64)
         "stopwatch" => ("Running", "0:37", 62)
@@ -118,11 +124,11 @@ pub fn drawing(plugin: str, style: str, settings: std.json.Value, measured: Opti
         return blooddeck.faces.draw(style, now) ?? ""
     }
     if plugin == "date" { return blooddeck.bundled.date_drawing(settings, style, offset) }
-    let r = if measured is .Some(now) { now.clone() } else { example(plugin) }
+    let r = if measured is .Some(now) { now.clone() } else { example(plugin, settings) }
     if r.icon.is_empty() { r.icon = plugin.clone() }
     if !own.is_empty() {
         r.name = own.clone()
-        if style == "icon" { r.value = "$own ${r.value}" }
+        if style == "icon" { r.value = blooddeck.meters.under_icon(own, r.value) }
     }
     blooddeck.meters.draw(style, r, blooddeck.measuring.text(settings, "color")) ?? ""
 }
@@ -186,6 +192,21 @@ fn repeat_volume() -> Setting {
 
 fn volume_options() -> Vec<Setting> {
     looks(["fill", "blocks", "ring", "dial", "number", "icon"])
+}
+
+priv fn network_options() -> Vec<Setting> {
+    let display = looks(["fill", "number", "chart", "bars", "icon"])
+    for o in mut display {
+        if o.name == "color" {
+            o.caption = "Rate colour"
+            o.picks[0].title = "By direction"
+        }
+    }
+    both([
+        setting("shows", "Direction", [pick("\"\"", "Down"), pick("\"up\"", "Up"), pick("\"both\"", "Both")])
+        setting("unit", "Unit", [pick("\"\"", "Bytes/s"), pick("\"bits\"", "Bits/s")])
+        sensor("Adapter", [pick("\"\"", "All")], "adapters")
+    ], display)
 }
 
 fn keylight_options() -> Vec<Setting> {
@@ -276,11 +297,7 @@ pub fn all() -> Vec<Entry> {
             celsius.clone()
         ]) }
         Entry { name: "fan", about: "Shows how fast a fan turns.", options: both(looks(["fill", "blocks", "ring", "dial", "number", "chart", "bars", "icon"]), [sensor("Fan", [pick("\"\"", "The first one")], "fans"), Setting { name: "warn", caption: "Warn below this rpm, or 0 for automatic" }]) }
-        Entry { name: "network", about: "Shows how fast data comes in or goes out.", options: both(looks(["fill", "number", "chart", "bars", "icon"]), [
-            setting("shows", "Direction", [pick("\"\"", "Down"), pick("\"up\"", "Up"), pick("\"both\"", "Both")])
-            sensor("Adapter", [pick("\"\"", "All")], "adapters")
-            setting("unit", "Unit", [pick("\"\"", "Bytes"), pick("\"bits\"", "Bits")])
-        ]) }
+        Entry { name: "network", about: "Shows download and upload speeds for one or all adapters.", options: network_options() }
         Entry { name: "battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard.", options: both(looks(plus(SHARE, "cell")), [sensor("Battery of", [pick("\"\"", "The first one")], "batteries")]) }
         Entry { name: "temperatures", about: "Lists the hottest sensor of each part, or up to four sensors you choose.", options: both([move celsius], [
             Setting { name: "row$i", caption: "Row $i", source: "rows", picks: [pick("\"\"", "Automatic or unused")] } for i in 1..5u64

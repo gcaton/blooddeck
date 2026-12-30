@@ -7,6 +7,8 @@ messages and how to add a bundled plugin. Keep both up to date with the code. Th
 
 ## Rules
 
+- Use the official [Blood skill](https://github.com/anomalyco/blood/tree/HEAD/skills/blood) for Blood development.
+  Check version-specific syntax and APIs against the toolchain pinned in `package.blood`.
 - Ask before each commit and each push. Use conventional commits (`feat:`, `fix:`, `docs:` ...), with a short
   bullet list in the body for anything larger.
 - The app may be running on the real deck. Don't stop it, and don't touch `~/.config/blooddeck` or `~/.config/autostart`.
