@@ -1,8 +1,6 @@
 /// The app: a window that mirrors the deck, runs key actions and hosts plugins.
 namespace blooddeck.window
 
-const COLUMNS: u64 = 5
-const ROWS: u64 = 3
 /// The window's size at first, and the least it can shrink to.
 const WIDTH: f32 = 1000.0
 const HEIGHT: f32 = 640.0
@@ -52,10 +50,14 @@ pub enum Msg {
     Remove { name: str }
     /// A plugin was picked for the edited key.
     UsePlugin { name: str }
-    /// Discord's page for making an app was asked for.
-    OpenPortal
     /// Another plugin is wanted for the edited key.
     OtherPlugin
+    OpenSettings
+    Brightness { percent: u64 }
+    StartAtLogin { on: bool }
+    /// A web page or folder was asked for.
+    Open { what: str }
+    OpenConfigFolder
     /// The profile form was asked for.
     ManageProfile
     ProfileName { change: ui.FieldChange }
@@ -91,17 +93,17 @@ struct Layout {
     gap: f32
 }
 
-fn layout(width: f32, height: f32) -> Layout {
+fn layout(m: blooddeck.devices.Model, width: f32, height: f32) -> Layout {
     let side = std.num.clamp(width * 0.34, 320.0, 420.0)
     // Around the keys: the space beside the plate, and a plate edge as wide as a gap.
-    let across = (width - side - EDGE * 2.0) / (COLUMNS.to_f32() + (COLUMNS + 1).to_f32() * GAP)
-    let down = (height - TOP - BOTTOM - EDGE * 4.0) / (ROWS.to_f32() + (ROWS + 1).to_f32() * GAP)
+    let across = (width - side - EDGE * 2.0) / (m.columns.to_f32() + (m.columns + 1).to_f32() * GAP)
+    let down = (height - TOP - BOTTOM - EDGE * 4.0) / (m.rows.to_f32() + (m.rows + 1).to_f32() * GAP)
     let key = std.num.max(std.f32.floor(std.num.min(across, down)), 24.0)
     Layout { side, key, gap: key * GAP }
 }
 
 pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
-    let at = layout(v.width(), v.height())
+    let at = layout(s.model, v.width(), v.height())
     let root = v.style(ui.Style { bg: .Some(desk()) })
     v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
         v.col("deck", ui.Box { h: .Fill, gap: EDGE, pad: ui.Insets.all(EDGE) }) { mut v =>
@@ -122,6 +124,7 @@ pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
                 .EditKey => draw_form(s, mut v, at.side - 1.0 - EDGE * 2.0)
                 .PickIcon => draw_browser(s, mut v)
                 .EditProfile => draw_profile_form(s.profile_form, mut v)
+                .Settings => draw_settings(s, mut v, at.side - 1.0 - EDGE * 2.0)
             }
         }
     }
@@ -136,16 +139,17 @@ fn draw_top(s: blooddeck.state.State, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "next", "Next", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Turn { by: 1 })
         }
         ui.kit.button(mut v, "manage", "Edit profile", ui.kit.ButtonStyle { size: .Sm }, .Dark, .ManageProfile)
+        ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { size: .Sm }, .Dark, .OpenSettings)
     }
 }
 
 fn draw_keys(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
     let black = v.style(ui.Style { bg: .Some(plate()), radius: at.gap * 1.6 })
     v.col("grid", ui.Box { w: .Hug, gap: at.gap, pad: ui.Insets.all(at.gap), style: black }) { mut v =>
-        for row in 0..ROWS {
+        for row in 0..s.model.rows {
             v.row("row$row", ui.Box { w: .Hug, gap: at.gap }) { mut v =>
-                for col in 0..COLUMNS {
-                    draw_key(s, mut v, row * COLUMNS + col, at.key)
+                for col in 0..s.model.columns {
+                    draw_key(s, mut v, row * s.model.columns + col, at.key)
                 }
             }
         }
@@ -163,6 +167,7 @@ fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, side: f32) 
     })
     v.col("key$key", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: tile }) { mut v =>
         v.on_click(.Select { key })
+        v.describe_click_label("Key $key ${s.labels[key]}")
         let label = s.labels[key].clone()
         let picture: Option<ui.ImageId> = if s.icon_on(key) is .Some(i) { s.icons[i].uploaded } else { .None }
         let shown = false
@@ -291,7 +296,10 @@ fn draw_colors(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
                 border: .Some(if now == color { blooddeck.render.ink() } else { rule() })
                 hover_border: .Some(blooddeck.render.ink())
             })
-            v.col("color$i", ui.Box { w: .Fixed(SWATCH), h: .Fixed(SWATCH), style: look }) { mut v => v.on_click(.Color { value: color.clone() }) }
+            v.col("color$i", ui.Box { w: .Fixed(SWATCH), h: .Fixed(SWATCH), style: look }) { mut v =>
+                v.on_click(.Color { value: color.clone() })
+                v.describe_click_label(if color.is_empty() { "Usual colour" } else { color })
+            }
         }
         v.col("cell", ui.Box {}) { mut v => draw_input(mut v, "color", e.color, .Color) }
     }
@@ -333,6 +341,7 @@ fn draw_choice(c: blooddeck.browse.Choice, mut v: ui.View<Msg>, at: u64) {
     let small = v.style(ui.Style { color: .Some(quiet()), font: ui.Font { size_pt: 11.0 }, text_align: .Some(.Center) })
     v.col("tile$at", ui.Box { h: .Fixed(78.0), gap: 4.0, align: .Center, style: tile }) { mut v =>
         v.on_click(.PickIcon { icon: c.icon.clone() })
+        v.describe_click_label(c.title)
         let size = ui.Size.new(BROWSE_ICON, BROWSE_ICON)
         if c.picture is .Some(id) && id.raw != 0 { v.image("picture", size, id) } else { v.rect("picture", ui.Box { w: .Fixed(BROWSE_ICON), h: .Fixed(BROWSE_ICON) }) }
         v.text("title", short(c.title), small)
@@ -367,7 +376,7 @@ fn draw_chosen(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
 fn draw_app(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
     if e.saved_app.is_empty() {
         draw_caption(mut v, "how", "Discord only answers registered apps, so make one, once. On its OAuth2 page, add the redirect ${blooddeck.discord.REDIRECT} and copy the ID.")
-        ui.kit.button(mut v, "portal", "Make a Discord app", ui.kit.ButtonStyle { size: .Sm }, .Dark, .OpenPortal)
+        ui.kit.button(mut v, "portal", "Make a Discord app", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Open { what: blooddeck.discord.PORTAL })
     }
     draw_field(mut v, "app-id", "Application ID", e.app_id, .AppId)
     draw_field(mut v, "secret", if e.saved_app.is_empty() { "Client secret, unless it is a Public Client" } else { "Client secret (type to replace)" }, e.secret, .Secret)
@@ -387,6 +396,37 @@ fn draw_profile_form(f: blooddeck.profiles.Form, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, .ChangeProfile { change: .Delete })
         }
         draw_error(f.error, mut v)
+    }
+}
+
+fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
+    let ink = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0 } })
+    let title = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0, face: ui.FACE_MEDIUM } })
+    let line = v.style(ui.Style { bg: .Some(rule()) })
+    draw_heading("Settings", true, mut v)
+    let space = body()
+    space.gap = 10.0
+    v.scroll("form", space) { mut v =>
+        v.text("deck", if s.deck < 0 { "No deck connected" } else { s.model.name }, title)
+        if s.deck >= 0 && !s.firmware.is_empty() { draw_caption(mut v, "firmware", "Firmware ${s.firmware}") }
+        let now = s.config.brightness ?? 100
+        draw_caption(mut v, "brightness-caption", if s.config.brightness.is_none() { "Brightness: as the deck has it" } else { "Brightness: $now%" })
+        ui.kit.slider(mut v, "brightness", "Brightness", now.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width }, .Dark, |to| .Brightness { percent: to.to_u64() })
+        v.rect("line1", ui.Box { h: .Fixed(1.0), style: line })
+        if s.sandboxed {
+            draw_caption(mut v, "login-tip", "To start blooddeck when you log in, add it to your desktop's startup apps.")
+        } else { ui.kit.switch_compact(mut v, "login", "Start at login, in the tray", s.at_login, .StartAtLogin { on: !s.at_login }, .Dark) }
+        ui.kit.button(mut v, "folder", "Open the config folder", ui.kit.ButtonStyle { size: .Sm }, .Dark, .OpenConfigFolder)
+        // Below what can cause it, so that nothing moves away under the mouse.
+        draw_error(s.settings_error, mut v)
+        v.rect("line2", ui.Box { h: .Fixed(1.0), style: line })
+        v.text("name", "blooddeck ${blooddeck.about.VERSION}", title)
+        v.text("what", "Runs your Stream Deck. Written in Blood.", ink)
+        v.row("links", ui.Box { gap: 8.0 }) { mut v =>
+            ui.kit.button(mut v, "source", "Source code", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Open { what: blooddeck.about.SOURCE })
+            ui.kit.button(mut v, "problems", "Report a problem", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Open { what: blooddeck.about.PROBLEMS })
+        }
+        draw_caption(mut v, "licence", "Free software under the GNU GPL, version 3 or later, with no warranty. Not affiliated with Elgato.")
     }
 }
 
@@ -492,26 +532,64 @@ fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc 
     if s.deck < 0 { return }
     s.closing.push(s.deck)
     s.deck = -1
-    for key in s.set_held(Vec.filled(blooddeck.protocol.KEY_COUNT, false)) {
+    for key in s.set_held(Vec.filled(blooddeck.devices.MOST_KEYS, false)) {
         release(mut s, key)
     }
 }
 
 /// Opens the deck if one is there. A deck that was just plugged in can refuse for a moment, until
 /// udev grants access, so failing here means trying again on the next tick.
-fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs, std.sys.Env } {
-    let opened: Option<std.os.Fd> = try {
-        match blooddeck.hid.find_mk2()? {
-            .Some(path) => .Some(std.sys.Fs.open(path, .ReadWrite)?)
-            .None => .None
+fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    try {
+        if blooddeck.hid.find()? is .Some(found) {
+            s.deck = std.os.into_raw(std.sys.Fs.open(found.path, .ReadWrite)?)
+            s.model = blooddeck.devices.by_product(found.model.product) ?? blooddeck.devices.usual()
+            s.forget_drawn()
+            s.firmware = blooddeck.hid.firmware(s.deck, s.model) catch { std.os.Errno { code } => "unknown (errno $code)" }
+            s.dimmed = .None
+            dim(mut s)
         }
     } catch {
-        std.sys.IoError { .. } => .None
-        std.Malformed { .. } => .None
+        // `deck` still says there is none.
+        std.sys.IoError { .. } => return
+        std.Malformed { .. } => return
     }
-    if move opened is .Some(fd) {
-        s.deck = std.os.into_raw(move fd)
-        s.forget_drawn()
+}
+
+/// Tells the deck the brightness in the config, if that is news to it.
+fn dim(mut s: blooddeck.state.State) needs { std.os.Libc } {
+    let .Some(percent) = s.config.brightness else { return }
+    if s.deck < 0 || s.dimmed == .Some(percent) { return }
+    s.dimmed = .Some(percent)
+    s.settings_error = ""
+    try { blooddeck.hid.set_brightness(s.deck, s.model, percent.to_u8())? } catch {
+        std.os.Errno { code } => { s.settings_error = "The deck did not take the brightness: errno $code" }
+    }
+}
+
+fn show_settings(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs } {
+    s.drop_choices()
+    s.search = ui.TextField {}
+    s.settings_error = ""
+    s.at_login = blooddeck.autostart.is_on()
+    s.sandboxed = blooddeck.sandbox.is_inside()
+    s.panel = .Settings
+}
+
+fn start_at_login(mut s: blooddeck.state.State, on: bool) needs { std.sys.Env, std.sys.Fs } {
+    s.settings_error = ""
+    try {
+        if on { blooddeck.autostart.enable(std.sys.Fs.resolve("/proc/self/exe")?)? } else { blooddeck.autostart.disable()? }
+    } catch {
+        std.sys.IoError { path, kind } => { s.settings_error = "Could not change $path: $kind" }
+        blooddeck.autostart.BadPath { path } => { s.settings_error = "Can't start this at login: $path" }
+    }
+    s.at_login = blooddeck.autostart.is_on()
+}
+
+fn open(mut s: blooddeck.state.State, what: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    try { blooddeck.launch.open(what, s.child_env)? } catch {
+        blooddeck.launch.Failed { .. } => { s.status = "Could not open $what" }
     }
 }
 
@@ -552,7 +630,9 @@ fn tend_plugins(mut s: blooddeck.state.State, socket: str) needs { std.sys.Clock
         }
         if !s.runs[i].is_due(now) { continue }
         try {
-            let pid = blooddeck.launch.start_child(s.runs[i].command, env)?
+            let pid = if s.sandboxed && !s.runs[i].bundled {
+                blooddeck.launch.start_child(blooddeck.sandbox.outside(s.runs[i].command, ["BLOODDECK_SOCKET=$socket"], true), [])?
+            } else { blooddeck.launch.start_child(s.runs[i].command, env)? }
             s.runs[i].launched(pid, now)
         } catch {
             blooddeck.launch.Failed { program } => {
@@ -686,6 +766,7 @@ fn use_config(mut s: blooddeck.state.State, text: str, show: str, at: Places) ne
     load_icons(mut s, at.config_dir)
     tend_plugins(mut s, at.socket)
     ready_keyboard(mut s)
+    dim(mut s)
     announce(mut s)
 }
 
@@ -763,6 +844,25 @@ fn save_settings(mut s: blooddeck.state.State, text: str, config_path: str) -> O
     .Some(next)
 }
 
+/// Writes a brightness that was picked in the window. What can't be written now stays for later.
+fn save_brightness(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    if !s.brightness_unsaved || !s.config_error.is_empty() { return .None }
+    let next = try { save(s.config_error, text, config_path) { text => with_brightness(text, s.config.brightness)? }? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.settings_error = "The brightness isn't saved yet: $reason"
+            return .None
+        }
+    }
+    s.brightness_unsaved = false
+    .Some(next)
+}
+
+fn with_brightness(text: str, percent: Option<u64>) -> str fails { blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse_explained(text)?
+    c.brightness = percent
+    blooddeck.config.format(c)?
+}
+
 /// Config text with every one of `list` in place.
 fn with_settings(text: str, list: Vec<blooddeck.config.KeySettings>) -> str fails { blooddeck.config.Invalid } {
     let c = blooddeck.config.parse_explained(text)?
@@ -804,7 +904,7 @@ fn save_profile(mut s: blooddeck.state.State, change: blooddeck.profiles.Change,
 
 /// Reads one deck report and acts on the keys it changed.
 fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let got = try { blooddeck.hid.read_keys(s.deck, 0)? } catch {
+    let got = try { blooddeck.hid.read_keys(s.deck, s.model, 0)? } catch {
         std.os.Errno { .. } => {
             lose_deck(mut s)
             return
@@ -864,7 +964,7 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
 
 /// Reads what the desktop sent the tray icon. Returns whether to quit. Losing the bus only loses
 /// the icon, so the window comes back.
-fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.os.Libc } {
+fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.os.Libc, std.sys.Env, std.sys.Fs } {
     let buf: Vec<u8> = Vec.filled(4096, 0u8)
     let n = std.os.Libc.read(s.icon.fd, mut buf) catch { std.os.Errno { .. } => 0 }
     let events: Option<Vec<blooddeck.tray.Event>> = if n <= 0 { .None } else { try { .Some(s.icon.receive(buf.view_of()[0..n.to_u64()])?) } catch {
@@ -885,6 +985,10 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.o
             .Ready => { s.tray = true }
             .Refused => { s.visible = true }
             .ShowWindow => { s.visible = true }
+            .About => {
+                s.visible = true
+                show_settings(mut s)
+            }
             .Quit => { return true }
         }
     }
@@ -894,12 +998,15 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.o
 /// Draws every deck key whose picture is out of date.
 fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.os.Libc, ui.WindowHost } {
     if s.deck < 0 { return }
-    for key in 0..blooddeck.protocol.KEY_COUNT {
+    r.fit(s.model.side())
+    for key in 0..s.model.keys() {
         let paint = blooddeck.render.Paint { look: s.look(key), color: s.color_on(key) }
         let want = "${s.held[key]} ${paint.color} ${s.icon_names[key]} ${s.labels[key]}"
         if s.drawn[key] == want { continue }
-        let pixels = if s.icon_on(key) is .Some(i) { r.icon_pixels(s.labels[key], paint, s.icons[i]) } else { r.pixels(s.labels[key], paint) }
-        try { blooddeck.hid.draw(s.deck, key.to_u8(), blooddeck.art.key_jpeg(pixels)?)? } catch {
+        try {
+            let pixels = if s.icon_on(key) is .Some(i) { r.icon_pixels(s.labels[key], paint, s.icons[i])? } else { r.pixels(s.labels[key], paint) }
+            blooddeck.hid.draw(s.deck, s.model, key, blooddeck.art.key_picture(s.model, pixels)?)?
+        } catch {
             std.os.Errno { .. } => {
                 lose_deck(mut s)
                 return
@@ -923,13 +1030,14 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
     let at = Places {
         config_dir: std.path.parent(config_path) ?? "."
-        socket: std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "blooddeck.sock")
+        socket: blooddeck.sandbox.socket(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", std.sys.Env.var("FLATPAK_ID") ?? "")
         config: move config_path
     }
     let config_text = blooddeck.config.read(at.config)?
     let s = blooddeck.state.State.new(blooddeck.config.parse(config_text)?)
 
     s.child_env = blooddeck.titlebar.prepare()
+    s.sandboxed = blooddeck.sandbox.is_inside()
 
     if std.sys.Fs.exists(at.socket)? {
         let other = try std.sys.Unix.connect(at.socket)
@@ -960,7 +1068,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
     }
     tend_plugins(mut s, at.socket)
 
-    let renderer = blooddeck.render.Renderer.open()
+    let renderer = blooddeck.render.Renderer.open(s.model.side())
     defer renderer.close()
     if !renderer.is_open() {
         std.sys.Stdio.eprintln("could not start the renderer; is wgpu-native v29 installed?")
@@ -1014,6 +1122,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         }
                         // At most once a second, however often plugins save.
                         if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
+                        if save_brightness(mut s, config_text, at.config) is .Some(next) { config_text = next }
                     }
                     .WindowClosed => {
                         if s.tray { s.visible = false } else {
@@ -1119,11 +1228,15 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             use_config(mut s, config_text, s.profile_name(), at)
                         }
                     }
-                    .OpenPortal => {
-                        try { blooddeck.launch.start(["xdg-open", blooddeck.discord.PORTAL], s.child_env)? } catch {
-                            blooddeck.launch.Failed { .. } => { s.editor.error = "open ${blooddeck.discord.PORTAL} in a browser" }
-                        }
+                    .Open { what } => open(mut s, what)
+                    .OpenConfigFolder => open(mut s, at.config_dir)
+                    .OpenSettings => show_settings(mut s)
+                    .Brightness { percent } => {
+                        s.config.brightness = .Some(percent)
+                        s.brightness_unsaved = true
+                        dim(mut s)
                     }
+                    .StartAtLogin { on } => start_at_login(mut s, on)
                     .OtherPlugin => { s.editor.value = ui.TextField {} }
                     .Save => {
                         if save_key(mut s, config_text, at.config) is .Some(next) {
@@ -1168,7 +1281,8 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
     }
     if reason.is_empty() { reason = "the window system asked for it" }
     std.sys.Stdio.eprintln("blooddeck: quitting, $reason")
-    let _ = save_settings(mut s, config_text, at.config)
+    if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
+    let _ = save_brightness(mut s, config_text, at.config)
     if !s.unsaved.is_empty() { std.sys.Stdio.eprintln("blooddeck: some plugin settings could not be saved") }
     for r in s.runs {
         blooddeck.launch.stop(r.pid)

@@ -8,6 +8,7 @@ pub enum Panel {
     EditKey
     PickIcon
     EditProfile
+    Settings
 }
 
 /// A bundled plugin's icon in the window.
@@ -31,6 +32,18 @@ pub struct State {
     choices: Vec<blooddeck.browse.Choice> = []
     /// Window pictures no longer needed.
     old_pictures: Vec<ui.ImageId> = []
+    /// The kind of deck that is connected, or was last.
+    model: blooddeck.devices.Model = blooddeck.devices.usual()
+    /// Its firmware version, or empty if it wouldn't say.
+    firmware: str = ""
+    /// The brightness it was last told, if any.
+    dimmed: Option<u64> = .None
+    /// Whether the brightness still has to go in the config file.
+    brightness_unsaved: bool = false
+    /// For the settings: whether the app starts at login, and whether it is up to the app at all.
+    at_login: bool = false
+    sandboxed: bool = false
+    settings_error: str = ""
     /// The open deck, or -1 while it is unplugged.
     deck: i32 = -1
     /// The virtual keyboard, or -1 until a config uses a hotkey.
@@ -66,7 +79,7 @@ pub struct State {
 }
 
 pub fn State.new(move config: blooddeck.config.Config) -> State {
-    let s = State { config: move config, held: Vec.filled(blooddeck.protocol.KEY_COUNT, false), labels: [] }
+    let s = State { config: move config, held: Vec.filled(blooddeck.devices.MOST_KEYS, false), labels: [] }
     s.show_profile(0)
     s
 }
@@ -74,8 +87,8 @@ pub fn State.new(move config: blooddeck.config.Config) -> State {
 /// Switches profile and resets every label to the one in the config.
 pub fn State.show_profile(mut s: State, index: u64) {
     s.profile = index
-    s.labels = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
-    s.icon_names = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
+    s.labels = Vec.filled(blooddeck.devices.MOST_KEYS, "")
+    s.icon_names = Vec.filled(blooddeck.devices.MOST_KEYS, "")
     for k in s.config.profiles[index].keys {
         s.labels[k.key] = k.label.clone()
         s.icon_names[k.key] = tinted(k.icon, k.color)
@@ -121,6 +134,7 @@ pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show
     for new in s.unsaved {
         config.put_settings(new)
     }
+    if s.brightness_unsaved { config.brightness = s.config.brightness }
     let index: u64 = 0
     for i in 0..config.profiles.len() {
         if config.profiles[i].name == show { index = i }
@@ -155,7 +169,7 @@ pub fn State.look(s: State, key: u64) -> blooddeck.render.Look {
 
 /// Marks every deck key as needing a redraw.
 pub fn State.forget_drawn(mut s: State) {
-    s.drawn = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
+    s.drawn = Vec.filled(blooddeck.devices.MOST_KEYS, "")
 }
 
 /// The line under the keys: whatever needs attention.
@@ -171,8 +185,10 @@ pub fn State.notice(s: State) -> str {
 pub fn State.set_held(mut s: State, keys: Vec<bool>) -> Vec<u64> {
     let changed: Vec<u64> = []
     for key in 0..s.held.len() {
-        if s.held[key] != keys[key] {
-            s.held[key] = keys[key]
+        // A deck reports only the keys it has.
+        let down = key < keys.len() && keys[key]
+        if s.held[key] != down {
+            s.held[key] = down
             changed.push(key)
         }
     }

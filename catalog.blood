@@ -29,6 +29,13 @@ pub fn all() -> Vec<Entry> {
         Entry { name: "previous-track", title: "Previous track", about: "Goes back to the last song or video." }
         Entry { name: "cpu", title: "Processor", about: "Shows how busy the processor is." }
         Entry { name: "memory", title: "Memory", about: "Shows how much memory is in use." }
+        Entry { name: "microphone", title: "Microphone", about: "Turns the microphone off and on for every app." }
+        Entry { name: "stopwatch", title: "Stopwatch", about: "Press to start, to stop, and to go back to zero." }
+        Entry { name: "lock", title: "Lock screen", about: "Locks the screen." }
+        Entry { name: "temperature", title: "Temperature", about: "Shows how hot the processor is." }
+        Entry { name: "network", title: "Network", about: "Shows how fast data comes in." }
+        Entry { name: "disk", title: "Disk", about: "Shows how much room is left for your files." }
+        Entry { name: "battery", title: "Battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard." }
         Entry { name: "discord", title: "Discord", about: "Mutes your microphone or deafens you in Discord.", choices: ["Mute", "Deafen"] }
     ]
 }

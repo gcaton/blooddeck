@@ -31,7 +31,7 @@ test "missing file gets the example" {
 test "mistakes are explained" {
     assert reason("{") == "bad json"
     assert reason("{\"profiles\":[]}") == "there are no profiles"
-    assert reason(one_key("{\"key\":15}")) == "profile main, key 15: keys go from 0 to 14"
+    assert reason(one_key("{\"key\":36}")) == "profile main, key 36: keys go from 0 to 35"
     assert reason(one_key("{\"key\":1},{\"key\":1}")) == "profile main, key 1 is listed twice"
     assert reason(one_key("{\"key\":1,\"profile\":\"x\"}")) == "key 1 names a missing profile: x"
     assert reason(one_key("{\"key\":1,\"hotkey\":\"ctrl+zz\"}")) == "key 1 has an unknown hotkey: ctrl+zz"

@@ -25,6 +25,10 @@ pub fn enable(program: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.Io
     std.sys.write_text(path, text)?
 }
 
+pub fn is_on() -> bool needs { std.sys.Env, std.sys.Fs } {
+    std.sys.Fs.exists(file()) catch { std.sys.IoError { .. } => false }
+}
+
 pub fn disable() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let path = file()
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }

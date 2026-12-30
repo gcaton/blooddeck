@@ -1,0 +1,30 @@
+/// Reaching the rest of the computer from inside a Flatpak.
+namespace blooddeck.sandbox
+
+pub fn is_inside() -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists("/.flatpak-info") catch { std.sys.IoError { .. } => false }
+}
+
+/// `command` as it has to be started from inside for it to run outside. `env` goes along, because the
+/// program would not get ours. `lasting` programs end when we do.
+pub fn outside(command: Vec<str>, env: Vec<str>, lasting: bool) -> Vec<str> {
+    let out: Vec<str> = ["flatpak-spawn", "--host"]
+    if lasting { out.push("--watch-bus") }
+    for entry in env {
+        out.push("--env=$entry")
+    }
+    for word in command {
+        out.push(word.clone())
+    }
+    out
+}
+
+/// Where plugins connect. A Flatpak shares only one folder there with programs outside.
+pub fn socket(run: str, app: str) -> str {
+    if app.is_empty() { std.path.join(run, "blooddeck.sock") } else { std.path.join(run, "app/$app/blooddeck.sock") }
+}
+
+/// The outside's data folders as seen from inside.
+pub fn data_dirs() -> Vec<str> {
+    ["/run/host/usr/local/share", "/run/host/usr/share", "/var/lib/flatpak/exports/share"]
+}

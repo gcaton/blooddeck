@@ -31,6 +31,10 @@ from gi.repository import Gio, GLib
 from PIL import Image
 
 KEYS = 15
+
+# How each kind of deck talks, written down apart from the app's own table.
+Model = collections.namedtuple("Model", "product columns rows pixels wire")
+MK2 = Model("0080", 5, 3, 72, "modern")
 BUILDS = pathlib.Path(os.environ["BLOODDECK_E2E_BUILDS"])
 APP = BUILDS / "blooddeck-window"
 COUNTER = BUILDS / "blooddeck-counter"
@@ -61,8 +65,8 @@ def until(condition, timeout=6):
 class Deck:
     """The far end of the pty the app takes for a deck."""
 
-    def __init__(self, link):
-        self.link = link
+    def __init__(self, link, model=MK2):
+        self.link, self.model = link, model
         self.drawn = collections.Counter()
         self.images = {}
         self.main, self.sub = pty.openpty()
@@ -81,21 +85,38 @@ class Deck:
                 data += os.read(self.main, 65536)
             except OSError:
                 return
-            while len(data) >= 1024:
-                r, data = data[:1024], data[1024:]
-                if r[0] != 2 or r[1] != 7:
-                    continue
-                key, page = r[2], r[6] | r[7] << 8
-                parts[key] = (parts.get(key, b"") if page else b"") + r[8:8 + (r[4] | r[5] << 8)]
-                if r[3] == 1:
+            length = 8191 if self.model.wire == "original" else 1024
+            while len(data) >= length:
+                r, data = data[:length], data[length:]
+                if self.model.wire == "modern":
+                    if r[0] != 2 or r[1] != 7:
+                        continue
+                    key, page, last, body = r[2], r[6] | r[7] << 8, r[3], r[8:8 + (r[4] | r[5] << 8)]
+                else:
+                    if r[0] != 2 or r[1] != 1:
+                        continue
+                    first = 1 if self.model.wire == "original" else 0
+                    key, page, last, body = self.wire_key(r[5] - 1), r[2] - first, r[4], r[16:]
+                    if first:
+                        body = body[:(54 + 3 * self.model.pixels ** 2) // 2]
+                parts[key] = (parts.get(key, b"") if page else b"") + body
+                if last == 1:
                     self.images[key] = parts[key]
                     self.drawn[key] += 1
 
+    def wire_key(self, key):
+        """The first Stream Deck counts each row from the right."""
+        n = self.model.columns
+        return key // n * n + n - 1 - key % n if self.model.wire == "original" else key
+
     def hold(self, *keys):
         report = bytearray(512)
-        report[0], report[2] = 1, KEYS
+        report[0] = 1
+        first = 4 if self.model.wire == "modern" else 1
+        if first == 4:
+            report[2] = self.model.columns * self.model.rows
         for key in keys:
-            report[4 + key] = 1
+            report[first + self.wire_key(key)] = 1
         os.write(self.main, report)
 
     def tap(self, key):
@@ -106,7 +127,7 @@ class Deck:
 
     def middle(self, key):
         """The colour in the middle of a key."""
-        return Image.open(io.BytesIO(self.images[key])).convert("RGB").getpixel((36, 36))
+        return Image.open(io.BytesIO(self.images[key])).convert("RGB").getpixel((self.model.pixels // 2,) * 2)
 
     def unplug(self):
         os.unlink(self.link)
@@ -169,7 +190,10 @@ class Desktop:
 
     def tray_quit(self):
         """Picks Quit in the newest tray icon's menu."""
-        args = GLib.Variant("(isvu)", (2, "clicked", GLib.Variant("s", ""), 0))
+        self.tray_pick(2)
+
+    def tray_pick(self, item):
+        args = GLib.Variant("(isvu)", (item, "clicked", GLib.Variant("s", ""), 0))
         self._call(self.tray_items[-1], "/Menu", "com.canonical.dbusmenu", "Event", args)
 
     def close(self):
@@ -294,14 +318,18 @@ class Window:
         self.click(round(self.width + x if x < 0 else self.width - self.side() + x), y)
 
     def click_manage(self):
-        self.click(round(self.width - self.side() - 60), 37)
+        self.click(round(self.width - self.side() - 127), 37)
+
+    def click_settings(self):
+        self.click(round(self.width - self.side() - 51), 37)
 
     def key_place(self, key):
         """The middle of a key, and its side."""
         gap, left = 0.16, self.width - self.side()
-        side = int(min((left - 40) / (5 + 6 * gap), (self.height - 34 - 38 - 80) / (3 + 4 * gap)))
-        x = left / 2 + (key % 5 - 2) * side * (1 + gap)
-        y = 20 + 34 + 20 + (self.height - 34 - 38 - 80) / 2 + (key // 5 - 1) * side * (1 + gap)
+        columns, rows = self.session.model.columns, self.session.model.rows
+        side = int(min((left - 40) / (columns + (columns + 1) * gap), (self.height - 34 - 38 - 80) / (rows + (rows + 1) * gap)))
+        x = left / 2 + (key % columns - (columns - 1) / 2) * side * (1 + gap)
+        y = 20 + 34 + 20 + (self.height - 34 - 38 - 80) / 2 + (key // columns - (rows - 1) / 2) * side * (1 + gap)
         return round(x), round(y), side
 
     def click_key(self, key):
@@ -337,7 +365,8 @@ class Window:
 class Session:
     """One test's private world. Prints each check and exits with a failure if any failed."""
 
-    def __init__(self):
+    def __init__(self, model=MK2):
+        self.model = model
         self.folder = pathlib.Path(tempfile.mkdtemp(prefix="blooddeck-e2e-"))
         self.failures = 0
         self.desktop = None
@@ -353,7 +382,7 @@ class Session:
         self.env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "BLOODDECK_SOCKET")}
         self.env.update(HOME=str(folder / "home"), XDG_CONFIG_HOME=str(folder / "config"), XDG_DATA_HOME=str(folder / "data"),
                         XDG_RUNTIME_DIR=str(folder / "run"), XDG_CACHE_HOME=real_cache, GSETTINGS_BACKEND="memory",
-                        BLOODDECK_DEVICE=str(self.device))
+                        BLOODDECK_DEVICE=str(self.device), BLOODDECK_PRODUCT=self.model.product)
         try:
             self.desktop = Desktop(folder, self.env)
         except BaseException:
@@ -414,7 +443,7 @@ class Session:
         return next((k for k in self.load()["profiles"][profile]["keys"] if k["key"] == key), None)
 
     def plug_in(self):
-        return Deck(self.device)
+        return Deck(self.device, self.model)
 
     def start(self, *args):
         return App(self, *args)

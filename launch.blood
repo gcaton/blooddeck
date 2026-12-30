@@ -17,9 +17,26 @@ fn environment(extra: Vec<str>) -> Vec<str> needs { std.sys.Env } {
     env
 }
 
+/// Opens a web page or folder with whatever the desktop uses for it.
+pub fn open(what: str, extra: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed } {
+    // From inside a Flatpak this asks the desktop, so it needn't run outside.
+    start_here(["xdg-open", what.clone()], extra)?
+}
+
+/// Starts `command` like `start_here`, but outside if we are in a Flatpak.
+pub fn start(command: Vec<str>, extra: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed } {
+    if command.is_empty() { fail Failed { program: "" } }
+    if blooddeck.sandbox.is_inside() {
+        // Programs outside have the desktop's own environment already.
+        start_here(blooddeck.sandbox.outside(command, [], false), []) catch { Failed { .. } => fail Failed { program: command[0].clone() } }
+        return
+    }
+    start_here(command, extra)?
+}
+
 /// Starts `command` in its own session with `extra` added to the environment, without waiting for
 /// it. `setsid --fork` hands the program to init, so finished programs never pile up as zombies.
-pub fn start(command: Vec<str>, extra: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed } {
+fn start_here(command: Vec<str>, extra: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed } {
     if command.is_empty() { fail Failed { program: "" } }
     let .Some(program) = std.sys.which(command[0], .AllowScripts) else { fail Failed { program: command[0].clone() } }
     let args: Vec<str> = ["--fork", move program]

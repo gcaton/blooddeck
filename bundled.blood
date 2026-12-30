@@ -4,6 +4,7 @@ namespace blooddeck.bundled
 
 const SECOND: u64 = 1000000000
 const SINK: str = "@DEFAULT_AUDIO_SINK@"
+const SOURCE: str = "@DEFAULT_AUDIO_SOURCE@"
 const PLAYER: str = "org.mpris.MediaPlayer2."
 
 /// One key on the deck that shows this plugin.
@@ -19,6 +20,12 @@ struct Plugin {
     keys: Vec<Shown> = []
     /// When each key's timer ends, or 0.
     ends: Vec<u64>
+    /// When each key's stopwatch started, or 0, and what it showed when stopped, in nanoseconds.
+    since: Vec<u64>
+    lap: Vec<u64>
+    /// Bytes received when last read, and when that was.
+    received: u64 = 0
+    read_at: u64 = 0
     /// The processor's busy and total time when last read.
     busy: u64 = 0
     total: u64 = 0
@@ -45,12 +52,12 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
     let fd = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
     defer std.sys.Net.close_quiet(move fd)
     std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.hello(name)))?
-    let p = Plugin { name: name.clone(), ends: Vec.filled(blooddeck.protocol.KEY_COUNT, 0) }
+    let p = Plugin { name: name.clone(), ends: Vec.filled(blooddeck.devices.MOST_KEYS, 0), since: Vec.filled(blooddeck.devices.MOST_KEYS, 0), lap: Vec.filled(blooddeck.devices.MOST_KEYS, 0) }
     let peer = blooddeck.plugins.Peer { fd: 0 }
     let refresh: u64 = 0
     loop {
         let batch = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
-        if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), if name == "timer" { 250 } else { 1000 })? != 0 {
+        if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), if name == "timer" || name == "stopwatch" { 250 } else { 1000 })? != 0 {
             let chunk = std.bytes.Bytes.new()
             if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
             for m in peer.receive(chunk.view_of()) {
@@ -67,7 +74,7 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
         // every turn.
         let now = std.sys.Clock.now()
         if now < refresh || p.keys.is_empty() { continue }
-        refresh = now + if name == "timer" || name == "clock" { 0 } else { 2 * SECOND }
+        refresh = now + if name == "timer" || name == "stopwatch" || name == "clock" { 0 } else { 2 * SECOND }
         let same = p.shared_label()
         for i in 0..p.keys.len() {
             let label = if same is .Some(text) { text.clone() } else { p.key_label(p.keys[i], now) }
@@ -85,7 +92,7 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
 
 /// The icon to go with a label.
 fn icon_for(name: str, label: str) -> str {
-    let shape = if name == "mute" && label == "Muted" { "mute-on" } else if name == "play-pause" && label == "Pause" { "pause" } else { name }
+    let shape = if name == "mute" && label == "Muted" { "mute-on" } else if name == "microphone" && label == "Muted" { "mic-off" } else if name == "play-pause" && label == "Pause" { "pause" } else { name }
     "${blooddeck.glyphs.PREFIX}$shape"
 }
 
@@ -94,10 +101,15 @@ fn number(settings: std.json.Value, name: str, otherwise: u64) -> u64 {
 }
 
 /// Runs a program and returns what it printed, or `.None` if it failed.
-fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
-    let c = std.sys.command(program)
+fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    let words: Vec<str> = [program.clone()]
     for a in args {
-        c.args.push(a.clone())
+        words.push(a.clone())
+    }
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], false) }
+    let c = std.sys.command(words[0])
+    for i in 1..words.len() {
+        c.args.push(words[i].clone())
     }
     c.timeout_ns = 2 * SECOND
     try { .Some(std.sys.Process.run(c)?.stdout) } catch {
@@ -107,7 +119,7 @@ fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
 }
 
 /// Acts on a press. Returns settings to save, if they changed.
-fn Plugin.press(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock } {
+fn Plugin.press(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let settings: std.json.Value = .Null
     for k in p.keys {
         if k.key == key { settings = k.settings.clone() }
@@ -126,6 +138,20 @@ fn Plugin.press(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std.s
             p.ends[key] = if p.ends[key] == 0 { std.sys.Clock.now() + length } else { 0 }
         }
         "mute" => { let _ = ask("wpctl", ["set-mute", SINK, "toggle"]) }
+        "microphone" => { let _ = ask("wpctl", ["set-mute", SOURCE, "toggle"]) }
+        "stopwatch" => {
+            let now = std.sys.Clock.now()
+            if p.since[key] != 0 {
+                p.lap[key] = now - p.since[key]
+                p.since[key] = 0
+            } else if p.lap[key] != 0 { p.lap[key] = 0 } else { p.since[key] = now }
+        }
+        "lock" => {
+            // GNOME has its own name for it.
+            for at in [("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"), ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver")] {
+                if ask("busctl", ["--user", "call", at.0.clone(), at.1.clone(), at.0.clone(), "Lock"]).is_some() { break }
+            }
+        }
         "volume-up" => { let _ = ask("wpctl", ["set-volume", "-l", "1.0", SINK, "$percent%+"]) }
         "volume-down" => { let _ = ask("wpctl", ["set-volume", SINK, "$percent%-"]) }
         "play-pause" => tell_player("PlayPause")
@@ -137,7 +163,7 @@ fn Plugin.press(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std.s
 }
 
 /// The label when every key of this plugin shows the same.
-fn Plugin.shared_label(mut p: Plugin) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+fn Plugin.shared_label(mut p: Plugin) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     match p.name {
         "mute" => .Some(volume_label(ask("wpctl", ["get-volume", SINK]) ?? "", ""))
         "volume-up" => .Some(volume_label(ask("wpctl", ["get-volume", SINK]) ?? "", "+ "))
@@ -145,6 +171,19 @@ fn Plugin.shared_label(mut p: Plugin) -> Option<str> needs { std.sys.Process, st
         "play-pause" => .Some(if player() is .Some(now) { if now.playing { "Pause" } else { "Play" } } else { "No player" })
         "next-track" => .Some("Next")
         "previous-track" => .Some("Previous")
+        "microphone" => .Some(microphone_label(ask("wpctl", ["get-volume", SOURCE]) ?? ""))
+        "lock" => .Some("Lock")
+        "temperature" => .Some(if hottest() is .Some(degrees) { "$degrees °C" } else { "No sensor" })
+        "disk" => .Some(disk_label(ask("df", ["--output=avail", "-B1", std.sys.Env.var("HOME") ?? "/"]) ?? ""))
+        "battery" => .Some(if charge() is .Some(percent) { "$percent%" } else { "No battery" })
+        "network" => {
+            let total = received(std.sys.Fs.read_text("/proc/net/dev") ?? "")
+            let now = std.sys.Clock.now()
+            let text = if p.read_at != 0 && total >= p.received { "${size_label((total - p.received) * SECOND / std.num.max(now - p.read_at, 1))}/s" } else { "..." }
+            p.received = total
+            p.read_at = now
+            .Some(text)
+        }
         "memory" => .Some(memory_label(std.sys.Fs.read_text("/proc/meminfo") ?? ""))
         "cpu" => {
             let (busy, total) = cpu_times(std.sys.Fs.read_text("/proc/stat") ?? "")
@@ -160,6 +199,7 @@ fn Plugin.shared_label(mut p: Plugin) -> Option<str> needs { std.sys.Process, st
 fn Plugin.key_label(p: Plugin, k: Shown, now: u64) -> str needs { std.sys.Clock } {
     match p.name {
         "counter" => "${number(k.settings, "count", 0)}"
+        "stopwatch" => countdown((if p.since[k.key] != 0 { now - p.since[k.key] } else { p.lap[k.key] }) / SECOND)
         "timer" => {
             let end = p.ends[k.key]
             if end == 0 { "${std.num.min(number(k.settings, "minutes", 5), 1440)} min" } else if now >= end { "Done" } else { countdown((end - now + SECOND - 1) / SECOND) }
@@ -192,6 +232,79 @@ fn volume_label(printed: str, sign: str) -> str {
     if words.len() < 2 { return "No sound" }
     let level = std.num.parse_f64(words[1]) catch { std.Malformed { .. } => return "No sound" }
     "$sign${(level * 100.0 + 0.5).to_u64()}%"
+}
+
+fn microphone_label(printed: str) -> str {
+    if printed.contains("MUTED") { return "Muted" }
+    if printed.starts_with("Volume:") { "Mic on" } else { "No mic" }
+}
+
+/// An amount of bytes in at most three digits.
+fn size_label(bytes: u64) -> str {
+    let left = bytes
+    for unit in ["B", "kB", "MB", "GB"] {
+        if left < 1000 { return "$left $unit" }
+        left /= 1000
+    }
+    "$left TB"
+}
+
+/// The room left, from what `df` prints: a heading and a number.
+fn disk_label(printed: str) -> str {
+    let lines = printed.trim().split("\n")
+    if lines.len() != 2 { return "Disk" }
+    size_label(std.num.parse_u64(lines[1].trim()) catch {
+        std.Malformed { .. } => return "Disk"
+        std.Overflow { .. } => return "Disk"
+    })
+}
+
+/// All bytes received, from `/proc/net/dev`, not counting the computer talking to itself.
+fn received(table: str) -> u64 {
+    let sum: u64 = 0
+    for line in table.lines() {
+        let parts = line.split(":")
+        if parts.len() != 2 || parts[0].trim() == "lo" { continue }
+        for word in parts[1].split(" ") {
+            if word.is_empty() { continue }
+            sum += std.num.parse_u64(word) ?? 0
+            break
+        }
+    }
+    sum
+}
+
+fn file_word(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(path) ?? "").trim() }
+
+/// The processor's temperature in whole degrees.
+fn hottest() -> Option<u64> needs { std.sys.Fs } {
+    let list = std.sys.Fs.list("/sys/class/hwmon") catch { std.sys.IoError { .. } => return .None }
+    for wanted in ["coretemp", "k10temp", "zenpower", "cpu_thermal", "acpitz"] {
+        for e in list {
+            let at = "/sys/class/hwmon/${e.name}"
+            if file_word("$at/name") != wanted { continue }
+            let thousandths = std.num.parse_u64(file_word("$at/temp1_input")) ?? 0
+            if thousandths != 0 { return .Some((thousandths + 500) / 1000) }
+        }
+    }
+    .None
+}
+
+/// How full the computer's battery is, or else a wireless device's.
+fn charge() -> Option<u64> needs { std.sys.Fs } {
+    let list = std.sys.Fs.list("/sys/class/power_supply") catch { std.sys.IoError { .. } => return .None }
+    let other: Option<u64> = .None
+    for e in list {
+        let at = "/sys/class/power_supply/${e.name}"
+        if file_word("$at/type") != "Battery" { continue }
+        let percent = std.num.parse_u64(file_word("$at/capacity")) catch {
+            std.Malformed { .. } => continue
+            std.Overflow { .. } => continue
+        }
+        if file_word("$at/scope") != "Device" { return .Some(percent) }
+        if other.is_none() { other = .Some(percent) }
+    }
+    other
 }
 
 /// Memory in use as a share of all there is, from `/proc/meminfo`.
@@ -229,7 +342,7 @@ struct Player {
 }
 
 /// The media player to control: one that is playing, or else any.
-fn player() -> Option<Player> needs { std.sys.Process } {
+fn player() -> Option<Player> needs { std.sys.Process, std.sys.Fs } {
     let any: Option<Player> = .None
     for line in (ask("busctl", ["--user", "list", "--acquired", "--no-legend"]) ?? "").lines() {
         if !line.starts_with(PLAYER) { continue }
@@ -241,7 +354,7 @@ fn player() -> Option<Player> needs { std.sys.Process } {
     any
 }
 
-fn tell_player(what: str) needs { std.sys.Process } {
+fn tell_player(what: str) needs { std.sys.Process, std.sys.Fs } {
     let .Some(now) = player() else { return }
     let _ = ask("busctl", ["--user", "call", now.name.clone(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", what.clone()])
 }

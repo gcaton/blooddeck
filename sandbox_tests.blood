@@ -1,0 +1,11 @@
+namespace blooddeck.sandbox
+
+test "programs outside" {
+    assert outside(["wpctl", "status"], [], false) == ["flatpak-spawn", "--host", "wpctl", "status"]
+    assert outside(["p"], ["A=b c"], true) == ["flatpak-spawn", "--host", "--watch-bus", "--env=A=b c", "p"]
+}
+
+test "the plugins' socket" {
+    assert socket("/run/user/1", "") == "/run/user/1/blooddeck.sock"
+    assert socket("/run/user/1", "a.b") == "/run/user/1/app/a.b/blooddeck.sock"
+}

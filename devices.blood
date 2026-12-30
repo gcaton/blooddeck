@@ -1,0 +1,99 @@
+/// Every deck the app knows. To add one that speaks a known protocol, add a row to `all`.
+/// The facts come from the MPL-2.0 `elgato-streamdeck` Rust crate.
+namespace blooddeck.devices
+
+/// The most keys any of them has. Configs may use keys up to this, whatever deck is connected.
+pub const MOST_KEYS: u64 = 36
+
+/// How a deck talks: see `protocol.blood`.
+@derive(Copy, Eq, Show)
+pub enum Wire {
+    /// The first Stream Deck: BMP pictures in two big reports, keys counted from the right.
+    Original
+    /// The Minis: BMP pictures in small reports.
+    Mini
+    /// Everything since: JPEG pictures.
+    Modern
+}
+
+/// How a picture has to be laid out for its key to show it upright.
+@derive(Copy, Eq, Show)
+pub enum Turn {
+    Upright
+    /// Upside down.
+    Half
+    /// Rows and columns swapped.
+    Swapped
+    /// A quarter turn to the left.
+    Left
+}
+
+pub struct Model {
+    name: str
+    /// USB product id. The vendor is always Elgato, 0fd9.
+    product: u32
+    columns: u64
+    rows: u64
+    /// The side of a key's picture, or 0 if keys show nothing.
+    pixels: u32
+    wire: Wire = .Modern
+    turn: Turn = .Half
+}
+
+pub fn all() -> Vec<Model> {
+    [
+        Model { name: "Stream Deck MK.2", product: 0x0080, columns: 5, rows: 3, pixels: 72 }
+        Model { name: "Stream Deck", product: 0x0060, columns: 5, rows: 3, pixels: 72, wire: .Original }
+        Model { name: "Stream Deck V2", product: 0x006d, columns: 5, rows: 3, pixels: 72 }
+        Model { name: "Stream Deck MK.2 Scissor Keys", product: 0x00a5, columns: 5, rows: 3, pixels: 72 }
+        Model { name: "Stream Deck Module 15", product: 0x00b9, columns: 5, rows: 3, pixels: 72 }
+        Model { name: "Stream Deck Module 15 Scissor Keys", product: 0x00e4, columns: 5, rows: 3, pixels: 72 }
+        Model { name: "Stream Deck Mini", product: 0x0063, columns: 3, rows: 2, pixels: 80, wire: .Mini, turn: .Swapped }
+        Model { name: "Stream Deck Mini MK.2", product: 0x0090, columns: 3, rows: 2, pixels: 80, wire: .Mini, turn: .Swapped }
+        Model { name: "Stream Deck Mini Discord Edition", product: 0x00b3, columns: 3, rows: 2, pixels: 80, wire: .Mini, turn: .Swapped }
+        Model { name: "Stream Deck Module 6", product: 0x00b8, columns: 3, rows: 2, pixels: 80, wire: .Mini, turn: .Swapped }
+        Model { name: "Stream Deck Neo", product: 0x009a, columns: 4, rows: 2, pixels: 96 }
+        Model { name: "Stream Deck XL", product: 0x006c, columns: 8, rows: 4, pixels: 96 }
+        Model { name: "Stream Deck XL V2", product: 0x008f, columns: 8, rows: 4, pixels: 96 }
+        Model { name: "Stream Deck Module 32", product: 0x00ba, columns: 8, rows: 4, pixels: 96 }
+        Model { name: "Stream Deck +", product: 0x0084, columns: 4, rows: 2, pixels: 120, turn: .Upright }
+        Model { name: "Stream Deck + XL", product: 0x00c6, columns: 9, rows: 4, pixels: 120, turn: .Left }
+        Model { name: "Stream Deck Pedal", product: 0x0086, columns: 3, rows: 1, pixels: 0 }
+    ]
+}
+
+/// The one to show while no deck is connected.
+pub fn usual() -> Model { Model { name: "Stream Deck MK.2", product: 0x0080, columns: 5, rows: 3, pixels: 72 } }
+
+pub fn Model.keys(m: Model) -> u64 { m.columns * m.rows }
+
+/// The side to draw key pictures at, also for decks that can't show them.
+pub fn Model.side(m: Model) -> u32 { if m.pixels == 0 { 72 } else { m.pixels } }
+
+pub fn by_product(product: u32) -> Option<Model> {
+    let models = all()
+    for i in 0..models.len() {
+        if models[i].product == product { return .Some(models.remove(i) catch { NotFound { .. } => return .None }) }
+    }
+    .None
+}
+
+/// The model that a hidraw `uevent` file describes.
+pub fn by_uevent(uevent: str) -> Option<Model> {
+    let mark = ":00000FD9:"
+    let at = uevent.find(mark) catch { NotFound { .. } => return .None }
+    let start = at + mark.len()
+    if uevent.len() < start + 8 { return .None }
+    let .Some(product) = hex(uevent[start..start + 8]) else { return .None }
+    by_product(product)
+}
+
+pub fn hex(text: str) -> Option<u32> {
+    if text.is_empty() || text.len() > 8 { return .None }
+    let n: u32 = 0
+    for i in 0..text.len() {
+        let .Some(digit) = std.enc.hex_nibble(text.byte(i)) else { return .None }
+        n = n * 16 + digit.to_u32()
+    }
+    .Some(n)
+}

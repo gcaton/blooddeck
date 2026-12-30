@@ -15,8 +15,8 @@ fn run() needs { std.sys.Unix, std.sys.Net, std.sys.Env } fails { std.sys.IoErro
     let fd = std.sys.Unix.connect(path)?
     defer std.sys.Net.close_quiet(move fd)
     send(fd, blooddeck.plugins.hello("counter"))?
-    let counts: Vec<u64> = Vec.filled(blooddeck.protocol.KEY_COUNT, 0)
-    let settings: Vec<std.json.Value> = Vec.filled(blooddeck.protocol.KEY_COUNT, .Null)
+    let counts: Vec<u64> = Vec.filled(blooddeck.devices.MOST_KEYS, 0)
+    let settings: Vec<std.json.Value> = Vec.filled(blooddeck.devices.MOST_KEYS, .Null)
     let peer = blooddeck.plugins.Peer { fd: 0 }
     loop {
         let chunk = std.bytes.Bytes.new()

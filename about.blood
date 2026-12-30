@@ -1,0 +1,6 @@
+/// What the app says about itself. `packaging/` repeats some of it; `e2e/test_about.py` compares.
+namespace blooddeck.about
+
+pub const VERSION: str = "0.1.0"
+pub const SOURCE: str = "https://github.com/gcaton/blooddeck"
+pub const PROBLEMS: str = "https://github.com/gcaton/blooddeck/issues"

@@ -1,6 +1,8 @@
 /// Draws key pictures offscreen with the same text engine as the window.
 namespace blooddeck.render
 
+/// Sizes below are for a key this many pixels wide, and grow with it.
+const BASE: f32 = 72.0
 const MAX_TEXT_WIDTH: f32 = 64.0
 const TEXT_PT: f32 = 15.0
 /// Label size and position when an icon sits above it.
@@ -52,12 +54,24 @@ struct Tile {
 
 pub struct Renderer {
     window: ui.Window
+    side: u32
 }
 
-/// Opens the offscreen surface; check `is_open` after.
-pub fn Renderer.open() -> Renderer needs { ui.WindowHost } {
-    let side = blooddeck.protocol.KEY_SIZE.to_f32()
-    Renderer { window: ui.Window.open(side, side, "key", .Dark, .Headless { scale: .Scale1x }) }
+fn open_window(side: u32) -> ui.Window needs { ui.WindowHost } {
+    ui.Window.open(side.to_f32(), side.to_f32(), "key", .Dark, .Headless { scale: .Scale1x })
+}
+
+/// Opens the offscreen surface for keys `side` pixels wide; check `is_open` after.
+pub fn Renderer.open(side: u32) -> Renderer needs { ui.WindowHost } {
+    Renderer { window: open_window(side), side }
+}
+
+/// Changes over to keys of another size.
+pub fn Renderer.fit(mut r: Renderer, side: u32) needs { ui.WindowHost } {
+    if side == r.side { return }
+    r.window.close()
+    r.window = open_window(side)
+    r.side = side
 }
 
 pub fn Renderer.is_open(r: Renderer) -> bool { r.window.is_open() }
@@ -65,31 +79,33 @@ pub fn Renderer.is_open(r: Renderer) -> bool { r.window.is_open() }
 pub fn Renderer.close(mut r: Renderer) needs { ui.WindowHost } { r.window.close() }
 
 /// The key picture with an icon, above the label if there is one.
-pub fn Renderer.icon_pixels(mut r: Renderer, label: str, paint: Paint, icon: blooddeck.icons.Icon) -> Vec<u8> needs { ui.WindowHost } {
-    let side = blooddeck.protocol.KEY_SIZE
-    if label.is_empty() {
-        let bytes = r.pixels_at("", paint, TEXT_PT, 0.0)
-        let edge = (side - blooddeck.icons.LARGE) / 2
-        blooddeck.icons.paint(mut bytes, side, icon.large, edge, edge)
-        return bytes
-    }
-    let bytes = r.pixels_at(label, paint, SMALL_TEXT_PT, SMALL_TEXT_TOP)
-    blooddeck.icons.paint(mut bytes, side, icon.small, (side - blooddeck.icons.SMALL) / 2, 6)
+pub fn Renderer.icon_pixels(mut r: Renderer, label: str, paint: Paint, icon: blooddeck.icons.Icon) -> Vec<u8> needs { ui.WindowHost } fails { image.Error } {
+    let grow = r.side.to_f32() / BASE
+    let bytes = if label.is_empty() { r.pixels_at("", paint, TEXT_PT, 0.0) } else { r.pixels_at(label, paint, SMALL_TEXT_PT * grow, SMALL_TEXT_TOP * grow) }
+    let usual = if label.is_empty() { blooddeck.icons.LARGE } else { blooddeck.icons.SMALL }
+    let size = (usual.to_f32() * grow).to_u32()
+    let left = (r.side - size) / 2
+    let top = if label.is_empty() { left } else { (6.0 * grow).to_u32() }
+    if size == blooddeck.icons.LARGE { blooddeck.icons.paint(mut bytes, r.side, icon.large, left, top) } else if size == blooddeck.icons.SMALL {
+        blooddeck.icons.paint(mut bytes, r.side, icon.small, left, top)
+    } else { blooddeck.icons.paint(mut bytes, r.side, image.resample(icon.window, size, size, .Lanczos)?, left, top) }
     bytes
 }
 
 /// The key picture with just a label.
 pub fn Renderer.pixels(mut r: Renderer, label: str, paint: Paint) -> Vec<u8> needs { ui.WindowHost } {
-    r.pixels_at(label, paint, TEXT_PT, (blooddeck.protocol.KEY_SIZE.to_f32() - TEXT_PT * 1.3) / 2.0)
+    let pt = TEXT_PT * r.side.to_f32() / BASE
+    r.pixels_at(label, paint, pt, (r.side.to_f32() - pt * 1.3) / 2.0)
 }
 
 /// Upright RGBA pixels with the label's line at `top`. Long labels shrink to fit.
 fn Renderer.pixels_at(mut r: Renderer, label: str, paint: Paint, size: f32, top: f32) -> Vec<u8> needs { ui.WindowHost } {
-    let side = blooddeck.protocol.KEY_SIZE.to_f32()
+    let side = r.side.to_f32()
+    let widest = MAX_TEXT_WIDTH * side / BASE
     let pt = size
     let width = r.window.measure_text(label, pt, 0, "")
-    if width > MAX_TEXT_WIDTH {
-        pt = pt * MAX_TEXT_WIDTH / width
+    if width > widest {
+        pt = pt * widest / width
         width = r.window.measure_text(label, pt, 0, "")
     }
     let tile = Tile { label: label.clone(), paint: Paint { look: paint.look, color: paint.color.clone() }, pt, left: (side - width) / 2.0, top: top + (size - pt) * 0.65 }
@@ -97,7 +113,7 @@ fn Renderer.pixels_at(mut r: Renderer, label: str, paint: Paint, size: f32, top:
     scene.prefer(.Instant)
     let kind = scene.step_with(tile, mut r.window, ui.OutlineText { advance: 8.5 }, draw)
     let _ = r.window.present_offscreen(mut scene, kind, false)
-    let count: u64 = blooddeck.protocol.KEY_SIZE.to_u64() * blooddeck.protocol.KEY_SIZE.to_u64() * 4
+    let count: u64 = r.side.to_u64() * r.side.to_u64() * 4
     let bytes: Vec<u8> = Vec.filled(count, 0u8)
     let _ = r.window.read_pixels(mut bytes)
     let i: u64 = 0

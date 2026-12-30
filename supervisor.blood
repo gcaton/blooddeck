@@ -10,6 +10,8 @@ const LONGEST_WAIT: u64 = 60
 pub struct Run {
     name: str
     command: Vec<str>
+    /// Whether it comes with the app, and so runs wherever the app does.
+    bundled: bool = false
     /// The running process, or 0.
     pid: i32 = 0
     started: u64 = 0
@@ -22,7 +24,7 @@ pub struct Run {
 pub fn Run.new(spec: blooddeck.config.PluginSpec) -> Run {
     // This program is also every bundled plugin, and this path finds it even after an update.
     let command: Vec<str> = if spec.run.is_empty() { ["/proc/self/exe", "--plugin", spec.name.clone()] } else { spec.run.clone() }
-    Run { name: spec.name.clone(), command: move command, start_at: 1 }
+    Run { name: spec.name.clone(), command: move command, bundled: spec.run.is_empty(), start_at: 1 }
 }
 
 /// Seconds to wait after this many failures in a row: 1, 2, 4 and so on.

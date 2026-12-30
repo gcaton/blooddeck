@@ -50,12 +50,17 @@ pub fn places(icon: str, config_dir: str, home: str, data_dirs: Vec<str>) -> Vec
 }
 
 /// The desktop's data folders, the user's own first.
-pub fn data_dirs() -> Vec<str> needs { std.sys.Env } {
+pub fn data_dirs() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? ""
     let out: Vec<str> = [std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(home, ".local/share")]
     let system = std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
     for dir in system.split(":") {
         if dir.starts_with("/") { out.push(dir.clone()) }
+    }
+    if blooddeck.sandbox.is_inside() {
+        for dir in blooddeck.sandbox.data_dirs() {
+            out.push(dir.clone())
+        }
     }
     out
 }

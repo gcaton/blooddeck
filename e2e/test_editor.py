@@ -85,7 +85,7 @@ with Session() as s:
     time.sleep(0.4)
     w.shot("refused.png")
     s.check("an unknown hotkey is refused", s.config.read_text() == before)
-    w.click(528, 37)  # Next
+    w.click(461, 37)  # Next
     w.click_key(0)
     w.clear()
     w.type("other")

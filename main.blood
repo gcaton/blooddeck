@@ -1,4 +1,4 @@
-/// Spike: drive a Stream Deck MK.2 from Blood with no C or Rust code.
+/// The command line: tries a deck without the window.
 namespace blooddeck
 
 const USAGE: str = "usage: blooddeck info | brightness PERCENT | draw KEY | watch SECONDS | autostart on PROGRAM | autostart off\n"
@@ -34,15 +34,17 @@ fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, st
         blooddeck.autostart.disable()?
         return 0
     }
-    let .Some(path) = blooddeck.hid.find_mk2()? else {
-        std.sys.Stdio.eprintln("no Stream Deck MK.2 found")
+    let .Some(found) = blooddeck.hid.find()? else {
+        std.sys.Stdio.eprintln("no Stream Deck found")
         return 1
     }
-    let fd = std.sys.Fs.open(path, .ReadWrite)?
+    let m = found.model
+    let fd = std.sys.Fs.open(found.path, .ReadWrite)?
     defer std.sys.Fs.close_quiet(move fd)
+    let raw = fd.borrow().raw_fd()
     if args[0] == "info" {
-        let version = blooddeck.hid.firmware(fd)?
-        std.sys.Stdio.write_out("Stream Deck MK.2 at $path, firmware $version\n")?
+        let version = blooddeck.hid.firmware(raw, m)?
+        std.sys.Stdio.write_out("${m.name} at ${found.path}, firmware $version\n")?
         return 0
     }
     if args.len() < 2 {
@@ -51,15 +53,15 @@ fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, st
     }
     let number = std.num.parse_u64(args[1])?
     if args[0] == "brightness" && number <= 100 {
-        blooddeck.hid.set_brightness(fd, number.to_u8())?
+        blooddeck.hid.set_brightness(raw, m, number.to_u8())?
         return 0
     }
-    if args[0] == "draw" && number < blooddeck.protocol.KEY_COUNT {
-        blooddeck.hid.draw(fd.borrow().raw_fd(), number.to_u8(), blooddeck.art.drop_jpeg(false)?)?
+    if args[0] == "draw" && number < m.keys() {
+        blooddeck.hid.draw(raw, m, number, blooddeck.art.drop_picture(m, false)?)?
         return 0
     }
     if args[0] == "watch" && number <= 3600 {
-        watch(fd, number)?
+        watch(raw, m, number)?
         return 0
     }
     std.sys.Stdio.write_out(USAGE)?
@@ -67,25 +69,25 @@ fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, st
 }
 
 /// Draws a drop on every key, then lights each one while it is held.
-fn watch(fd: std.os.Fd, seconds: u64) needs { std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno, image.Error } {
-    let idle = blooddeck.art.drop_jpeg(false)?
-    let lit = blooddeck.art.drop_jpeg(true)?
-    for key in 0..blooddeck.protocol.KEY_COUNT {
-        blooddeck.hid.draw(fd.borrow().raw_fd(), key.to_u8(), idle)?
+fn watch(raw: i32, m: blooddeck.devices.Model, seconds: u64) needs { std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno, image.Error } {
+    let idle = blooddeck.art.drop_picture(m, false)?
+    let lit = blooddeck.art.drop_picture(m, true)?
+    for key in 0..m.keys() {
+        blooddeck.hid.draw(raw, m, key, idle)?
     }
-    let held: Vec<bool> = Vec.filled(blooddeck.protocol.KEY_COUNT, false)
+    let held: Vec<bool> = Vec.filled(m.keys(), false)
     let deadline = std.sys.Clock.now() + seconds * 1000000000
     while std.sys.Clock.now() < deadline {
-        let .Some(keys) = blooddeck.hid.read_keys(fd.borrow().raw_fd(), 200)? else { continue }
+        let .Some(keys) = blooddeck.hid.read_keys(raw, m, 200)? else { continue }
         for key in 0..keys.len() {
             if keys[key] == held[key] { continue }
             held[key] = keys[key]
             let word = if keys[key] { "down" } else { "up" }
             std.sys.Stdio.write_out("key $key $word\n")?
             if keys[key] {
-                blooddeck.hid.draw(fd.borrow().raw_fd(), key.to_u8(), lit)?
+                blooddeck.hid.draw(raw, m, key, lit)?
             } else {
-                blooddeck.hid.draw(fd.borrow().raw_fd(), key.to_u8(), idle)?
+                blooddeck.hid.draw(raw, m, key, idle)?
             }
         }
     }

@@ -10,6 +10,7 @@ fn click(id: u32, kind: str) -> blooddeck.dbus.Message {
 test "menu clicks become events" {
     assert chosen(click(SHOW, "clicked"))? == .Some(.ShowWindow)
     assert chosen(click(QUIT, "clicked"))? == .Some(.Quit)
+    assert chosen(click(ABOUT, "clicked"))? == .Some(.About)
     assert chosen(click(QUIT, "hovered"))? == .None
     assert chosen(click(99, "clicked"))? == .None
 }

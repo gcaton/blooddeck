@@ -1,9 +1,12 @@
 /// Key pictures drawn in code.
 namespace blooddeck.art
 
+/// The side of the drop picture.
+pub const DROP: u32 = 72
+
 /// A 72x72 blood drop on a dark key, as upright RGBA pixels.
 pub fn drop_pixels(lit: bool) -> Vec<u8> {
-    let n: i64 = blooddeck.protocol.KEY_SIZE.to_i64()
+    let n: i64 = DROP.to_i64()
     let pixels: Vec<u8> = []
     for y in 0..n {
         for x in 0..n {
@@ -19,21 +22,66 @@ pub fn drop_pixels(lit: bool) -> Vec<u8> {
     pixels
 }
 
-pub fn drop_jpeg(lit: bool) -> Vec<u8> fails { image.Error } {
-    key_jpeg(drop_pixels(lit))?
+/// The drop, ready to send to a deck.
+pub fn drop_picture(m: blooddeck.devices.Model, lit: bool) -> Vec<u8> fails { image.Error } {
+    let drop = image.Image { w: DROP, h: DROP, pixels: drop_pixels(lit) }
+    if m.side() == DROP { return key_picture(m, drop.pixels)? }
+    key_picture(m, image.resample(drop, m.side(), m.side(), .Lanczos)?.pixels)?
 }
 
-/// Upright 72x72 RGBA pixels as a JPEG, turned 180 degrees the way the MK.2 expects.
-pub fn key_jpeg(upright: [u8]) -> Vec<u8> fails { image.Error } {
-    let count = upright.len() / 4
-    let turned: Vec<u8> = []
-    for i in 0..count {
-        for channel in 0..4u64 {
-            turned.push(upright[(count - 1 - i) * 4 + channel])
+/// Upright square RGBA pixels, turned and encoded the way the deck wants a key's picture.
+pub fn key_picture(m: blooddeck.devices.Model, upright: [u8]) -> Vec<u8> fails { image.Error } {
+    let side = m.side().to_u64()
+    if upright.len() != side * side * 4 { fail image.Error.Malformed }
+    let turned = turn(upright, side, m.turn)
+    if m.wire == .Modern { image.jpeg_encode(image.Image { w: m.side(), h: m.side(), pixels: move turned }, 90)? } else { bmp(turned, side) }
+}
+
+fn turn(upright: [u8], side: u64, how: blooddeck.devices.Turn) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(upright.len())
+    for y in 0..side {
+        for x in 0..side {
+            let from = match how {
+                .Upright => y * side + x
+                .Half => (side - 1 - y) * side + side - 1 - x
+                .Swapped => x * side + y
+                .Left => x * side + side - 1 - y
+            }
+            for channel in 0..4u64 {
+                out.push(upright[from * 4 + channel])
+            }
         }
     }
-    let size = blooddeck.protocol.KEY_SIZE
-    image.jpeg_encode(image.Image { w: size, h: size, pixels: turned }, 90)?
+    out
+}
+
+/// A 24-bit BMP. Key sides are multiples of 4, so rows need no padding.
+fn bmp(pixels: [u8], side: u64) -> Vec<u8> {
+    let size = side * side * 3
+    let out = std.bytes.Bytes.new()
+    out.push_str("BM")
+    out.push_u32_le((54 + size).to_u32())
+    out.push_u32_le(0)
+    out.push_u32_le(54)
+    out.push_u32_le(40)
+    out.push_u32_le(side.to_u32())
+    out.push_u32_le(side.to_u32())
+    out.push_u16_le(1)
+    out.push_u16_le(24)
+    out.push_u32_le(0)
+    out.push_u32_le(size.to_u32())
+    for _ in 0..4 {
+        out.push_u32_le(0)
+    }
+    for row in 0..side {
+        for x in 0..side {
+            let at = ((side - 1 - row) * side + x) * 4
+            out.push_byte(pixels[at + 2])
+            out.push_byte(pixels[at + 1])
+            out.push_byte(pixels[at])
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
 }
 
 /// A circle centred at (36, 44) with a tip reaching up to y = 10.

@@ -1,51 +1,75 @@
-/// Stream Deck MK.2 wire format. Pure code: no device access.
+/// Stream Deck wire formats. Pure code: no device access.
 /// Derived from the MPL-2.0 `elgato-streamdeck` Rust crate.
 namespace blooddeck.protocol
 
-pub const KEY_COUNT: u64 = 15
-pub const KEY_SIZE: u32 = 72
+/// Longer than any deck's input report.
 pub const INPUT_REPORT_LEN: u64 = 512
-pub const FEATURE_REPORT_LEN: u64 = 32
-
-const IMAGE_REPORT_LEN: u64 = 1024
-const IMAGE_HEADER_LEN: u64 = 8
-const IMAGE_PAYLOAD_LEN: u64 = 1016
-const KEYS_OFFSET: u64 = 4
-
-/// True when a hidraw `uevent` file describes a Stream Deck MK.2 (0fd9:0080).
-pub fn is_mk2_uevent(uevent: str) -> bool {
-    uevent.contains(":00000FD9:00000080")
-}
 
 /// The feature report that sets brightness; `percent` is capped at 100.
-pub fn brightness_report(percent: u8) -> Vec<u8> {
+pub fn brightness_report(m: blooddeck.devices.Model, percent: u8) -> Vec<u8> {
     let level: u8 = if percent > 100 { 100 } else { percent }
-    let report: Vec<u8> = Vec.filled(FEATURE_REPORT_LEN, 0u8)
-    report[0] = 3
-    report[1] = 8
-    report[2] = level
+    if m.wire == .Modern {
+        let report: Vec<u8> = Vec.filled(32, 0u8)
+        report[0] = 3
+        report[1] = 8
+        report[2] = level
+        return report
+    }
+    let report: Vec<u8> = Vec.filled(17, 0u8)
+    report[0] = 5
+    report[1] = 0x55
+    report[2] = 0xaa
+    report[3] = 0xd1
+    report[4] = 1
+    report[5] = level
     report
 }
 
-/// Splits a JPEG into the fixed-size output reports that draw it on `key`.
-pub fn image_reports(key: u8, jpeg: [u8]) -> Vec<Vec<u8>> {
+/// The feature report to ask for the firmware version: its number, length, and where the text starts.
+pub fn firmware_report(m: blooddeck.devices.Model) -> (u8, u64, u64) {
+    if m.wire == .Modern { return (5, 32, 6) }
+    (if m.product == 0x00b8 { 0xa1 } else { 4 }, 17, 5)
+}
+
+/// The first Stream Deck counts each row from the right.
+fn wire_key(m: blooddeck.devices.Model, key: u64) -> u64 {
+    if m.wire != .Original { return key }
+    let col = key % m.columns
+    key - col + (m.columns - 1 - col)
+}
+
+/// Splits an encoded picture into the fixed-size output reports that draw it on `key`.
+pub fn image_reports(m: blooddeck.devices.Model, key: u64, picture: [u8]) -> Vec<Vec<u8>> {
+    let length: u64 = if m.wire == .Original { 8191 } else { 1024 }
+    let head: u64 = if m.wire == .Modern { 8 } else { 16 }
+    // The first Stream Deck wants exactly two halves.
+    let most = if m.wire == .Original { std.num.max((picture.len() + 1) / 2, 1) } else { length - head }
     let reports: Vec<Vec<u8>> = []
     let sent: u64 = 0
     let page: u64 = 0
-    while sent < jpeg.len() {
-        let left = jpeg.len() - sent
-        let size: u64 = if left < IMAGE_PAYLOAD_LEN { left } else { IMAGE_PAYLOAD_LEN }
-        let report: Vec<u8> = Vec.filled(IMAGE_REPORT_LEN, 0u8)
+    let target = wire_key(m, key)
+    while sent < picture.len() {
+        let left = picture.len() - sent
+        let size = std.num.min(left, most)
+        let last: u8 = if size == left { 1 } else { 0 }
+        let report: Vec<u8> = Vec.filled(length, 0u8)
         report[0] = 2
-        report[1] = 7
-        report[2] = key
-        report[3] = if size == left { 1 } else { 0 }
-        report[4] = (size & 255).to_u8()
-        report[5] = (size >> 8).to_u8()
-        report[6] = (page & 255).to_u8()
-        report[7] = (page >> 8).to_u8()
+        if m.wire == .Modern {
+            report[1] = 7
+            report[2] = target.to_u8()
+            report[3] = last
+            report[4] = (size & 255).to_u8()
+            report[5] = (size >> 8).to_u8()
+            report[6] = (page & 255).to_u8()
+            report[7] = (page >> 8).to_u8()
+        } else {
+            report[1] = 1
+            report[2] = (page + if m.wire == .Original { 1 } else { 0 }).to_u8()
+            report[4] = last
+            report[5] = (target + 1).to_u8()
+        }
         for i in 0..size {
-            report[IMAGE_HEADER_LEN + i] = jpeg[sent + i]
+            report[head + i] = picture[sent + i]
         }
         reports.push(move report)
         sent += size
@@ -54,13 +78,10 @@ pub fn image_reports(key: u8, jpeg: [u8]) -> Vec<Vec<u8>> {
     reports
 }
 
-/// Key states from an input report, or `.None` if it isn't a key report.
-pub fn key_states(report: [u8]) -> Option<Vec<bool>> {
-    if report.len() < KEYS_OFFSET + KEY_COUNT { return .None }
-    if report[0] != 1 || report[1] != 0 { return .None }
-    let states: Vec<bool> = []
-    for i in 0..KEY_COUNT {
-        states.push(report[KEYS_OFFSET + i] != 0)
-    }
-    .Some(states)
+/// Key states from an input report, or `.None` if it isn't a key report, such as one about a dial.
+pub fn key_states(m: blooddeck.devices.Model, report: [u8]) -> Option<Vec<bool>> {
+    let first: u64 = if m.wire == .Modern { 4 } else { 1 }
+    if report.len() < first + m.keys() || report[0] != 1 { return .None }
+    if m.wire == .Modern && report[1] != 0 { return .None }
+    .Some([report[first + wire_key(m, i)] != 0 for i in 0..m.keys()])
 }

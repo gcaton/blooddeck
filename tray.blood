@@ -6,6 +6,7 @@ const MENU_PATH: str = "/Menu"
 const REGISTER_SERIAL: u32 = 2
 const SHOW: u32 = 1
 const QUIT: u32 = 2
+const ABOUT: u32 = 3
 
 /// What the user chose, or news about the tray itself.
 @derive(Copy, Eq, Show)
@@ -15,6 +16,7 @@ pub enum Event {
     /// The desktop has no tray, so the window must stay reachable.
     Refused
     ShowWindow
+    About
     Quit
 }
 
@@ -80,6 +82,7 @@ fn chosen(m: blooddeck.dbus.Message) -> Option<Event> fails { std.Malformed } {
     let (kind, _) = blooddeck.dbus.text_at(m.body, 4)?
     if kind != "clicked" { return .None }
     if id == SHOW { return .Some(.ShowWindow) }
+    if id == ABOUT { return .Some(.About) }
     if id == QUIT { return .Some(.Quit) }
     .None
 }
@@ -113,6 +116,7 @@ fn reply_body(m: blooddeck.dbus.Message, mut w: blooddeck.dbus.Writer) -> Option
         w.array(8) { mut w => w.entry_text("children-display", "s", "submenu") }
         w.array(1) { mut w =>
             menu_item(mut w, SHOW, "Show window")
+            menu_item(mut w, ABOUT, "Settings and about")
             menu_item(mut w, QUIT, "Quit")
         }
         return .Some("u(ia{sv}av)")
@@ -120,6 +124,7 @@ fn reply_body(m: blooddeck.dbus.Message, mut w: blooddeck.dbus.Writer) -> Option
     if m.member == "GetGroupProperties" {
         w.array(8) { mut w =>
             labelled(mut w, SHOW, "Show window")
+            labelled(mut w, ABOUT, "Settings and about")
             labelled(mut w, QUIT, "Quit")
         }
         return .Some("a(ia{sv})")
@@ -157,7 +162,7 @@ fn item_properties(mut w: blooddeck.dbus.Writer) {
     w.text("IconPixmap")
     w.signature("a(iiay)")
     w.array(8) { mut w =>
-        let side = blooddeck.protocol.KEY_SIZE
+        let side = blooddeck.art.DROP
         w.align(8)
         w.u32(side)
         w.u32(side)

@@ -1,0 +1,19 @@
+namespace blooddeck.devices
+
+test "decks are recognised by their product id" {
+    assert by_uevent("HID_ID=0003:00000FD9:00000080\nHID_NAME=x\n") is .Some(m) && m.name == "Stream Deck MK.2"
+    assert by_uevent("HID_ID=0003:00000FD9:0000006C\n") is .Some(m) && m.keys() == 32
+    assert by_uevent("HID_ID=0003:00000FD9:00001234\n").is_none()
+    assert by_uevent("HID_ID=0003:0000046D:00000080\n").is_none()
+    assert by_uevent("HID_ID=0003:00000FD9:00").is_none()
+}
+
+test "the table makes sense" {
+    let seen: Set<u32> = Set.new()
+    for m in all() {
+        assert seen.insert(m.product)
+        assert m.keys() >= 1 && m.keys() <= MOST_KEYS
+        assert m.pixels == 0 || (m.pixels >= 72 && m.pixels <= 120)
+    }
+    assert all()[0].product == usual().product
+}
