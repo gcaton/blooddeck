@@ -145,13 +145,34 @@ pub fn Key.is_blank(k: Key) -> bool {
     k.label.is_empty() && k.icon.is_empty() && k.color.is_empty() && k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty()
 }
 
-/// Makes two keys trade places. Either may have no entry.
-pub fn Config.swap_keys(mut c: Config, profile: str, a: u64, b: u64) fails { Invalid } {
-    let place = c.find_profile(profile)?
-    for k in mut c.profiles[place].keys {
-        if k.key == a { k.key = b } else if k.key == b { k.key = a }
+/// Makes key `a` of one profile and key `b` of another, or of the same, trade places. Either may have
+/// no entry.
+pub fn Config.swap_keys(mut c: Config, profile: str, a: u64, other: str, b: u64) fails { Invalid } {
+    let from = c.find_profile(profile)?
+    let to = c.find_profile(other)?
+    let there = c.take_key(from, a)
+    let here: Option<Key> = if from == to && a == b { .None } else { c.take_key(to, b) }
+    if move there is .Some(k) {
+        k.key = b
+        c.profiles[to].keys.push(move k)
     }
-    c.profiles[place].keys.sort_by() { x, y => x.key.cmp(y.key) }
+    if move here is .Some(k) {
+        k.key = a
+        c.profiles[from].keys.push(move k)
+    }
+    for i in [from, to] {
+        c.profiles[i].keys.sort_by() { x, y => x.key.cmp(y.key) }
+    }
+}
+
+/// Takes the entry for a key out of the profile at `place`, if there is one.
+fn Config.take_key(mut c: Config, place: u64, key: u64) -> Option<Key> {
+    let out: Option<Key> = .None
+    for k in c.profiles[place].keys {
+        if k.key == key { out = .Some(k.clone()) }
+    }
+    c.profiles[place].keys.retain { k => k.key != key }
+    out
 }
 
 /// Puts something from the library on a key, in place of what was there. The key keeps its colour.

@@ -67,6 +67,9 @@ The deck is on the left, with the profiles under it. The **Library** on the righ
 - Click a key in use to change it: its look or icon, label, colour, and what happens **when pressed**. **Change** puts
   something else on it, **Clear key** empties it.
 - Drag a key onto another to trade places.
+- To move a key to another profile, hold it over that profile's card until it opens, then drop it on a key. Or let go on
+  the card right away: it goes to the same place there, or the first empty key. The arrows beside the cards work too, and
+  so do things from the library.
 - Every change is saved and on the deck at once. **Undo**, or Ctrl+Z, takes back the last ones. If something can't be
   used, such as an unknown hotkey, the form says so and stays until it is right or you leave it twice.
 - **Done**, Escape or a second click on the key goes back to the library.

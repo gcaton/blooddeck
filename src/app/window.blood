@@ -305,6 +305,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                 if s.icon.fd >= 0 { sh.fd(s.icon.fd, .TrayReady) }
                 if s.deck >= 0 { sh.fd(s.deck, .DeckReady) }
                 sh.every("tick", std.time.seconds(1), .Tick)
+                if s.opening() is .Some(spot) { sh.every("hold $spot", std.time.millis(500), .Hold { spot }) }
                 if s.typed > 0 { sh.every("settle", std.time.millis(400), .Settle) }
                 sh.fd(listen_fd, .PluginConnect)
                 for p in s.peers {
@@ -363,9 +364,12 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             .Move => {
                                 // A click can shake a little.
                                 let far = std.f32.abs(moment.dx) + std.f32.abs(moment.dy) > 8.0
-                                if far || s.drag.is_some() { s.drag = .Some(blooddeck.state.Drag { from, item, x: moment.x, y: moment.y, over }) }
+                                if far || s.drag.is_some() { s.drag_to(from, item, moment.x, moment.y, over) }
                             }
-                            .Cancel => { s.drag = .None }
+                            .Cancel => {
+                                let was = std.mem.replace(mut s.drag, .None)
+                                if move was is .Some(drag) { go_home(mut s, drag.home) }
+                            }
                             .End => {
                                 let was = std.mem.replace(mut s.drag, .None)
                                 if move was is .Some(drag) { drop(mut s, move drag, mut config_text, at) } else if from is .Some(key) {
@@ -374,6 +378,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             }
                         }
                     }
+                    .Hold { spot } => open_held(mut s, spot, mut config_text, at)
                     .AllowMonitor => ask_access(mut s)
                     .Record => {
                         if s.recorder.is_some() {
@@ -397,8 +402,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         }
                     }
                     .Turn { by } => {
-                        let count = s.config.profiles.len().to_i64()
-                        turn_to(mut s, ((s.profile.to_i64() + by + count) % count).to_u64(), mut config_text, at)
+                        turn_to(mut s, s.turned(by), mut config_text, at)
                     }
                     .ShowProfile { index } => {
                         if index != s.profile { return turn_to(mut s, index, mut config_text, at) }

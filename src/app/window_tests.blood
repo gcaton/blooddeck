@@ -95,6 +95,36 @@ test "the library offers what is installed, and the rest when asked" {
     let _ = place(drawn(s, WIDTH, HEIGHT), form.child("nothing"))?
 }
 
+test "a drag finds the cards and arrows under it, on every deck and size" {
+    let bar = ui.key("all").child("root").child("deck").child("strip")
+    for count in [0u64, 20] {
+        let s = example()?
+        for i in 0..count {
+            s.config.add_profile("p$i", "main")?
+        }
+        s.show_profile(s.config.profiles.len() / 2)
+        for m in blooddeck.devices.all() {
+            s.model = m.clone()
+            for i in 0..5 {
+                let scene = drawn(s, WIDTHS[i], HEIGHTS[i])
+                let at = layout(s.model, ui.Size.new(WIDTHS[i], HEIGHTS[i]))
+                for index in 0..s.config.profiles.len() {
+                    let .Some(r) = scene.rect_of(bar.child("profile$index")) else { continue }
+                    assert spot_at(s, at, r.x + 3.0, r.y + 3.0) == .Some(.Card { index })
+                    assert spot_at(s, at, r.x + r.w - 3.0, r.y + r.h - 3.0) == .Some(.Card { index })
+                }
+                let new = place(scene, bar.child("new"))?
+                assert spot_at(s, at, new.x + new.w / 2.0, new.y + new.h / 2.0).is_none()
+                if count == 0 { continue }
+                let back = place(scene, bar.child("previous"))?
+                let on = place(scene, bar.child("next"))?
+                assert spot_at(s, at, back.x + back.w / 2.0, back.y + back.h / 2.0) == .Some(.Turn { by: -1 })
+                assert spot_at(s, at, on.x + on.w / 2.0, on.y + on.h / 2.0) == .Some(.Turn { by: 1 })
+            }
+        }
+    }
+}
+
 test "many profiles show the ones around the current" {
     let s = example()?
     for i in 0..20u64 {

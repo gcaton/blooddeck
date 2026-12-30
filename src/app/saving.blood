@@ -166,22 +166,76 @@ fn put_item(mut s: blooddeck.state.State, id: str, key: Option<u64>, mut text: s
     if item.plugin.is_empty() && s.panel == .EditKey { s.editor.press = item.press }
 }
 
+/// Opens the profile that something was held over, to drop it there.
+fn open_held(mut s: blooddeck.state.State, spot: blooddeck.state.Spot, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    // The mouse may have moved on since.
+    if s.opening() != .Some(spot) { return }
+    if !leave_key(mut s, mut text, at) { return s.stick_drag() }
+    s.open_during_drag(spot)
+    announce(mut s)
+}
+
+/// Shows the profile that a drag started from again.
+fn go_home(mut s: blooddeck.state.State, home: str) needs { std.sys.ProcSys, std.os.Libc } {
+    let .Some(index) = s.profile_called(home) else { return }
+    if index == s.profile { return }
+    s.show_profile(index)
+    announce(mut s)
+}
+
 /// Lets go of what was dragged. A key trades places with the one it lands on.
 fn drop(mut s: blooddeck.state.State, move drag: blooddeck.state.Drag, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
-    let .Some(to) = drag.over else { return }
-    if drag.from == .Some(to) || !leave_key(mut s, mut text, at) { return }
-    let .Some(from) = drag.from else { return put_item(mut s, drag.item, .Some(to), mut text, at) }
+    if drag.stuck { return }
+    let to: u64 = match drag.over {
+        .Some(.Key { key }) => key
+        .Some(.Card { index }) => return drop_on_card(mut s, drag, index, mut text, at)
+        _ => return go_home(mut s, drag.home)
+    }
     let profile = s.profile_name()
-    let next = change(s, text, at.config) { mut c => c.swap_keys(profile, from, to)? } catch {
+    if (drag.from == .Some(to) && drag.home == profile) || !leave_key(mut s, mut text, at) { return }
+    let .Some(from) = drag.from else { return put_item(mut s, drag.item, .Some(to), mut text, at) }
+    // What a plugin saved for the key a moment ago must move with it.
+    if save_settings(mut s, text, at.config) is .Some(next) { text = next }
+    let next = change(s, text, at.config) { mut c => c.swap_keys(drag.home, from, profile, to)? } catch {
         blooddeck.config.Invalid { reason } => {
+            go_home(mut s, drag.home)
             s.status = "Not moved: $reason"
             return
         }
     }
     commit(mut s, mut text, next, "", at)
     // What was chosen stays chosen, wherever it went.
-    if s.chosen == .Some(from) { s.chosen = .Some(to) } else if s.chosen == .Some(to) { s.chosen = .Some(from) }
+    if s.chosen == .Some(from) { s.chosen = .Some(to) } else if drag.home != profile { s.chosen = .None } else if s.chosen == .Some(to) { s.chosen = .Some(from) }
     show_key(mut s)
+}
+
+/// Puts what was dragged on a free key of the profile at `index`: the same key as before, if it can.
+fn drop_on_card(mut s: blooddeck.state.State, drag: blooddeck.state.Drag, index: u64, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    // Once its profile is open, that stays.
+    if index != s.profile { go_home(mut s, drag.home) }
+    if index >= s.config.profiles.len() { return }
+    let profile = s.config.profiles[index].name.clone()
+    if (drag.from.is_some() && profile == drag.home) || !leave_key(mut s, mut text, at) { return }
+    let .Some(to) = s.free_place(index, drag.from) else {
+        go_home(mut s, drag.home)
+        s.status = "Not moved: every key on $profile is in use."
+        return
+    }
+    if save_settings(mut s, text, at.config) is .Some(next) { text = next }
+    let next = change(s, text, at.config) { mut c =>
+        if drag.from is .Some(from) { c.swap_keys(drag.home, from, profile, to)? } else if blooddeck.catalog.item(c, drag.item) is .Some(item) { c.put_item(profile, to, item)? }
+    } catch {
+        blooddeck.config.Invalid { reason } => {
+            go_home(mut s, drag.home)
+            s.status = "Not moved: $reason"
+            return
+        }
+    }
+    commit(mut s, mut text, next, "", at)
+    if s.profile_name() != drag.home || (drag.from.is_some() && s.chosen == drag.from) {
+        s.chosen = .None
+        show_key(mut s)
+    }
 }
 
 /// Leaves the key in the form with nothing on it.

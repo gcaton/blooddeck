@@ -91,12 +91,30 @@ test "a plugin that comes with the app needs no program" {
 
 test "keys trade places and can be cleared" {
     let c = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":1,\"label\":\"x\"},{\"key\":4,\"label\":\"y\"}]}]}")?
-    c.swap_keys("a", 1, 4)?
+    c.swap_keys("a", 1, "a", 4)?
     assert c.profiles[0].keys[0].label == "y" && c.profiles[0].keys[0].key == 1 && c.profiles[0].keys[1].key == 4
-    c.swap_keys("a", 4, 0)?
+    c.swap_keys("a", 4, "a", 0)?
     assert c.profiles[0].keys[0].key == 0 && c.profiles[0].keys[0].label == "x"
     c.clear_key("a", 0)?
     assert c.profiles[0].keys.len() == 1 && c.profiles[0].keys[0].label == "y"
+}
+
+test "keys trade places between profiles with all that is on them" {
+    let c = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":1,\"label\":\"x\",\"color\":\"#112233\",\"plugin\":\"counter\",\"settings\":{\"n\":3}},{\"key\":2,\"label\":\"z\"}]},{\"name\":\"b\",\"keys\":[{\"key\":1,\"label\":\"y\"}]}],\"plugins\":[{\"name\":\"counter\"}]}")?
+    c.swap_keys("a", 1, "b", 0)?
+    assert [k.key for k in c.profiles[0].keys] == [2]
+    assert [k.key for k in c.profiles[1].keys] == [0, 1]
+    let k = c.profiles[1].keys[0].clone()
+    assert k.label == "x" && k.color == "#112233" && k.plugin == "counter" && k.settings is .Some(_)
+    c.swap_keys("b", 1, "a", 2)?
+    assert c.profiles[0].keys[0].label == "y" && c.profiles[0].keys[0].key == 2
+    assert c.profiles[1].keys[1].label == "z" && c.profiles[1].keys[1].key == 1
+    let _ = format(c)?
+    let why = try {
+        c.swap_keys("a", 2, "gone", 1)?
+        ""
+    } catch { Invalid { reason } => reason }
+    assert why == "the profile gone no longer exists" && c.profiles[0].keys.len() == 1
 }
 
 test "a key can show a plugin and do something else" {

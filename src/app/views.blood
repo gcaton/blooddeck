@@ -54,8 +54,10 @@ pub enum Msg {
     Select { key: u64 }
     /// Something from the library was chosen, to go on a key.
     Take { id: str }
-    /// A key or something from the library is pressed, dragged or let go, over that key of the deck.
-    Drag { from: Option<u64>, item: str, moment: ui.DragEvent, over: Option<u64> }
+    /// A key or something from the library is pressed, dragged or let go, over that place.
+    Drag { from: Option<u64>, item: str, moment: ui.DragEvent, over: Option<blooddeck.state.Spot> }
+    /// What is dragged stayed over that place for a while.
+    Hold { spot: blooddeck.state.Spot }
     /// Something else is wanted on the key in the form.
     Change
     /// The key in the form should have nothing on it.
@@ -235,6 +237,56 @@ fn key_at(m: blooddeck.devices.Model, at: Layout, x: f32, y: f32) -> Option<u64>
     .Some(down.to_u64() * m.columns + across.to_u64())
 }
 
+/// Which cards are in the strip under the deck, and where it is.
+@derive(Copy)
+struct Strip {
+    /// Whether every profile fits, without arrows.
+    all: bool
+    first: u64
+    most: u64
+    card: ui.Size
+    left: f32
+    top: f32
+}
+
+/// As many cards as fit around the profile that is showing, or that was when the drag began.
+fn strip(s: blooddeck.state.State, at: Layout) -> Strip {
+    let card = card_size(s.model)
+    let count = s.config.profiles.len()
+    let around = if s.drag is .Some(d) { d.around } else { s.profile }
+    let room = at.room.w - at.side - EDGE * 2.0
+    let step = card.w + CARD_GAP
+    let all = step * (count + 1).to_f32() <= room + CARD_GAP
+    let arrows = if all { 0.0 } else { (TALL + CARD_GAP) * 2.0 }
+    let most = if all { count } else { std.num.max(std.f32.floor((room + CARD_GAP - arrows) / step), 2.0).to_u64() - 1 }
+    let first = std.num.min(if around > most / 2 { around - most / 2 } else { 0 }, count - most)
+    let wide = step * most.to_f32() + card.w + arrows
+    let deck = at.key * (s.model.rows.to_f32() * (1.0 + GAP) - GAP + RIM * 2.0) + FOOT
+    Strip { all, first, most, card, left: EDGE + (room - wide) / 2.0, top: ABOVE + TALL + BETWEEN + deck + BETWEEN }
+}
+
+/// Where something would go if it were let go at a place in the window.
+fn spot_at(s: blooddeck.state.State, at: Layout, x: f32, y: f32) -> Option<blooddeck.state.Spot> {
+    if key_at(s.model, at, x, y) is .Some(key) { return .Some(.Key { key }) }
+    let line = strip(s, at)
+    if y < line.top || y >= line.top + line.card.h { return .None }
+    let along = x - line.left
+    if !line.all {
+        if along >= 0.0 && along < TALL { return .Some(.Turn { by: -1 }) }
+        along -= TALL + CARD_GAP
+    }
+    if along < 0.0 { return .None }
+    let step = line.card.w + CARD_GAP
+    let place = std.f32.floor(along / step).to_u64()
+    if place < line.most {
+        if along - place.to_f32() * step >= line.card.w { return .None }
+        return .Some(.Card { index: line.first + place })
+    }
+    along -= step * line.most.to_f32()
+    if !line.all && along >= 0.0 && along < TALL { return .Some(.Turn { by: 1 }) }
+    .None
+}
+
 pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     let at = layout(s.model, ui.Size.new(v.width(), v.height()))
     // While a macro is recorded these are steps of it.
@@ -345,6 +397,7 @@ fn draw_keys(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
 /// Whether the panel is about that key.
 fn is_chosen(s: blooddeck.state.State, key: u64) -> bool {
     if s.chosen != .Some(key) { return false }
+    if s.drag is .Some(d) && d.home != s.profile_name() { return false }
     match s.panel {
         .Library => true
         .EditKey | .PickIcon => s.editor.profile == s.profile_name()
@@ -357,8 +410,8 @@ fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, at: Layout)
     let target = false
     let lifted = false
     if s.drag is .Some(d) {
-        target = d.over == .Some(key) && d.from != .Some(key)
-        lifted = d.from == .Some(key)
+        lifted = d.from == .Some(key) && d.home == s.profile_name()
+        target = d.over == .Some(.Key { key }) && !lifted && !d.stuck
     }
     let ring = v.style(ui.Style {
         radius: side * ROUND + at.ring, pad: ui.Insets.all(at.ring), border_w: at.ring / 2.0
@@ -373,21 +426,22 @@ fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, at: Layout)
     v.col("cell$key", ui.Box { w: .Hug, style: ring }) { mut v =>
         v.col("key$key", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, style: back }) { mut v =>
             v.on_click(.Select { key })
-            v.on_drag { ev => .Some(.Drag { from: .Some(key), item: "", moment: ev, over: key_at(s.model, at, ev.x, ev.y) }) }
+            v.on_drag { ev => .Some(.Drag { from: .Some(key), item: "", moment: ev, over: spot_at(s, at, ev.x, ev.y) }) }
             v.describe_click_label("Row ${key / s.model.columns + 1}, key ${key % s.model.columns + 1} ${s.labels[key]}")
-            if empty { draw_own(s, mut v, "@empty", side, side) } else { draw_face(s, mut v, key, side) }
+            if empty { draw_own(s, mut v, "@empty", side, side) } else { draw_face(s, mut v, s.labels[key], s.icon_names[key], s.color_on(key), s.held[key], side) }
         }
     }
 }
 
 /// The icon and label on a key, placed as `render` does on the deck.
-fn draw_face(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, side: f32) {
-    let label = s.labels[key].clone()
-    let picture: Option<ui.ImageId> = if s.icon_on(key) is .Some(i) { s.icons[i].uploaded } else { .None }
+fn draw_face(s: blooddeck.state.State, mut v: ui.View<Msg>, label: str, icon: str, color: str, held: bool, side: f32) {
+    let found = s.icon_called(icon)
+    let picture: Option<ui.ImageId> = if found is .Some(i) { s.icons[i].uploaded } else { .None }
+    let whole = if found is .Some(i) { s.icons[i].whole } else { false }
     let shown = false
     if picture is .Some(id) && id.raw != 0 {
         // Its picture has the key's colour in it, which would hide that the key is down.
-        if s.is_whole(key) { return v.image_styled("icon", ui.Size.new(side, side), id, v.style(ui.Style { opacity: if s.held[key] { 0.6 } else { 1.0 } })) }
+        if whole { return v.image_styled("icon", ui.Size.new(side, side), id, v.style(ui.Style { opacity: if held { 0.6 } else { 1.0 } })) }
         let size = side * if label.is_empty() { 0.82 } else { 0.486 }
         v.rect("above", ui.Box { h: .Fixed(if label.is_empty() { (side - size) / 2.0 } else { side * 0.12 }) })
         v.image("icon", ui.Size.new(size, size), id)
@@ -398,17 +452,20 @@ fn draw_face(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, side: f32)
     let fits = fitting(mut v, label, blooddeck.fonts.KEY, size, side * 0.89)
     let top = if shown { side * 0.04 } else { (side - size * 1.3) / 2.0 }
     v.rect("over", ui.Box { h: .Fixed(top + (size - fits) * 0.65) })
-    write(mut v, "label", label, blooddeck.fonts.KEY, fits, blooddeck.render.ink_on(s.color_on(key)))
+    write(mut v, "label", label, blooddeck.fonts.KEY, fits, blooddeck.render.ink_on(color))
 }
 
-/// What is being dragged, under the pointer.
-fn draw_drag(s: blooddeck.state.State, d: blooddeck.state.Drag, mut v: ui.View<Msg>, side: f32) {
+/// What is being dragged, under the pointer. It shrinks over the profiles, to keep them in sight.
+fn draw_drag(s: blooddeck.state.State, d: blooddeck.state.Drag, mut v: ui.View<Msg>, full: f32) {
+    let side = match d.over {
+        .Some(.Card { .. }) | .Some(.Turn { .. }) => std.num.min(full, 48.0)
+        _ => full
+    }
     let place = v.style(ui.Style { pad: ui.Insets { left: std.num.max(d.x - side / 2.0, 0.0), top: std.num.max(d.y - side / 2.0, 0.0) }, opacity: 0.9 })
     v.col("drag", ui.Box { style: place }) { mut v =>
-        let color = if d.from is .Some(key) { s.color_on(key) } else { "" }
-        let back = v.style(ui.Style { radius: side * ROUND, clip_children: true, bg: .Some(blooddeck.render.face(.Idle, color)), border_w: 3.0, border: .Some(white()) })
+        let back = v.style(ui.Style { radius: side * ROUND, clip_children: true, bg: .Some(blooddeck.render.face(.Idle, d.color)), border_w: 3.0, border: .Some(white()) })
         v.col("tile", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, style: back }) { mut v =>
-            if d.from is .Some(key) { return draw_face(s, mut v, key, side) }
+            if d.from.is_some() { return draw_face(s, mut v, d.label, d.icon, d.color, false, side) }
             let .Some(item) = blooddeck.catalog.item(s.config, d.item) else { return }
             v.rect("above", ui.Box { h: .Fixed(side * 0.16) })
             draw_own(s, mut v, item.icon, side * 0.44, side * 0.44)
@@ -419,21 +476,16 @@ fn draw_drag(s: blooddeck.state.State, d: blooddeck.state.Drag, mut v: ui.View<M
     }
 }
 
-/// The profiles as little decks, as many as fit around the one that is showing.
+/// The profiles as little decks.
 fn draw_strip(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
-    let card = card_size(s.model)
-    let count = s.config.profiles.len()
-    let wide = at.room.w - at.side - EDGE * 2.0 + CARD_GAP
-    let step = card.w + CARD_GAP
-    let all = step * (count + 1).to_f32() <= wide
-    let most = if all { count } else { std.num.max(std.f32.floor((wide - (TALL + CARD_GAP) * 2.0) / step), 2.0).to_u64() - 1 }
-    let first = std.num.min(if s.profile > most / 2 { s.profile - most / 2 } else { 0 }, count - most)
+    let line = strip(s, at)
+    let card = line.card
     v.row("strip", ui.Box { h: .Fixed(card.h), gap: CARD_GAP, align: .Center, justify: .Center }) { mut v =>
-        if !all { draw_turn(s, mut v, "previous", "Previous profile", "@left", -1) }
-        for i in first..first + most {
+        if !line.all { draw_turn(s, mut v, "previous", "Previous profile", "@left", -1) }
+        for i in line.first..line.first + line.most {
             draw_card(s, mut v, i, card)
         }
-        if !all { draw_turn(s, mut v, "next", "Next profile", "@right", 1) }
+        if !line.all { draw_turn(s, mut v, "next", "Next profile", "@right", 1) }
         let hover = v.style(ui.Style { radius: 12.0, hover_bg: .Some(sheet()) })
         v.stack("new", ui.Box { w: .Fixed(card.w), h: .Fixed(card.h), style: hover }) { mut v =>
             v.on_click(.NewProfile)
@@ -445,7 +497,7 @@ fn draw_strip(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
 }
 
 fn draw_turn(s: blooddeck.state.State, mut v: ui.View<Msg>, key: str, label: str, symbol: str, by: i64) {
-    let style = v.style(ui.Style { radius: 8.0, hover_bg: .Some(lit()) })
+    let style = v.style(ui.Style { radius: 8.0, hover_bg: .Some(lit()), bg: .Some(if is_over(s, .Turn { by }) { lit() } else { ui.Color.clear() }) })
     v.col(key, ui.Box { w: .Fixed(TALL), h: .Fixed(TALL), align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Turn { by })
         v.describe_click_label(label)
@@ -453,12 +505,18 @@ fn draw_turn(s: blooddeck.state.State, mut v: ui.View<Msg>, key: str, label: str
     }
 }
 
+/// Whether something is dragged over that place, and can go there.
+fn is_over(s: blooddeck.state.State, spot: blooddeck.state.Spot) -> bool {
+    if s.drag is .Some(d) { d.over == .Some(spot) && !d.stuck } else { false }
+}
+
 fn draw_card(s: blooddeck.state.State, mut v: ui.View<Msg>, index: u64, card: ui.Size) {
     let p = s.config.profiles[index]
     let now = index == s.profile
+    let target = is_over(s, .Card { index })
     let deck = mini(s.model)
     let style = v.style(ui.Style {
-        radius: 12.0, bg: .Some(sheet()), hover_bg: .Some(tile()), border_w: 2.0, border: .Some(if now { white() } else { sheet() })
+        radius: 12.0, bg: .Some(if target { lit() } else { sheet() }), hover_bg: .Some(tile()), border_w: 2.0, border: .Some(if now { white() } else if target { soft() } else { sheet() })
         pad: ui.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 8.0 }
     })
     v.col("profile$index", ui.Box { w: .Fixed(card.w), h: .Fixed(card.h), gap: 6.0, align: .Center, style }) { mut v =>
@@ -601,7 +659,7 @@ fn draw_item(s: blooddeck.state.State, mut v: ui.View<Msg>, i: blooddeck.catalog
     v.row("item-${i.id}", ui.Box { w: .Fixed(wide), h: .Fixed(46.0), gap: 8.0, align: .Center, style }) { mut v =>
         let id = i.id.clone()
         v.on_click(.Take { id: i.id.clone() })
-        v.on_drag { ev => .Some(.Drag { from: .None, item: id, moment: ev, over: key_at(s.model, at, ev.x, ev.y) }) }
+        v.on_drag { ev => .Some(.Drag { from: .None, item: id, moment: ev, over: spot_at(s, at, ev.x, ev.y) }) }
         v.describe_click_label(i.title)
         draw_own(s, mut v, i.icon, 22.0, 22.0)
         let size = fitting(mut v, i.title, blooddeck.fonts.MEDIUM, 16.0, wide - 55.0)

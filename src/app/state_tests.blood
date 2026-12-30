@@ -107,3 +107,47 @@ test "places and free keys" {
     let s = State.new(blooddeck.config.parse(TEXT)?)
     assert s.place(7) == "row 2, key 3" && !s.is_free(2) && s.first_free() == .Some(1)
 }
+
+test "a drag opens the profiles it stays over, and the cards stay put" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    let label = s.labels[2].clone()
+    s.status = "Not moved: no room"
+    s.drag_to(.Some(2), "", 1.0, 1.0, .Some(.Key { key: 3 }))
+    assert s.status.is_empty()
+    assert s.opening() == .None
+    s.drag_to(.Some(2), "", 1.0, 1.0, .Some(.Card { index: 0 }))
+    assert s.opening() == .None
+    s.drag_to(.Some(2), "", 1.0, 1.0, .Some(.Card { index: 1 }))
+    assert s.opening() == .Some(.Card { index: 1 })
+    s.open_during_drag(.Card { index: 1 })
+    assert s.profile == 1 && s.opening() == .None
+    let .Some(d) = s.drag else { fail NotFound {} }
+    assert d.home == "a" && d.label == label && d.around == 0
+    s.drag_to(.Some(2), "", 1.0, 1.0, .Some(.Turn { by: 1 }))
+    s.open_during_drag(.Turn { by: 1 })
+    let .Some(turned) = s.drag else { fail NotFound {} }
+    assert s.profile == (2 % s.config.profiles.len()) && turned.around == s.profile && turned.home == "a"
+    s.stick_drag()
+    assert s.opening() == .None
+}
+
+test "what a plugin drew on a dragged key isn't lost to the next profile" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    s.put_plugin_icon(2, blooddeck.icons.Icon {
+        name: plugin_icon_name(2)
+        small: image.Image { w: 1, h: 1, pixels: [0, 0, 0, 0] }
+        large: image.Image { w: 1, h: 1, pixels: [0, 0, 0, 0] }
+        window: image.Image { w: 1, h: 1, pixels: [0, 0, 0, 0] }
+    })
+    s.drag_to(.Some(2), "", 1.0, 1.0, .Some(.Card { index: 1 }))
+    s.open_during_drag(.Card { index: 1 })
+    let .Some(d) = s.drag else { fail NotFound {} }
+    assert s.icon_called(plugin_icon_name(2)).is_none() && s.icon_called(d.icon).is_some()
+}
+
+test "a place on another profile" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    assert s.free_place(0, .Some(2)) == .Some(1) && s.free_place(0, .Some(7)) == .Some(7)
+    s.config.profiles[1].keys = [blooddeck.config.Key { key, label: "x", icon: "", color: "", run: [], profile: "", hotkey: "", plugin: "", settings: .None } for key in 0..s.model.keys()]
+    assert s.free_place(1, .Some(7)).is_none()
+}

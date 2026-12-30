@@ -297,16 +297,19 @@ class Window:
         self._send(5, 8, x, y, 1, 256)
         time.sleep(0.25)
 
-    def drag(self, start, end, shot=None):
-        """Presses at `start`, moves to `end` in steps and lets go there."""
-        (x, y), (to_x, to_y) = start, end
+    def drag(self, start, end, shot=None, via=()):
+        """Presses at `start`, moves to `end` in steps and lets go there. On the way it stays at each place in
+        `via` for that many seconds: ((x, y), seconds)."""
+        x, y = start
         self._send(6, 64, x, y)
         time.sleep(0.05)
         self._send(4, 4, x, y, 1)
-        for i in range(1, 9):
-            time.sleep(0.03)
-            self._send(6, 64, round(x + (to_x - x) * i / 8), round(y + (to_y - y) * i / 8), state=256)
-        time.sleep(0.15)
+        for (to_x, to_y), stay in (*via, (end, 0.15)):
+            for i in range(1, 9):
+                time.sleep(0.03)
+                self._send(6, 64, round(x + (to_x - x) * i / 8), round(y + (to_y - y) * i / 8), state=256)
+            x, y = to_x, to_y
+            time.sleep(stay)
         if shot:
             self.shot(shot)
         self._send(5, 8, to_x, to_y, 1, 256)

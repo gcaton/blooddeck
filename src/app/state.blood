@@ -29,16 +29,40 @@ pub struct Measured {
     reading: blooddeck.meters.Reading
 }
 
+/// The name in `icons` for what a plugin drew on the key that is dragged, once its profile isn't showing.
+const DRAGGED: str = "plugin\ndragged"
+
 /// The most changes that can be undone.
 const HISTORY: u64 = 40
 
+/// Where something that is dragged can go.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    /// A key of the profile that is showing.
+    Key { key: u64 }
+    /// The card of a profile, by its index.
+    Card { index: u64 }
+    /// An arrow beside the cards.
+    Turn { by: i64 }
+}
+
 /// A key, or something from the library, on its way to another key.
 pub struct Drag {
+    /// The profile that was showing at the start, which `from` is a key of.
+    home: str
     from: Option<u64>
     item: str = ""
-    x: f32
-    y: f32
-    over: Option<u64>
+    /// What the key looked like, as another profile may be showing by now.
+    label: str = ""
+    icon: str = ""
+    color: str = ""
+    x: f32 = 0.0
+    y: f32 = 0.0
+    over: Option<Spot> = .None
+    /// The profile whose card the others are around. Opening one must not move the cards under the mouse.
+    around: u64 = 0
+    /// Whether the open form can't be left, so that no profile opens and nothing moves.
+    stuck: bool = false
 }
 
 pub struct State {
@@ -161,18 +185,105 @@ pub fn tinted(icon: str, color: str) -> str {
 pub fn State.place(s: State, key: u64) -> str { "row ${key / s.model.columns + 1}, key ${key % s.model.columns + 1}" }
 
 /// Whether there is nothing on a key.
-pub fn State.is_free(s: State, key: u64) -> bool {
-    for k in s.config.profiles[s.profile].keys {
+pub fn State.is_free(s: State, key: u64) -> bool { s.is_free_in(s.profile, key) }
+
+fn State.is_free_in(s: State, index: u64, key: u64) -> bool {
+    for k in s.config.profiles[index].keys {
         if k.key == key { return false }
     }
     true
 }
 
-pub fn State.first_free(s: State) -> Option<u64> {
+pub fn State.first_free(s: State) -> Option<u64> { s.free_place(s.profile, .None) }
+
+/// Where something fits on the profile at `index`: on key `like` if that is free, or else on the first
+/// key that is.
+pub fn State.free_place(s: State, index: u64, like: Option<u64>) -> Option<u64> {
+    if like is .Some(key) && key < s.model.keys() && s.is_free_in(index, key) { return like }
     for key in 0..s.model.keys() {
-        if s.is_free(key) { return .Some(key) }
+        if s.is_free_in(index, key) { return .Some(key) }
     }
     .None
+}
+
+/// The index of the profile called `name`.
+pub fn State.profile_called(s: State, name: str) -> Option<u64> {
+    for i in 0..s.config.profiles.len() {
+        if s.config.profiles[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// Moves what is dragged, or picks it up: key `from`, or else `item` from the library.
+pub fn State.drag_to(mut s: State, from: Option<u64>, item: str, x: f32, y: f32, over: Option<Spot>) {
+    let was = std.mem.replace(mut s.drag, .None)
+    let d = if move was is .Some(old) { move old } else {
+        // That was about the drag before.
+        if s.status.starts_with("Not moved") { s.status = "" }
+        let new = Drag { home: s.profile_name(), from, item: item.clone(), around: s.profile }
+        if from is .Some(key) {
+            new.label = s.labels[key].clone()
+            new.icon = s.icon_names[key].clone()
+            new.color = s.color_on(key)
+        }
+        move new
+    }
+    d.x = x
+    d.y = y
+    d.over = over
+    s.drag = .Some(move d)
+}
+
+/// What opens another profile if the drag stays over it.
+pub fn State.opening(s: State) -> Option<Spot> {
+    let .Some(d) = s.drag else { return .None }
+    if d.stuck { return .None }
+    match d.over {
+        .Some(.Card { index }) => if index != s.profile && index < s.config.profiles.len() { d.over } else { .None }
+        .Some(.Turn { .. }) => d.over
+        _ => .None
+    }
+}
+
+/// Shows the profile that `spot` leads to, while the drag goes on.
+pub fn State.open_during_drag(mut s: State, spot: Spot) {
+    let was = std.mem.replace(mut s.drag, .None)
+    let .Some(d) = move was else { return }
+    // What plugins draw is kept by key, so the next profile's plugins would draw over it.
+    if d.icon.contains("\n") && d.icon != DRAGGED {
+        for old in s.icons {
+            if old.name == DRAGGED && old.uploaded is .Some(id) { s.old_pictures.push(id) }
+        }
+        s.icons.retain { old => old.name != DRAGGED }
+        for i in mut s.icons {
+            if i.name == d.icon { i.name = DRAGGED.clone() }
+        }
+        d.icon = DRAGGED.clone()
+    }
+    match spot {
+        .Card { index } => s.show_profile(index)
+        .Turn { by } => {
+            s.show_profile(s.turned(by))
+            d.around = s.profile
+        }
+        .Key { .. } => {}
+    }
+    s.drag = .Some(move d)
+}
+
+/// Stops the drag from doing anything more.
+pub fn State.stick_drag(mut s: State) {
+    let was = std.mem.replace(mut s.drag, .None)
+    if move was is .Some(d) {
+        d.stuck = true
+        s.drag = .Some(move d)
+    }
+}
+
+/// The index of the profile `by` further on, going around.
+pub fn State.turned(s: State, by: i64) -> u64 {
+    let count = s.config.profiles.len().to_i64()
+    ((s.profile.to_i64() + by + count) % count).to_u64()
 }
 
 /// Notes the config from before a change, so that it can be undone. `field` is what was typed in, or
@@ -228,11 +339,6 @@ pub fn State.list_icon(s: State, name: str) -> Option<ui.ImageId> {
         if icon.name == name && icon.id.raw != 0 { return .Some(icon.id) }
     }
     .None
-}
-
-/// Whether a plugin's drawing covers all of the key.
-pub fn State.is_whole(s: State, key: u64) -> bool {
-    if s.icon_on(key) is .Some(i) { s.icons[i].whole } else { false }
 }
 
 /// The background colour of a key, or empty for the usual one.
@@ -303,10 +409,13 @@ struct Shown {
 }
 
 /// The index in `icons` of the icon on `key`.
-pub fn State.icon_on(s: State, key: u64) -> Option<u64> {
-    if s.icon_names[key].is_empty() { return .None }
+pub fn State.icon_on(s: State, key: u64) -> Option<u64> { s.icon_called(s.icon_names[key]) }
+
+/// The index in `icons` of the icon with that name.
+pub fn State.icon_called(s: State, name: str) -> Option<u64> {
+    if name.is_empty() { return .None }
     for i in 0..s.icons.len() {
-        if s.icons[i].name == s.icon_names[key] { return .Some(i) }
+        if s.icons[i].name == name { return .Some(i) }
     }
     .None
 }
