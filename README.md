@@ -31,7 +31,7 @@ folder) or the name of an installed app's icon, such as `"firefox"`.
 
 Or edit keys in the window: click one, fill in the form, press Enter or Save. Saving rewrites
 `config.json` in a standard layout. Commands take quotes, but `~`, `$VAR` and pipes need
-`sh -c '...'`. Profiles and plugins can only be added in the file. Unknown fields in the file are
+`sh -c '...'`. Plugins can only be added in the file. Unknown fields in the file are
 refused, so a misspelt one is never dropped.
 
 Hotkeys need write access to `/dev/uinput`. They send key positions, so letters follow a US layout.
@@ -40,6 +40,10 @@ Closing the window hides it in the tray when the desktop has one; otherwise it q
 `just autostart-on` starts it hidden at login, `just autostart-off` undoes that.
 
 The deck can be unplugged and plugged back in at any time, or be missing at start.
+
+**Edit profile** in the window renames the profile showing, adds a new one after it, or deletes it.
+Keys that switch to a renamed profile follow. A profile that keys elsewhere switch to can't be
+deleted until those keys are changed.
 
 ## Plugins
 
@@ -109,6 +113,7 @@ pseudo-terminal there.
 | `config.blood`, `state.blood` | Config file; app state, no input or output |
 | `window.blood` | The app: window, key actions, plugin host |
 | `editor.blood`, `command.blood` | The form that edits a key; splitting command lines |
+| `profiles.blood` | The form that adds, renames and deletes profiles |
 | `render.blood`, `art.blood` | Key pictures; the drop picture and JPEG |
 | `icons.blood` | Finding, loading and fitting icons |
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |

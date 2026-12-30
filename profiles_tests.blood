@@ -1,0 +1,62 @@
+namespace blooddeck.profiles
+
+const TEXT: str = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":1,\"profile\":\"b\"}]},{\"name\":\"b\",\"keys\":[{\"key\":0,\"label\":\"B\"},{\"key\":2,\"profile\":\"b\"}]},{\"name\":\"c\",\"keys\":[]}],\"plugins\":[{\"name\":\"p\",\"run\":[\"p\"]}]}"
+
+fn names(c: blooddeck.config.Config) -> Vec<str> { [p.name.clone() for p in c.profiles] }
+
+fn form(profile: str, name: str) -> Form {
+    let f = Form.open(profile)
+    f.name.value = name.clone()
+    f
+}
+
+fn reason(f: Form, change: Change) -> str {
+    try {
+        let _ = f.apply(change, TEXT)?
+        "ok"
+    } catch {
+        blooddeck.config.Invalid { reason } => reason
+    }
+}
+
+test "a new profile is empty and goes after the current one" {
+    let c = blooddeck.config.parse(form("a", " new ").apply(.Add, TEXT)?)?
+    assert names(c) == ["a", "new", "b", "c"]
+    assert c.profiles[1].keys.is_empty()
+    assert c.plugins.len() == 1
+}
+
+test "renaming keeps keys that switch to the profile working" {
+    let c = blooddeck.config.parse(form("b", "z").apply(.Rename, TEXT)?)?
+    assert names(c) == ["a", "z", "c"]
+    assert c.profiles[0].keys[0].profile == "z"
+    assert c.profiles[1].keys[1].profile == "z"
+    assert c.profiles[1].keys[0].label == "B"
+}
+
+test "only a profile nothing switches to can be deleted" {
+    assert reason(form("b", "b"), .Delete) == "key 1 on a switches to b, change it first"
+    let c = blooddeck.config.parse(form("c", "c").apply(.Delete, TEXT)?)?
+    assert names(c) == ["a", "b"]
+    let own = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]},{\"name\":\"b\",\"keys\":[{\"key\":2,\"profile\":\"b\"}]}]}"
+    assert names(blooddeck.config.parse(form("b", "b").apply(.Delete, own)?)?) == ["a"]
+}
+
+test "names must be new and not blank" {
+    assert reason(form("a", " "), .Add) == "fill in: Name"
+    assert reason(form("a", "b"), .Add) == "there is already a profile called b"
+    assert reason(form("a", "b"), .Rename) == "there is already a profile called b"
+    assert reason(form("a", "a"), .Rename) == "type a new name first"
+    assert reason(form("gone", "x"), .Rename) == "the profile gone no longer exists"
+}
+
+test "the last profile stays" {
+    let f = form("a", "a")
+    let refused = try {
+        let _ = f.apply(.Delete, "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}]}")?
+        ""
+    } catch {
+        blooddeck.config.Invalid { reason } => reason
+    }
+    assert refused == "the last profile can't be deleted"
+}

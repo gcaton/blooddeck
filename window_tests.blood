@@ -23,7 +23,7 @@ test "the form fits beside the keys" {
     let s = blooddeck.state.State.new(blooddeck.config.parse(blooddeck.config.EXAMPLE)?)
     s.editor = blooddeck.editor.Editor.open(s.config, 0, 0)
     s.editor.error = "something is wrong"
-    s.editing = true
+    s.panel = .EditKey
     let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
     scene.prefer(.Instant)
     let shell = ui.FakeShell {}
@@ -37,4 +37,22 @@ test "the form fits beside the keys" {
         return }
     assert value.x > last.x + last.w && value.x + value.w <= WIDTH
     assert error.y > value.y && error.y + error.h <= HEIGHT
+}
+
+test "the profile form fits beside the keys" {
+    let s = blooddeck.state.State.new(blooddeck.config.parse(blooddeck.config.EXAMPLE)?)
+    s.profile_form = blooddeck.profiles.Form.open("main")
+    s.profile_form.error = "something is wrong"
+    s.panel = .EditProfile
+    let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let form = ui.key("root").child("body").child("form")
+    let .Some(delete) = scene.rect_of(form.child("buttons").child("delete")) else { assert false
+        return }
+    let .Some(error) = scene.rect_of(form.child("error")) else { assert false
+        return }
+    assert delete.x + delete.w <= WIDTH
+    assert error.y > delete.y && error.y + error.h <= HEIGHT
 }

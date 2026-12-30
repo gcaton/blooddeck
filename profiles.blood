@@ -1,0 +1,36 @@
+/// The form that adds, renames and deletes profiles.
+namespace blooddeck.profiles
+
+@derive(Copy, Eq, Show)
+pub enum Change {
+    Add
+    Rename
+    Delete
+}
+
+pub struct Form {
+    /// The profile it was opened for, which may no longer be the one showing.
+    profile: str = ""
+    name: ui.TextField = ui.TextField {}
+    /// Whether Delete was pressed once, so the next press means it.
+    sure: bool = false
+    error: str = ""
+}
+
+pub fn Form.open(profile: str) -> Form {
+    let f = Form { profile: profile.clone() }
+    f.name.value = profile.clone()
+    f
+}
+
+/// Config text with the change made to the form's profile. A new profile goes right after it.
+pub fn Form.apply(f: Form, change: Change, text: str) -> str fails { blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse_explained(text)?
+    let name = f.name.value.trim()
+    match change {
+        .Add => c.add_profile(name, f.profile)?
+        .Rename => c.rename_profile(f.profile, name)?
+        .Delete => c.delete_profile(f.profile)?
+    }
+    blooddeck.config.format(c)?
+}

@@ -138,6 +138,68 @@ pub fn Config.put_key(mut c: Config, profile: str, move k: Key) fails { Invalid 
     fail Invalid { reason: "the profile $profile no longer exists" }
 }
 
+fn Config.find_profile(c: Config, name: str) -> u64 fails { Invalid } {
+    for i in 0..c.profiles.len() {
+        if c.profiles[i].name == name { return i }
+    }
+    fail Invalid { reason: "the profile $name no longer exists" }
+}
+
+fn Config.check_new_name(c: Config, name: str) fails { Invalid } {
+    if name.is_empty() { fail Invalid { reason: "fill in: Name" } }
+    for p in c.profiles {
+        if p.name == name { fail Invalid { reason: "there is already a profile called $name" } }
+    }
+}
+
+/// Adds an empty profile right after the one called `after`, or last if that is gone.
+pub fn Config.add_profile(mut c: Config, name: str, after: str) fails { Invalid } {
+    c.check_new_name(name)?
+    let place = (c.find_profile(after) catch { Invalid { .. } => c.profiles.len() - 1 }) + 1
+    c.profiles.insert(place, Profile { name: name.clone(), keys: [] }) catch { NotFound { .. } => fail Invalid { reason: "can't add $name" } }
+}
+
+/// Renames a profile, and the keys that switch to it follow.
+pub fn Config.rename_profile(mut c: Config, old: str, name: str) fails { Invalid } {
+    let place = c.find_profile(old)?
+    if name == old { fail Invalid { reason: "type a new name first" } }
+    c.check_new_name(name)?
+    c.profiles[place].name = name.clone()
+    for p in mut c.profiles {
+        for k in mut p.keys {
+            if k.profile == old { k.profile = name.clone() }
+        }
+    }
+}
+
+/// Deletes a profile with its keys, unless a key elsewhere still switches to it.
+pub fn Config.delete_profile(mut c: Config, name: str) fails { Invalid } {
+    let _ = c.find_profile(name)?
+    if c.profiles.len() == 1 { fail Invalid { reason: "the last profile can't be deleted" } }
+    for p in c.profiles {
+        if p.name == name { continue }
+        for k in p.keys {
+            if k.profile == name { fail Invalid { reason: "key ${k.key} on ${p.name} switches to $name, change it first" } }
+        }
+    }
+    c.profiles.retain { p => p.name != name }
+}
+
+/// Like `parse`, with bad JSON put into words too.
+pub fn parse_explained(text: str) -> Config fails { Invalid } {
+    parse(text) catch {
+        std.json.Bad { at, field, expected, found } => fail Invalid { reason: explain(std.json.Bad { at, field, expected, found }) }
+        Invalid { reason } => fail Invalid { reason }
+    }
+}
+
+/// The text to save for `c`, checked as if it had just been read.
+pub fn format(c: Config) -> str fails { Invalid } {
+    let out = "${std.json.encode_pretty(c)}\n"
+    let _ = parse_explained(out)?
+    out
+}
+
 /// What is wrong with JSON that doesn't fit the config.
 pub fn explain(bad: std.json.Bad) -> str {
     if bad.field is .Some(name) { return "problem with \"$name\" at byte ${bad.at}" }

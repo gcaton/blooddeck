@@ -38,11 +38,11 @@ test "plugins only change their own keys" {
 test "a new config keeps the profile by name" {
     let s = State.new(blooddeck.config.parse(TEXT)?)
     s.show_profile(1)
-    s.set_config(blooddeck.config.parse("{\"profiles\":[{\"name\":\"b\",\"keys\":[{\"key\":3,\"label\":\"New\"}]},{\"name\":\"a\",\"keys\":[]}]}")?)
+    s.set_config(blooddeck.config.parse("{\"profiles\":[{\"name\":\"b\",\"keys\":[{\"key\":3,\"label\":\"New\"}]},{\"name\":\"a\",\"keys\":[]}]}")?, "b")
     assert s.profile == 0
     assert s.labels[3] == "New"
     assert s.labels[0] == ""
-    s.set_config(blooddeck.config.parse("{\"profiles\":[{\"name\":\"z\",\"keys\":[]}]}")?)
+    s.set_config(blooddeck.config.parse("{\"profiles\":[{\"name\":\"z\",\"keys\":[]}]}")?, "b")
     assert s.profile == 0
 }
 

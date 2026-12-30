@@ -1,6 +1,14 @@
 /// What the app knows, with no input or output of its own.
 namespace blooddeck.state
 
+/// What the window shows beside the keys.
+@derive(Copy, Eq, Show)
+pub enum Panel {
+    Closed
+    EditKey
+    EditProfile
+}
+
 pub struct State {
     config: blooddeck.config.Config
     profile: u64 = 0
@@ -21,9 +29,9 @@ pub struct State {
     /// What each deck key shows; empty means unknown.
     drawn: Vec<str> = []
     status: str = ""
-    /// Whether the window shows the form that edits a key.
-    editing: bool = false
+    panel: Panel = .Closed
     editor: blooddeck.editor.Editor = blooddeck.editor.Editor {}
+    profile_form: blooddeck.profiles.Form = blooddeck.profiles.Form {}
     /// Why the config file on disk is not in use, if it isn't.
     config_error: str = ""
     peers: Vec<blooddeck.plugins.Peer> = []
@@ -57,11 +65,14 @@ pub fn State.show_profile(mut s: State, index: u64) {
     }
 }
 
-/// Swaps in a new config, staying on the profile with the same name if it still exists.
-pub fn State.set_config(mut s: State, move config: blooddeck.config.Config) {
+/// The name of the profile showing.
+pub fn State.profile_name(s: State) -> str { s.config.profiles[s.profile].name.clone() }
+
+/// Swaps in a new config and shows its profile called `show`, or the first one if it has none.
+pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show: str) {
     let index: u64 = 0
     for i in 0..config.profiles.len() {
-        if config.profiles[i].name == s.config.profiles[s.profile].name { index = i }
+        if config.profiles[i].name == show { index = i }
     }
     s.config = move config
     s.show_profile(index)

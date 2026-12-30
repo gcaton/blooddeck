@@ -272,6 +272,10 @@ class Window:
         self._send(5, 8, x, y, 1, 256)
         time.sleep(0.25)
 
+    def click_manage(self, profiles=2):
+        """Clicks Edit profile, which sits further right when there are profiles to switch between."""
+        self.click(122 if profiles > 1 else 62, 37)
+
     def click_key(self, key):
         self.click(68 + key % 5 * 100, 110 + key // 5 * 100)
 

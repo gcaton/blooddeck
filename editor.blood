@@ -108,10 +108,8 @@ fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Inv
 }
 
 /// Config text with this key's entry replaced. An entry left blank is removed.
-pub fn Editor.apply(e: Editor, text: str) -> str fails { std.json.Bad, blooddeck.config.Invalid } {
-    let c = blooddeck.config.parse(text)?
+pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse_explained(text)?
     c.put_key(e.profile, e.to_key()?)?
-    let out = "${std.json.encode_pretty(c)}\n"
-    let _ = blooddeck.config.parse(out)?
-    out
+    blooddeck.config.format(c)?
 }

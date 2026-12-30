@@ -7,7 +7,6 @@ fn reason(e: Editor) -> str {
         let _ = e.apply(TEXT)?
         "ok"
     } catch {
-        std.json.Bad { .. } => "bad json"
         blooddeck.config.Invalid { reason } => reason
     }
 }
