@@ -7,8 +7,8 @@ from harness import Session, Window, until
 
 def versions():
     """The version in each place that has one."""
-    top = pathlib.Path(__file__).parent.parent
-    places = {"package.blood": r'version: "([^"]+)"', "about.blood": r'VERSION: str = "([^"]+)"',
+    top = pathlib.Path(__file__).parents[2]
+    places = {"package.blood": r'version: "([^"]+)"', "src/app/about.blood": r'VERSION: str = "([^"]+)"',
               "packaging/io.github.gcaton.blooddeck.metainfo.xml": r'<release version="([^"]+)"'}
     return {place: re.search(pattern, (top / place).read_text())[1] for place, pattern in places.items()}
 

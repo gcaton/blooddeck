@@ -310,7 +310,7 @@ class Window:
         return width.value, height.value
 
     def side(self):
-        """The width of the side panel, as `layout` in window.blood has it."""
+        """The width of the side panel, as `layout` in views.blood has it."""
         return min(max(self.width * 0.34, 320), 420)
 
     def in_side(self, x, y):

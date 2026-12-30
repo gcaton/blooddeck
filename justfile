@@ -1,19 +1,22 @@
 blood := env("BLOOD", home_directory() / ".blood/bin/blood")
-bin := "./blooddeck"
-window_bin := "./blooddeck-window"
-counter_bin := "./blooddeck-counter"
+bin := "build/blooddeck"
+window_bin := "build/blooddeck-window"
+counter_bin := "build/blooddeck-counter"
 e2e_builds := cache_directory() / "blooddeck-e2e"
 
 # List recipes
 default:
     @just --list
 
+_folder:
+    @mkdir -p build
+
 # Compile an optimised binary
-build:
+build: _folder
     {{blood}} build -o {{bin}}
 
 # Compile the window app (needs wgpu-native v29 in /usr/local)
-build-window:
+build-window: _folder
     @test -f /usr/local/lib/libwgpu_native.so -a -f /usr/local/include/webgpu/webgpu.h || { echo "wgpu-native v29 is missing from /usr/local, see README.md"; exit 1; }
     {{blood}} build blooddeck.window.main -o {{window_bin}}
 
@@ -22,7 +25,7 @@ window: build-window
     {{window_bin}}
 
 # Compile the example plugin, which counts key presses
-build-counter:
+build-counter: _folder
     {{blood}} build blooddeck.counter.main -o {{counter_bin}}
 
 # Start the window app at login, hidden in the tray
@@ -34,7 +37,7 @@ autostart-off: build
     {{bin}} autostart off
 
 # Compile a debug binary
-build-dev:
+build-dev: _folder
     {{blood}} build --dev -o {{bin}}
 
 # Compile, then run with ARGS, e.g. `just run draw 3`
@@ -66,7 +69,7 @@ e2e *ARGS:
     mkdir -p {{e2e_builds}}
     {{blood}} build blooddeck.window.main -o {{e2e_builds}}/blooddeck-window & \
     {{blood}} build blooddeck.counter.main -o {{e2e_builds}}/blooddeck-counter && wait $!
-    BLOODDECK_E2E_BUILDS={{e2e_builds}} python3 e2e/run.py {{ARGS}}
+    BLOODDECK_E2E_BUILDS={{e2e_builds}} python3 tests/e2e/run.py {{ARGS}}
 
 # Type-check everything
 check:
@@ -79,6 +82,6 @@ lint:
 # Everything that should pass before a commit
 ci: check lint test build build-counter
 
-# Remove the built binary
+# Remove the built programs
 clean:
     rm -f {{bin}} {{window_bin}} {{counter_bin}}

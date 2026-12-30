@@ -1,0 +1,209 @@
+/// Runs the plugins and talks to them.
+namespace blooddeck.window
+
+const SHUT_RDWR: i32 = 2
+
+/// Sends one message to a plugin. Never waits: a plugin that stops reading loses its connection.
+fn tell(p: blooddeck.plugins.Peer, m: blooddeck.plugins.Message) -> bool needs { std.os.Libc } {
+    let line = blooddeck.plugins.encode(m)
+    let sent = std.os.Libc.write(p.fd, std.bytes.of_str(line)) catch { std.os.Errno { .. } => -1 }
+    sent == line.len().to_i64()
+}
+
+fn tell_named(mut s: blooddeck.state.State, name: str, m: blooddeck.plugins.Message) needs { std.sys.ProcSys, std.os.Libc } {
+    let lost: Vec<i32> = []
+    for p in s.peers {
+        if p.name == name && !tell(p, m) { lost.push(p.fd) }
+    }
+    for fd in lost {
+        drop_peer(mut s, fd)
+    }
+}
+
+/// Ends a connection now and closes it later, see `State.closing`.
+fn hang_up(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc } {
+    let _ = std.os.Libc.shutdown(fd, SHUT_RDWR) catch { std.os.Errno { .. } => 0 }
+    s.closing.push(fd)
+}
+
+/// Closes a plugin's connection. When it was the plugin's last one, its keys go back to normal and
+/// its process is asked to stop, which leads to a restart.
+fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys.ProcSys } {
+    let name = ""
+    for p in s.peers {
+        if p.fd == fd { name = p.name.clone() }
+    }
+    s.peers.retain { p => p.fd != fd }
+    hang_up(mut s, fd)
+    if name.is_empty() || s.has_peer(name) { return }
+    s.reset_plugin_keys(name)
+    for r in s.runs {
+        if r.name == name { blooddeck.launch.stop(r.pid) }
+    }
+}
+
+/// Tells every plugin which of its keys are on screen.
+fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
+    let names = [p.name.clone() for p in s.peers if !p.name.is_empty()]
+    for name in names {
+        let keys = s.plugin_view(name)
+        tell_named(mut s, name, blooddeck.plugins.appear(move keys))
+    }
+}
+
+fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    s.status = ""
+    match s.action(key) {
+        .None => {}
+        .Run { command } => {
+            try { blooddeck.launch.start(command, s.child_env)? } catch {
+                blooddeck.launch.Failed { program } => { s.status = "Could not start $program" }
+            }
+        }
+        .Profile { index } => {
+            s.show_profile(index)
+            announce(mut s)
+        }
+        .Hotkey { keys } => {
+            let codes = blooddeck.hotkey.codes(keys) ?? []
+            try { blooddeck.hotkey.send(s.keyboard, codes)? } catch {
+                std.os.Errno { code } => { s.status = "Hotkey failed: errno $code" }
+            }
+        }
+        .Plugin { name } => {
+            if s.has_peer(name) { tell_named(mut s, name, blooddeck.plugins.key_event("key_down", key)) } else { s.status = "Plugin $name is not running" }
+        }
+    }
+}
+
+fn release(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os.Libc } {
+    if s.action(key) is .Plugin { name } {
+        tell_named(mut s, name, blooddeck.plugins.key_event("key_up", key))
+    }
+}
+
+/// Notices plugins that exited and starts those that are due. While something is
+/// still connected under a plugin's name, that plugin is not started again.
+fn tend_plugins(mut s: blooddeck.state.State, socket: str) needs { std.sys.Clock, std.sys.Process, std.sys.ProcSys, std.sys.Env, std.sys.Fs } {
+    let still: Vec<i32> = []
+    for pid in s.leaving {
+        if !blooddeck.launch.has_exited(pid) { still.push(pid) }
+    }
+    s.leaving = move still
+    let now = std.sys.Clock.now()
+    let env = s.child_env.clone()
+    env.push("BLOODDECK_SOCKET=$socket")
+    for i in 0..s.runs.len() {
+        if s.runs[i].pid != 0 && blooddeck.launch.has_exited(s.runs[i].pid) { s.runs[i].pid = 0 }
+        if s.runs[i].pid != 0 || s.has_peer(s.runs[i].name) { continue }
+        if s.runs[i].start_at == 0 {
+            let wait = s.runs[i].stopped(now)
+            s.status = "Plugin ${s.runs[i].name} stopped, starting it again in $wait s"
+        }
+        if !s.runs[i].is_due(now) { continue }
+        try {
+            let pid = if s.sandboxed && !s.runs[i].bundled {
+                blooddeck.launch.start_child(blooddeck.sandbox.outside(s.runs[i].command, ["BLOODDECK_SOCKET=$socket"], true), [])?
+            } else { blooddeck.launch.start_child(s.runs[i].command, env)? }
+            s.runs[i].launched(pid, now)
+        } catch {
+            blooddeck.launch.Failed { program } => {
+                let wait = s.runs[i].stopped(now)
+                s.status = "Plugin ${s.runs[i].name}: could not start $program, trying again in $wait s"
+            }
+        }
+    }
+}
+
+/// Stops the plugin called `name` for good.
+fn stop_plugin(mut s: blooddeck.state.State, name: str) needs { std.os.Libc, std.sys.ProcSys } {
+    for r in s.runs {
+        if r.name == name && r.pid != 0 {
+            blooddeck.launch.stop(r.pid)
+            s.leaving.push(r.pid)
+        }
+    }
+    s.runs.retain { r => r.name != name }
+    let fds = [p.fd for p in s.peers if p.name == name]
+    for fd in fds {
+        drop_peer(mut s, fd)
+    }
+}
+
+/// Puts a plugin's picture on one of its own keys. An empty name brings back the config's icon.
+fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, config_dir: str) needs { std.sys.Env, std.sys.Fs } {
+    if !s.plugin_keys(name).contains(key) { return }
+    if icon.is_empty() {
+        for k in s.config.profiles[s.profile].keys {
+            if k.key == key { s.icon_names[key] = blooddeck.state.tinted(k.icon, k.color) }
+        }
+        return
+    }
+    if blooddeck.glyphs.find(icon).is_some() {
+        // The user's own icon beats one that is only there to have one.
+        for k in s.config.profiles[s.profile].keys {
+            if k.key == key && !k.icon.is_empty() { return }
+        }
+    }
+    if blooddeck.icons.is_drawing(icon) {
+        try {
+            s.put_plugin_icon(key, blooddeck.icons.picture(blooddeck.state.plugin_icon_name(key), icon, blooddeck.colors.ink_on(s.color_on(key)))?)
+        } catch {
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Plugin $name: can't use its drawing for key $key" }
+        }
+        return
+    }
+    try {
+        let loaded = blooddeck.icons.open(blooddeck.state.tinted(icon, s.color_on(key)), config_dir, std.sys.Env.var("HOME") ?? "", blooddeck.icons.data_dirs())?
+        loaded.name = blooddeck.state.plugin_icon_name(key)
+        s.put_plugin_icon(key, move loaded)
+    } catch {
+        blooddeck.icons.Unusable { .. } => { s.status = "Plugin $name: can't use the icon $icon" }
+    }
+}
+
+/// Reads what a plugin sent. Hanging up or breaking the protocol closes the connection.
+fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.ProcSys } {
+    // The connection may have been dropped while this event waited its turn.
+    let known = false
+    for p in s.peers {
+        if p.fd == fd { known = true }
+    }
+    if !known { return }
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = std.os.Libc.read(fd, mut buf) catch { std.os.Errno { .. } => 0 }
+    if n <= 0 {
+        drop_peer(mut s, fd)
+        return
+    }
+    let messages: Vec<blooddeck.plugins.Message> = []
+    let broken = false
+    for p in mut s.peers {
+        if p.fd == fd {
+            messages = p.receive(buf.view_of()[0..n.to_u64()])
+            broken = p.broken
+        }
+    }
+    // What came before a mistake still counts: it may say which plugin this is.
+    for m in messages {
+        if m.event == "hello" {
+            for p in mut s.peers {
+                if p.fd == fd { p.name = m.name.clone() }
+            }
+            if s.status.starts_with("Plugin ${m.name} ") { s.status = "" }
+            announce(mut s)
+            continue
+        }
+        let name = ""
+        for p in s.peers {
+            if p.fd == fd { name = p.name.clone() }
+        }
+        if m.event == "set_label" { let _ = s.plugin_label(name, m.key, m.label) }
+        if m.event == "set_settings" {
+            let taken = if m.settings is .Some(v) { s.plugin_settings(name, m.key, v) } else { false }
+            if !taken { s.status = "Plugin $name: can't save those settings for key ${m.key}" }
+        }
+        if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
+    }
+    if broken { drop_peer(mut s, fd) }
+}

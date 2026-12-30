@@ -8,7 +8,7 @@ sdk-extensions:
 command: blooddeck-window
 
 finish-args:
-  # The window. Always X11, because the app can't draw a title bar on Wayland, see titlebar.blood.
+  # The window. Always X11, because the app can't draw a title bar on Wayland, see src/desktop/titlebar.blood.
   - --share=ipc
   - --socket=x11
   - --unset-env=WAYLAND_DISPLAY
@@ -100,4 +100,4 @@ modules:
       # For Flathub, replace this with a git source: the public repository, a tag and its commit.
       - type: dir
         path: ..
-        skip: [.git, .blood, blooddeck, blooddeck-window, blooddeck-counter]
+        skip: [.git, .blood, build, blooddeck, blooddeck-window, blooddeck-counter]

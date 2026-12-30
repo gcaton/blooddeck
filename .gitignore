@@ -1,7 +1,8 @@
 .blood/
 *.o
-/blooddeck
 /build/
+# Where builds went before build/.
+/blooddeck
 /blooddeck-window
 /blooddeck-counter
 __pycache__/

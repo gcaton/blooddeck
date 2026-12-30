@@ -182,30 +182,22 @@ of them; `BLOODDECK_E2E_KEEP=1` keeps the files each run made.
 `BLOODDECK_DEVICE=/dev/hidrawN` makes the app use that device and no other. The tests name a
 pseudo-terminal there, and the model in `BLOODDECK_PRODUCT`, such as `006c`.
 
-## Files
+## Layout
 
-| File | Role |
+Unit tests sit beside what they test, as `NAME_tests.blood`.
+
+| Folder | What is in it |
 |---|---|
-| `devices.blood` | Every known deck, one row each |
-| `protocol.blood`, `hid.blood` | Wire formats; Linux hidraw access |
-| `config.blood`, `state.blood` | Config file; app state, no input or output |
-| `window.blood` | The app: window, key actions, plugin host |
-| `editor.blood`, `command.blood` | The form that edits a key; splitting command lines |
-| `profiles.blood` | The form that adds, renames and deletes profiles |
-| `render.blood`, `art.blood` | Key pictures; the drop picture, turning and encoding |
-| `browse.blood`, `colors.blood` | What the icon browser lists; key colours |
-| `icons.blood`, `glyphs.blood` | Finding, loading and fitting icons; the app's own icons |
-| `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
-| `plugins.blood`, `supervisor.blood`, `counter.blood` | Plugin messages; restarts; example plugin |
-| `catalog.blood`, `bundled.blood` | The plugin list and its search; the plugins that come with the app |
-| `faces.blood` | The clock's looks, as SVGs |
-| `discord.blood` | The Discord plugin: its socket, signing in |
-| `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
-| `titlebar.blood` | Uses X11 on GNOME, which then draws the title bar |
-| `main.blood`, `autostart.blood` | Command line; start at login |
-| `sandbox.blood`, `about.blood` | Reaching outside a Flatpak; version and links |
+| `src/app/` | The app: `window` is the main loop, `views` what it draws, `host` runs plugins, `saving` changes the config file, `deck` handles the connected deck; `config`, `state`, starting programs, settings, the command line (`main`) |
+| `src/deck/` | `devices` has one row per known deck; wire formats, Linux hidraw access, drawing and encoding key pictures |
+| `src/forms/` | What the forms for keys and profiles and the icon browser know, without drawing |
+| `src/looks/` | Icons, colours, and the drawings that plugins put on keys |
+| `src/plugins/` | Plugin messages and restarts; `catalog` lists the bundled plugins, `bundled` and `discord` are them |
+| `src/desktop/` | D-Bus, tray icon, title bar, virtual keyboard |
+| `examples/` | An example plugin |
+| `tests/e2e/` | End-to-end tests |
 | `packaging/` | Flatpak, desktop entry, app icon, udev rules |
-| `e2e/` | End-to-end tests |
+| `build/` | Where `just` puts programs; not in git |
 
 ## Licence
 

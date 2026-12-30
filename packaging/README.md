@@ -18,8 +18,8 @@ plugins start programs outside the sandbox.
 - Flathub prefers source builds. wgpu-native and the Blood compiler are downloaded as binaries here.
 - Expect questions about `--talk-name=org.freedesktop.Flatpak`, which lets the app start anything, and
   `--device=all`. The manifest says what each is for.
-- Set `BUILT_IN` in `discord.blood`, or say that Discord needs an app of the user's own.
+- Set `BUILT_IN` in `src/plugins/discord.blood`, or say that Discord needs an app of the user's own.
 
 ## A new version
 
-Change it in `package.blood`, `about.blood` and the metainfo file; `just e2e about` compares them.
+Change it in `package.blood`, `src/app/about.blood` and the metainfo file; `just e2e about` compares them.

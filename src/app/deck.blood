@@ -1,0 +1,104 @@
+/// Finding the deck, reading its keys and drawing them, and the virtual keyboard.
+namespace blooddeck.window
+
+/// Forgets an unplugged deck. Keys that were down count as released.
+fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
+    if s.deck < 0 { return }
+    s.closing.push(s.deck)
+    s.deck = -1
+    for key in s.set_held(Vec.filled(blooddeck.devices.MOST_KEYS, false)) {
+        release(mut s, key)
+    }
+}
+
+/// Opens the deck if one is there. A deck that was just plugged in can refuse for a moment, until
+/// udev grants access, so failing here means trying again on the next tick.
+fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    try {
+        if blooddeck.hid.find()? is .Some(found) {
+            s.deck = std.os.into_raw(std.sys.Fs.open(found.path, .ReadWrite)?)
+            s.model = blooddeck.devices.by_product(found.model.product) ?? blooddeck.devices.usual()
+            s.forget_drawn()
+            s.firmware = blooddeck.hid.firmware(s.deck, s.model) catch { std.os.Errno { code } => "unknown (errno $code)" }
+            s.dimmed = .None
+            dim(mut s)
+        }
+    } catch {
+        // `deck` still says there is none.
+        std.sys.IoError { .. } => return
+        std.Malformed { .. } => return
+    }
+}
+
+/// Tells the deck the brightness in the config, if that is news to it.
+fn dim(mut s: blooddeck.state.State) needs { std.os.Libc } {
+    let .Some(percent) = s.config.brightness else { return }
+    if s.deck < 0 || s.dimmed == .Some(percent) { return }
+    s.dimmed = .Some(percent)
+    s.settings_error = ""
+    try { blooddeck.hid.set_brightness(s.deck, s.model, percent.to_u8())? } catch {
+        std.os.Errno { code } => { s.settings_error = "The deck did not take the brightness: errno $code" }
+    }
+}
+
+/// Creates the virtual keyboard the first time a config needs it.
+fn ready_keyboard(mut s: blooddeck.state.State) needs { std.sys.Net, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    if s.keyboard >= 0 || !uses_hotkeys(s.config) { return }
+    try {
+        let raw = std.os.into_raw(std.sys.Fs.open("/dev/uinput", .WriteOnly)?)
+        s.keyboard = raw
+        blooddeck.hotkey.create(raw)?
+    } catch {
+        std.sys.IoError { .. } => { s.status = "Hotkeys need write access to /dev/uinput" }
+        std.os.Errno { code } => {
+            std.sys.Net.close_quiet(std.os.from_raw(s.keyboard))
+            s.keyboard = -1
+            s.status = "Could not create the virtual keyboard: errno $code"
+        }
+    }
+}
+
+/// Reads one deck report and acts on the keys it changed.
+fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let got = try { blooddeck.hid.read_keys(s.deck, s.model, 0)? } catch {
+        std.os.Errno { .. } => {
+            lose_deck(mut s)
+            return
+        }
+    }
+    let .Some(keys) = got else { return }
+    for key in s.set_held(keys) {
+        if s.held[key] { press(mut s, key) } else { release(mut s, key) }
+    }
+}
+
+/// Draws every deck key whose picture is out of date.
+fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.os.Libc, ui.WindowHost } {
+    if s.deck < 0 { return }
+    r.fit(s.model.side())
+    for key in 0..s.model.keys() {
+        let paint = blooddeck.render.Paint { look: s.look(key), color: s.color_on(key) }
+        let want = "${s.held[key]} ${paint.color} ${s.icon_names[key]} ${s.labels[key]}"
+        if s.drawn[key] == want { continue }
+        try {
+            let pixels = if s.icon_on(key) is .Some(i) { r.icon_pixels(s.labels[key], paint, s.icons[i])? } else { r.pixels(s.labels[key], paint) }
+            blooddeck.hid.draw(s.deck, s.model, key, blooddeck.art.key_picture(s.model, pixels)?)?
+        } catch {
+            std.os.Errno { .. } => {
+                lose_deck(mut s)
+                return
+            }
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Could not draw key $key" }
+        }
+        s.drawn[key] = move want
+    }
+}
+
+fn uses_hotkeys(c: blooddeck.config.Config) -> bool {
+    for p in c.profiles {
+        for k in p.keys {
+            if !k.hotkey.is_empty() { return true }
+        }
+    }
+    false
+}

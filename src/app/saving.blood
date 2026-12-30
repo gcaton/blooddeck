@@ -1,0 +1,214 @@
+/// Every change to the config file, and switching to an edited one.
+namespace blooddeck.window
+
+/// Where the app's files are.
+struct Places {
+    config: str
+    /// The folder `config` is in; icon paths are relative to it.
+    config_dir: str
+    /// Where plugins connect.
+    socket: str
+}
+
+/// Switches to edited config text, showing the profile called `show` if there is one. Text with
+/// mistakes leaves the running config alone.
+fn use_config(mut s: blooddeck.state.State, text: str, show: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let config = blooddeck.config.parse_explained(text) catch {
+        blooddeck.config.Invalid { reason } => {
+            s.config_error = "config.json: $reason"
+            return
+        }
+    }
+    s.config_error = ""
+    s.status = ""
+    let stop = blooddeck.config.plugins_missing(s.config, config)
+    let start = blooddeck.config.plugins_missing(config, s.config)
+    s.set_config(move config, show)
+    for p in stop {
+        stop_plugin(mut s, p.name)
+    }
+    for p in start {
+        s.runs.push(blooddeck.supervisor.Run.new(p))
+    }
+    load_icons(mut s, at.config_dir)
+    tend_plugins(mut s, at.socket)
+    ready_keyboard(mut s)
+    dim(mut s)
+    announce(mut s)
+}
+
+/// Changes the config file with `edit` and returns the text now in it. On any mistake the file stays
+/// as it was. `text` is what the app last read, and `config_error` why it isn't in use, if it isn't.
+fn save(config_error: str, text: str, config_path: str, edit: |str| -> str fails E) -> str needs { std.sys.Fs } fails { blooddeck.config.Invalid, E } {
+    // Never write over an edit made elsewhere that isn't in use yet.
+    if !config_error.is_empty() { fail blooddeck.config.Invalid { reason: "fix config.json first" } }
+    let now = std.sys.Fs.read_text(config_path) catch {
+        std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "can't read config.json: $kind" }
+        std.Malformed { .. } => fail blooddeck.config.Invalid { reason: "config.json is not valid text" }
+    }
+    if now != text { fail blooddeck.config.Invalid { reason: "config.json just changed, try again" } }
+    let next = edit(text)?
+    if next == text { return next }
+    blooddeck.config.write(config_path, next) catch {
+        std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "can't save config.json: $kind" }
+    }
+    next
+}
+
+/// Saves the form that edits a key. On a mistake the form says why.
+fn save_key(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    s.editor.error = ""
+    try {
+        if s.editor.new_app()? is .Some(app) {
+            blooddeck.discord.save_app(app) catch {
+                std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "can't save the Discord app: $kind" }
+            }
+            s.editor.show_app(app.id)
+        }
+        let next = save(s.config_error, text, config_path) { text => s.editor.apply(text)? }?
+        s.editor.keep_all()
+        .Some(next)
+    } catch {
+        blooddeck.config.Invalid { reason } => { s.editor.error = reason
+            .None }
+    }
+}
+
+/// Saves what was typed in the key form before something else takes its place. Returns whether that
+/// went well; if not, the form stays and says why.
+fn leave_key(mut s: blooddeck.state.State, mut text: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    s.moving = false
+    if (s.panel != .EditKey && s.panel != .PickIcon) || !s.editor.is_changed() { return true }
+    if save_key(mut s, text, at.config) is .Some(next) {
+        text = next
+        use_config(mut s, text, s.profile_name(), at)
+        return true
+    }
+    s.panel = .EditKey
+    s.editor.error = "Not saved: ${s.editor.error}. Close drops the changes."
+    false
+}
+
+/// Makes the edited key trade places with key `to`, or clears it.
+fn rearrange(mut s: blooddeck.state.State, to: Option<u64>, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        .Some(save(s.config_error, text, config_path) { text =>
+            let c = blooddeck.config.parse_explained(text)?
+            if to is .Some(other) { c.swap_keys(s.editor.profile, s.editor.key, other)? } else { c.clear_key(s.editor.profile, s.editor.key)? }
+            blooddeck.config.format(c)?
+        }?)
+    } catch {
+        blooddeck.config.Invalid { reason } => { s.editor.error = reason
+            .None }
+    }
+}
+
+/// Opens the form for a key of the profile that is showing.
+fn edit_key(mut s: blooddeck.state.State, key: u64) needs { std.sys.Env, std.sys.Fs } {
+    s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key)
+    if blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
+    s.search = ui.TextField {}
+    s.drop_choices()
+    s.panel = .EditKey
+}
+
+/// Saves only the icon and colour in the form, so that picking one shows at once.
+fn save_look(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    s.editor.error = ""
+    try {
+        let next = save(s.config_error, text, config_path) { text => s.editor.apply_look(text)? }?
+        s.editor.keep_look()
+        .Some(next)
+    } catch {
+        blooddeck.config.Invalid { reason } => { s.editor.error = reason
+            .None }
+    }
+}
+
+/// Installs or removes a bundled plugin. On a mistake the plugin list says why.
+fn save_plugin(mut s: blooddeck.state.State, name: str, install: bool, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    s.plugin_error = ""
+    try { .Some(save(s.config_error, text, config_path) { text => with_plugin(text, name, install)? }?) } catch {
+        blooddeck.config.Invalid { reason } => { s.plugin_error = reason
+            .None }
+    }
+}
+
+/// Config text with a bundled plugin added or removed.
+fn with_plugin(text: str, name: str, install: bool) -> str fails { blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse_explained(text)?
+    if install { c.add_plugin(name) } else { c.delete_plugin(name)? }
+    blooddeck.config.format(c)?
+}
+
+/// Writes settings that plugins saved. What can't be written now stays for the next time.
+fn save_settings(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    if s.unsaved.is_empty() || !s.config_error.is_empty() { return .None }
+    let next = try { save(s.config_error, text, config_path) { text => with_settings(text, s.unsaved)? }? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.status = "Plugin settings aren't saved yet: $reason"
+            return .None
+        }
+    }
+    s.unsaved.clear()
+    if s.status.starts_with("Plugin settings ") { s.status = "" }
+    .Some(next)
+}
+
+/// Writes a brightness that was picked in the window. What can't be written now stays for later.
+fn save_brightness(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    if !s.brightness_unsaved || !s.config_error.is_empty() { return .None }
+    let next = try { save(s.config_error, text, config_path) { text => with_brightness(text, s.config.brightness)? }? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.settings_error = "The brightness isn't saved yet: $reason"
+            return .None
+        }
+    }
+    s.brightness_unsaved = false
+    .Some(next)
+}
+
+fn with_brightness(text: str, percent: Option<u64>) -> str fails { blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse_explained(text)?
+    c.brightness = percent
+    blooddeck.config.format(c)?
+}
+
+/// Config text with every one of `list` in place.
+fn with_settings(text: str, list: Vec<blooddeck.config.KeySettings>) -> str fails { blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse_explained(text)?
+    for new in list {
+        c.put_settings(new)
+    }
+    blooddeck.config.format(c)?
+}
+
+/// Config text that was just saved, and the profile to show now.
+struct SavedProfile {
+    text: str
+    show: str
+}
+
+/// Makes a change from the profile form. Deleting takes a second press. On a mistake the form says
+/// why.
+fn save_profile(mut s: blooddeck.state.State, change: blooddeck.profiles.Change, text: str, config_path: str) -> Option<SavedProfile> needs { std.sys.Fs } {
+    s.profile_form.error = ""
+    let sure = s.profile_form.sure
+    s.profile_form.sure = false
+    let name = s.profile_form.profile.clone()
+    try {
+        if change == .Delete && !sure {
+            // Finds out now if it can't be deleted at all.
+            let _ = s.profile_form.apply(change, text)?
+            s.profile_form.sure = true
+            s.profile_form.error = "Press Delete again to delete $name and its keys."
+            return .None
+        }
+        let next = save(s.config_error, text, config_path) { text => s.profile_form.apply(change, text)? }?
+        let moves = change == .Add || (change == .Rename && s.profile_name() == name)
+        .Some(SavedProfile { text: next, show: if moves { s.profile_form.name.value.trim().clone() } else { s.profile_name() } })
+    } catch {
+        blooddeck.config.Invalid { reason } => { s.profile_form.error = reason
+            .None }
+    }
+}
