@@ -88,3 +88,13 @@ test "a plugin that comes with the app needs no program" {
         std.json.Bad { .. } => "bad" }
     assert unknown == "plugin nope needs run, the program to start"
 }
+
+test "keys trade places and can be cleared" {
+    let c = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":1,\"label\":\"x\"},{\"key\":4,\"label\":\"y\"}]}]}")?
+    c.swap_keys("a", 1, 4)?
+    assert c.profiles[0].keys[0].label == "y" && c.profiles[0].keys[0].key == 1 && c.profiles[0].keys[1].key == 4
+    c.swap_keys("a", 4, 0)?
+    assert c.profiles[0].keys[0].key == 0 && c.profiles[0].keys[0].label == "x"
+    c.clear_key("a", 0)?
+    assert c.profiles[0].keys.len() == 1 && c.profiles[0].keys[0].label == "y"
+}

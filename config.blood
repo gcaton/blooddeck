@@ -164,6 +164,21 @@ pub fn Config.put_look(mut c: Config, profile: str, key: u64, look: KeyLook) fai
     c.put_key(profile, Key { key, label: "", icon: look.icon.clone(), color: look.color.clone(), run: [], profile: "", hotkey: "", plugin: "", settings: .None })?
 }
 
+/// Makes two keys trade places. Either may have no entry.
+pub fn Config.swap_keys(mut c: Config, profile: str, a: u64, b: u64) fails { Invalid } {
+    let place = c.find_profile(profile)?
+    for k in mut c.profiles[place].keys {
+        if k.key == a { k.key = b } else if k.key == b { k.key = a }
+    }
+    c.profiles[place].keys.sort_by() { x, y => x.key.cmp(y.key) }
+}
+
+/// Leaves a key with nothing on it.
+pub fn Config.clear_key(mut c: Config, profile: str, key: u64) fails { Invalid } {
+    let place = c.find_profile(profile)?
+    c.profiles[place].keys.retain { k => k.key != key }
+}
+
 /// Replaces the entry for `k.key` on the profile called `profile`, keeping entries in key order. An
 /// entry with nothing in it is removed.
 pub fn Config.put_key(mut c: Config, profile: str, move k: Key) fails { Invalid } {

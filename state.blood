@@ -44,6 +44,8 @@ pub struct State {
     at_login: bool = false
     sandboxed: bool = false
     settings_error: str = ""
+    /// Whether the next key clicked trades places with the one in the form.
+    moving: bool = false
     /// The open deck, or -1 while it is unplugged.
     deck: i32 = -1
     /// The virtual keyboard, or -1 until a config uses a hotkey.

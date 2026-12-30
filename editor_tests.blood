@@ -135,3 +135,21 @@ test "a Discord key keeps what it does, and the app stays out of the config" {
     again.show_app("123")
     assert again.new_app()?.is_none()
 }
+
+test "a form knows what would be lost" {
+    let c = blooddeck.config.parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"label\":\"x\"}]}]}")?
+    let e = Editor.open(c, 0, 2)
+    assert !e.is_changed() && !(Editor {}).is_changed()
+    e.pick(1)
+    assert !e.is_changed()
+    e.value.value = "true"
+    assert e.is_changed()
+    e.keep_all()
+    assert !e.is_changed()
+    e.color.value = "#112233"
+    e.label.value = "y"
+    e.keep_look()
+    assert e.is_changed()
+    e.label.value = "x"
+    assert !e.is_changed()
+}

@@ -42,6 +42,10 @@ pub struct Editor {
     secret: ui.TextField = ui.TextField {}
     /// The app id that is saved with a secret, or empty.
     saved_app: str = ""
+    /// Whether Clear was pressed once, so the next press means it.
+    sure: bool = false
+    /// What the fields held when they were last the same as the config.
+    kept: Vec<str> = []
     error: str = ""
 }
 
@@ -80,7 +84,42 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor
             }
         }
     }
+    e.kept = e.fields()
     e
+}
+
+fn Editor.fields(e: Editor) -> Vec<str> {
+    [
+        e.icon.value.trim(), e.color.value.trim(), e.label.value.trim()
+        "${e.kind}", e.value.value.trim(), e.settings.value.trim()
+        e.option.value.trim(), "${e.choice}", e.app_id.value.trim(), e.secret.value.trim()
+    ]
+}
+
+/// Notes that some of the fields are now the same as what is saved.
+fn Editor.keep(mut e: Editor, from: u64, to: u64) {
+    let now = e.fields()
+    for i in from..to {
+        e.kept[i] = now[i].clone()
+    }
+}
+
+pub fn Editor.keep_all(mut e: Editor) { e.kept = e.fields() }
+
+pub fn Editor.keep_look(mut e: Editor) {
+    if !e.kept.is_empty() { e.keep(0, 2) }
+}
+
+/// Whether leaving the form would lose something. An action that was picked but not filled in isn't much.
+pub fn Editor.is_changed(e: Editor) -> bool {
+    let now = e.fields()
+    // No key was ever opened.
+    if e.kept.is_empty() { return false }
+    let half = e.kind != 0 && now[4].is_empty()
+    for i in 0..now.len() {
+        if now[i] != e.kept[i] && !(half && i >= 3 && i <= 7) { return true }
+    }
+    false
 }
 
 /// Looks up what can be set up about the plugin and fills in the usual values.
@@ -113,6 +152,7 @@ pub fn Editor.show_app(mut e: Editor, id: str) {
     e.app_id = ui.TextField {}
     e.app_id.value = id.clone()
     e.secret = ui.TextField {}
+    if !e.kept.is_empty() { e.keep(8, 10) }
 }
 
 /// The Discord app to save, or `.None` if nothing about it changed.

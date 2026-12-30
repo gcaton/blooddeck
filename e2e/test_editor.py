@@ -87,6 +87,10 @@ with Session() as s:
     s.check("an unknown hotkey is refused", s.config.read_text() == before)
     w.click(461, 37)  # Next
     w.click_key(0)
+    w.shot("kept.png")
+    s.check("a form with a mistake isn't lost to a click on another key", s.config.read_text() == before)
+    w.in_side(-43, 34)  # Close
+    w.click_key(0)
     w.clear()
     w.type("other")
     w.press("Return")

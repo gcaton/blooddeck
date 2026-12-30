@@ -62,6 +62,11 @@ pub enum Msg {
     ManageProfile
     ProfileName { change: ui.FieldChange }
     ChangeProfile { change: blooddeck.profiles.Change }
+    /// The edited key should trade places with the next one clicked, or no longer.
+    Move
+    /// The edited key should have nothing on it.
+    Clear
+    ShowProfile { index: u64 }
     /// Do what the edited key does, as last saved.
     Try
     CloseForm
@@ -123,7 +128,7 @@ pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
                 .Plugins => draw_plugins(s, mut v)
                 .EditKey => draw_form(s, mut v, at.side - 1.0 - EDGE * 2.0)
                 .PickIcon => draw_browser(s, mut v)
-                .EditProfile => draw_profile_form(s.profile_form, mut v)
+                .EditProfile => draw_profile_form(s, mut v)
                 .Settings => draw_settings(s, mut v, at.side - 1.0 - EDGE * 2.0)
             }
         }
@@ -220,13 +225,17 @@ fn draw_glyph(s: blooddeck.state.State, mut v: ui.View<Msg>, name: str) {
     v.rect("glyph", ui.Box { w: .Fixed(GLYPH), h: .Fixed(GLYPH) })
 }
 
-fn draw_search(s: blooddeck.state.State, mut v: ui.View<Msg>, hint: str) {
-    // Like the kit's field, but without a text colour, which would also colour the hint.
-    let well = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, focus_for: v.scope_id().child("search")
+/// A text field. Like the kit's, but without a text colour, which would also colour the hint.
+fn well(mut v: ui.View<Msg>, key: str) -> ui.StyleId {
+    v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, focus_for: v.scope_id().child(key)
         bg: .Some(ui.Theme.dark().bg), border_w: 1.0, border: .Some(rule())
     })
-    v.text_field("search", hint, s.search, .{ style: well }, |move change| .Search { change: move change })
+}
+
+fn draw_search(s: blooddeck.state.State, mut v: ui.View<Msg>, hint: str) {
+    let style = well(mut v, "search")
+    v.text_field("search", hint, s.search, .{ style }, |move change| .Search { change: move change })
 }
 
 /// The search field and the plugins it finds: to give to the edited key, or to install and remove.
@@ -262,7 +271,7 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         draw_field(mut v, "label", "Label", e.label, .Label)
         draw_caption(mut v, "icon-caption", "Icon")
         v.row("icon-row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.col("cell", ui.Box {}) { mut v => draw_input(mut v, "icon", e.icon, .Icon) }
+            v.col("cell", ui.Box {}) { mut v => draw_input(mut v, "icon", "None", e.icon, .Icon) }
             ui.kit.button(mut v, "browse", "Browse", ui.kit.ButtonStyle {}, .Dark, .Browse)
         }
         draw_colors(e, mut v)
@@ -276,9 +285,12 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
     v.col("actions", ui.Box { gap: 10.0, pad: ui.Insets.xy(EDGE, 14.0) }) { mut v =>
         draw_error(e.error, mut v)
+        if s.moving { draw_caption(mut v, "move-tip", "Click the key to trade places with.") }
         v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
             ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Save)
             ui.kit.button(mut v, "try", "Try", ui.kit.ButtonStyle {}, .Dark, .Try)
+            ui.kit.button(mut v, "move", if s.moving { "Don't move" } else { "Move" }, ui.kit.ButtonStyle {}, .Dark, .Move)
+            ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Clear)
         }
     }
 }
@@ -301,7 +313,7 @@ fn draw_colors(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
                 v.describe_click_label(if color.is_empty() { "Usual colour" } else { color })
             }
         }
-        v.col("cell", ui.Box {}) { mut v => draw_input(mut v, "color", e.color, .Color) }
+        v.col("cell", ui.Box {}) { mut v => draw_input(mut v, "color", "#rrggbb", e.color, .Color) }
     }
 }
 
@@ -383,7 +395,8 @@ fn draw_app(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
     draw_caption(mut v, "then", "If the key says Sign in, press it and approve in Discord.")
 }
 
-fn draw_profile_form(f: blooddeck.profiles.Form, mut v: ui.View<Msg>) {
+fn draw_profile_form(s: blooddeck.state.State, mut v: ui.View<Msg>) {
+    let f = s.profile_form
     draw_heading("Profile ${f.profile}", true, mut v)
     v.scroll("form", body()) { mut v =>
         draw_caption(mut v, "name-caption", "Name")
@@ -396,6 +409,22 @@ fn draw_profile_form(f: blooddeck.profiles.Form, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, .ChangeProfile { change: .Delete })
         }
         draw_error(f.error, mut v)
+        if s.config.profiles.len() < 2 { return }
+        draw_caption(mut v, "all", "All profiles")
+        for i in 0..s.config.profiles.len() {
+            let shown = i == s.profile
+            let row = v.style(ui.Style {
+                radius: 6.0, pad: ui.Insets.xy(10.0, 8.0), border_w: 1.0
+                bg: .Some(if shown { desk() } else { sheet() })
+                border: .Some(if shown { rule() } else { sheet() }), hover_border: .Some(quiet())
+            })
+            let ink = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0 } })
+            v.col("profile$i", ui.Box { style: row }) { mut v =>
+                v.on_click(.ShowProfile { index: i })
+                v.describe_click_label("Show ${s.config.profiles[i].name}")
+                v.text("title", s.config.profiles[i].name, ink)
+            }
+        }
     }
 }
 
@@ -438,12 +467,12 @@ fn draw_error(error: str, mut v: ui.View<Msg>) {
 
 fn draw_field(mut v: ui.View<Msg>, key: str, caption: str, f: ui.TextField, field: blooddeck.editor.Field) {
     draw_caption(mut v, "$key-caption", caption)
-    draw_input(mut v, key, f, field)
+    draw_input(mut v, key, "", f, field)
 }
 
-fn draw_input(mut v: ui.View<Msg>, key: str, f: ui.TextField, field: blooddeck.editor.Field) {
-    // The empty label keeps the caption from also showing inside an empty field.
-    ui.kit.field(mut v, key, "", f, .Dark, |move change| .Edit { field, change: move change })
+fn draw_input(mut v: ui.View<Msg>, key: str, example: str, f: ui.TextField, field: blooddeck.editor.Field) {
+    let style = well(mut v, key)
+    v.text_field(key, example, f, .{ style }, |move change| .Edit { field, change: move change })
     v.on_key(.Enter, ui.Mods {}, .Save)
     v.on_key(.Escape, ui.Mods {}, .CloseForm)
 }
@@ -798,17 +827,61 @@ fn save_key(mut s: blooddeck.state.State, text: str, config_path: str) -> Option
             }
             s.editor.show_app(app.id)
         }
-        .Some(save(s.config_error, text, config_path) { text => s.editor.apply(text)? }?)
+        let next = save(s.config_error, text, config_path) { text => s.editor.apply(text)? }?
+        s.editor.keep_all()
+        .Some(next)
     } catch {
         blooddeck.config.Invalid { reason } => { s.editor.error = reason
             .None }
     }
 }
 
+/// Saves what was typed in the key form before something else takes its place. Returns whether that
+/// went well; if not, the form stays and says why.
+fn leave_key(mut s: blooddeck.state.State, mut text: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    s.moving = false
+    if (s.panel != .EditKey && s.panel != .PickIcon) || !s.editor.is_changed() { return true }
+    if save_key(mut s, text, at.config) is .Some(next) {
+        text = next
+        use_config(mut s, text, s.profile_name(), at)
+        return true
+    }
+    s.panel = .EditKey
+    s.editor.error = "Not saved: ${s.editor.error}. Close drops the changes."
+    false
+}
+
+/// Makes the edited key trade places with key `to`, or clears it.
+fn rearrange(mut s: blooddeck.state.State, to: Option<u64>, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        .Some(save(s.config_error, text, config_path) { text =>
+            let c = blooddeck.config.parse_explained(text)?
+            if to is .Some(other) { c.swap_keys(s.editor.profile, s.editor.key, other)? } else { c.clear_key(s.editor.profile, s.editor.key)? }
+            blooddeck.config.format(c)?
+        }?)
+    } catch {
+        blooddeck.config.Invalid { reason } => { s.editor.error = reason
+            .None }
+    }
+}
+
+/// Opens the form for a key of the profile that is showing.
+fn edit_key(mut s: blooddeck.state.State, key: u64) needs { std.sys.Env, std.sys.Fs } {
+    s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key)
+    if blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
+    s.search = ui.TextField {}
+    s.drop_choices()
+    s.panel = .EditKey
+}
+
 /// Saves only the icon and colour in the form, so that picking one shows at once.
 fn save_look(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
     s.editor.error = ""
-    try { .Some(save(s.config_error, text, config_path) { text => s.editor.apply_look(text)? }?) } catch {
+    try {
+        let next = save(s.config_error, text, config_path) { text => s.editor.apply_look(text)? }?
+        s.editor.keep_look()
+        .Some(next)
+    } catch {
         blooddeck.config.Invalid { reason } => { s.editor.error = reason
             .None }
     }
@@ -987,7 +1060,8 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.o
             .ShowWindow => { s.visible = true }
             .About => {
                 s.visible = true
-                show_settings(mut s)
+                // Settings must not take the place of a form with something typed in it.
+                if !(s.panel == .EditKey && s.editor.is_changed()) { show_settings(mut s) }
             }
             .Quit => { return true }
         }
@@ -1144,11 +1218,14 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         }
                     }
                     .Select { key } => {
-                        s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key)
-                        if blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
-                        s.search = ui.TextField {}
-                        s.drop_choices()
-                        s.panel = .EditKey
+                        let moving = s.moving && s.panel == .EditKey && s.editor.profile == s.profile_name() && s.editor.key != key
+                        if !leave_key(mut s, mut config_text, at) { return }
+                        if moving {
+                            let .Some(next) = rearrange(mut s, .Some(key), config_text, at.config) else { return }
+                            config_text = next
+                            use_config(mut s, config_text, s.profile_name(), at)
+                        }
+                        edit_key(mut s, key)
                         cmds.focus(ui.key("root").child("side").child("form").child("label"))
                     }
                     .Turn { by } => {
@@ -1158,6 +1235,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         if s.panel == .EditProfile { s.profile_form = blooddeck.profiles.Form.open(s.profile_name()) }
                     }
                     .ManageProfile => {
+                        if !leave_key(mut s, mut config_text, at) { return }
                         s.drop_choices()
                         s.profile_form = blooddeck.profiles.Form.open(s.profile_name())
                         s.panel = .EditProfile
@@ -1175,6 +1253,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         }
                     }
                     .Edit { field, change } => {
+                        s.editor.sure = false
                         s.editor.change(field, change)
                     }
                     .Kind { index } => {
@@ -1230,7 +1309,26 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                     }
                     .Open { what } => open(mut s, what)
                     .OpenConfigFolder => open(mut s, at.config_dir)
-                    .OpenSettings => show_settings(mut s)
+                    .OpenSettings => {
+                        if leave_key(mut s, mut config_text, at) { show_settings(mut s) }
+                    }
+                    .ShowProfile { index } => {
+                        if index < s.config.profiles.len() { s.show_profile(index) }
+                        announce(mut s)
+                        s.profile_form = blooddeck.profiles.Form.open(s.profile_name())
+                    }
+                    .Move => { s.moving = !s.moving }
+                    .Clear => {
+                        if !s.editor.sure {
+                            s.editor.sure = true
+                            s.editor.error = "Press Clear again to empty this key."
+                            return
+                        }
+                        let .Some(next) = rearrange(mut s, .None, config_text, at.config) else { return }
+                        config_text = next
+                        use_config(mut s, config_text, s.profile_name(), at)
+                        s.panel = .Plugins
+                    }
                     .Brightness { percent } => {
                         s.config.brightness = .Some(percent)
                         s.brightness_unsaved = true
@@ -1252,6 +1350,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         } else { s.editor.error = "switch to profile ${s.editor.profile} first" }
                     }
                     .CloseForm => {
+                        s.moving = false
                         s.panel = if s.panel == .PickIcon { .EditKey } else { .Plugins }
                         s.search = ui.TextField {}
                         s.drop_choices()
