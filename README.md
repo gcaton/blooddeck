@@ -31,7 +31,7 @@ folder) or the name of an installed app's icon, such as `"firefox"`.
 
 Or edit keys in the window: click one, fill in the form, press Enter or Save. Saving rewrites
 `config.json` in a standard layout. Commands take quotes, but `~`, `$VAR` and pipes need
-`sh -c '...'`. Plugins can only be added in the file. Unknown fields in the file are
+`sh -c '...'`. Unknown fields in the file are
 refused, so a misspelt one is never dropped.
 
 Hotkeys need write access to `/dev/uinput`. They send key positions, so letters follow a US layout.
@@ -45,9 +45,22 @@ The deck can be unplugged and plugged back in at any time, or be missing at star
 Keys that switch to a renamed profile follow. A profile that keys elsewhere switch to can't be
 deleted until those keys are changed.
 
+The keys grow and shrink with the window.
+
 ## Plugins
 
-A plugin is any program, in any language. List it under `plugins`:
+Some plugins come with the app: clock, date, timer, counter, mute, volume, media keys, processor and
+memory. The list beside the keys searches them. **Install** adds one and **Remove** takes it away. Or
+click a key and press **Use** next to a plugin, which installs it too if need be. The sound plugins
+need `wpctl` (WirePlumber); the media keys need `busctl` and a player that supports MPRIS.
+
+In the config such a plugin has only a name: `"plugins": [{ "name": "clock" }]`. It runs as a process
+of its own, from the app's program.
+
+### Writing one
+
+A plugin is any program, in any language. List it under `plugins`, with `run`. It then shows in the
+list too, but only the file can remove it. One named like a bundled plugin replaces that:
 
 ```json
 "plugins": [{ "name": "counter", "run": ["/path/to/blooddeck-counter"] }]
@@ -121,6 +134,7 @@ pseudo-terminal there.
 | `icons.blood` | Finding, loading and fitting icons |
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
 | `plugins.blood`, `supervisor.blood`, `counter.blood` | Plugin messages; restarts; example plugin |
+| `catalog.blood`, `bundled.blood` | The plugin list and its search; the plugins that come with the app |
 | `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
 | `titlebar.blood` | Uses X11 on GNOME, which then draws the title bar |
 | `main.blood`, `autostart.blood` | Command line; start at login |

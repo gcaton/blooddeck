@@ -10,6 +10,7 @@ pub enum Field {
     Icon
     Value
     Settings
+    Option
 }
 
 pub struct Editor {
@@ -25,6 +26,10 @@ pub struct Editor {
     settings: ui.TextField = ui.TextField {}
     /// What `settings` held at first.
     first_settings: str = ""
+    /// For a bundled plugin, the number it can be set up with, used instead of `settings`.
+    option: ui.TextField = ui.TextField {}
+    option_name: str = ""
+    option_caption: str = ""
     error: str = ""
 }
 
@@ -53,9 +58,30 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor
             e.value.value = k.plugin.clone()
             if k.settings is .Some(v) { e.settings.value = v.encode() }
             e.first_settings = e.settings.value.clone()
+            e.find_option(c)
+            if k.settings is .Some(v) && v.get_view(e.option_name) is .Some(n) { e.option.value = n.encode() }
         }
     }
     e
+}
+
+/// Looks up which number the plugin takes and fills in its usual value.
+fn Editor.find_option(mut e: Editor, c: blooddeck.config.Config) {
+    let entry = blooddeck.catalog.meant(c, e.value.value)
+    e.option = ui.TextField {}
+    e.option_name = if entry is .Some(found) { found.option.clone() } else { "" }
+    e.option_caption = if entry is .Some(found) { found.caption.clone() } else { "" }
+    if entry is .Some(found) { e.option.value = "${found.start}" }
+}
+
+/// Makes the key belong to plugin `name`. The caller saves.
+pub fn Editor.use_plugin(mut e: Editor, c: blooddeck.config.Config, name: str) {
+    e.kind = 4
+    e.value = ui.TextField {}
+    e.value.value = name.clone()
+    e.settings = ui.TextField {}
+    e.first_settings = ""
+    e.find_option(c)
 }
 
 /// The caption of the value field.
@@ -64,7 +90,7 @@ pub fn Editor.hint(e: Editor) -> str {
         1 => "Command"
         2 => "Profile name"
         3 => "Keys, such as ctrl+shift+t"
-        4 => "Plugin name"
+        4 => "Plugin"
         _ => ""
     }
 }
@@ -75,6 +101,7 @@ pub fn Editor.change(mut e: Editor, field: Field, change: ui.FieldChange) {
         .Icon => { let _ = e.icon.apply_change(change) }
         .Value => { let _ = e.value.apply_change(change) }
         .Settings => { let _ = e.settings.apply_change(change) }
+        .Option => { let _ = e.option.apply_change(change) }
     }
 }
 
@@ -88,6 +115,7 @@ pub fn Editor.pick(mut e: Editor, kind: u64) {
 
 fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Invalid } {
     let value = e.value.value.trim()
+    if e.kind == 4 && value.is_empty() { fail blooddeck.config.Invalid { reason: "choose a plugin from the list" } }
     if e.kind != 0 && value.is_empty() { fail blooddeck.config.Invalid { reason: "fill in: ${e.hint()}" } }
     let run: Vec<str> = []
     if e.kind == 1 {
@@ -110,10 +138,12 @@ fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Inv
     }
 }
 
-/// Config text with this key's entry replaced. An entry left blank is removed.
+/// Config text with this key's entry replaced. An entry left blank is removed. Installs a bundled
+/// plugin the key uses.
 pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invalid } {
     let c = blooddeck.config.parse_explained(text)?
     let k = e.to_key()?
+    if !k.plugin.is_empty() && blooddeck.catalog.meant(c, k.plugin).is_some() { c.add_plugin(k.plugin) }
     if e.settings.value == e.first_settings {
         // The plugin may have saved newer settings since the form opened.
         for p in c.profiles {
@@ -122,6 +152,14 @@ pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invali
                 if old.key == k.key && !k.plugin.is_empty() && old.plugin == k.plugin { k.settings = old.settings.clone() }
             }
         }
+    }
+    if e.kind == 4 && !e.option_name.is_empty() {
+        let number = std.num.parse_u64(e.option.value.trim()) catch {
+            std.Malformed { .. } => fail blooddeck.config.Invalid { reason: "${e.option_caption}: type a whole number" }
+            std.Overflow { .. } => fail blooddeck.config.Invalid { reason: "${e.option_caption}: that number is too big" }
+        }
+        let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
+        k.settings = .Some(blooddeck.plugins.with_number(old, e.option_name, number))
     }
     c.put_key(e.profile, move k)?
     blooddeck.config.format(c)?

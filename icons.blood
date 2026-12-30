@@ -4,7 +4,7 @@ namespace blooddeck.icons
 /// Icon sides in pixels: above a label, alone on a key, and as uploaded to the window.
 pub const SMALL: u32 = 42
 pub const LARGE: u32 = 60
-pub const WINDOW: u32 = 128
+pub const WINDOW: u32 = 256
 
 /// One icon at every size we draw it. All pictures are square with straight alpha.
 pub struct Icon {

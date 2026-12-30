@@ -20,7 +20,9 @@ pub struct Run {
 
 /// A plugin to start right away.
 pub fn Run.new(spec: blooddeck.config.PluginSpec) -> Run {
-    Run { name: spec.name.clone(), command: spec.run.clone(), start_at: 1 }
+    // This program is also every bundled plugin, and this path finds it even after an update.
+    let command: Vec<str> = if spec.run.is_empty() { ["/proc/self/exe", "--plugin", spec.name.clone()] } else { spec.run.clone() }
+    Run { name: spec.name.clone(), command: move command, start_at: 1 }
 }
 
 /// Seconds to wait after this many failures in a row: 1, 2, 4 and so on.

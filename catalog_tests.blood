@@ -1,0 +1,24 @@
+namespace blooddeck.catalog
+
+fn found(text: str, query: str) -> Vec<str> fails { std.json.Bad, blooddeck.config.Invalid } {
+    [l.name.clone() for l in search(blooddeck.config.parse(text)?, query)]
+}
+
+const NONE: str = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}]}"
+
+test "search looks at names and descriptions, whatever the case" {
+    assert found(NONE, "")?.len() == all().len()
+    assert found(NONE, "VOLUME up")? == ["volume-up"]
+    assert found(NONE, "music")? == ["play-pause"]
+    assert found(NONE, "zzz")?.is_empty()
+}
+
+test "the user's own plugins come first and hide a bundled one of the same name" {
+    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}],\"plugins\":[{\"name\":\"memory\"},{\"name\":\"counter\",\"run\":[\"/x\"]}]}"
+    let c = blooddeck.config.parse(text)?
+    let list = search(c, "")
+    assert list.len() == all().len()
+    assert list[0].name == "counter" && list[0].own
+    assert [l.name.clone() for l in list if l.installed] == ["counter", "memory"]
+    assert meant(c, "counter").is_none() && meant(c, "clock").is_some()
+}

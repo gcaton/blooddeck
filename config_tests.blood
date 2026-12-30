@@ -67,3 +67,24 @@ test "settings belong to plugin keys" {
     assert reason(one_key("{\"key\":1,\"settings\":{}}")) == "key 1 has settings but no plugin"
     assert reason("{\"profiles\":[{\"name\":\"m\",\"keys\":[{\"key\":1,\"plugin\":\"p\",\"settings\":3}]}],\"plugins\":[{\"name\":\"p\",\"run\":[\"p\"]}]}").contains("settings must look like")
 }
+
+test "a plugin that comes with the app needs no program" {
+    let c = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":3,\"plugin\":\"clock\"}]}],\"plugins\":[{\"name\":\"clock\"}]}")?
+    c.add_plugin("clock")
+    let text = format(c)?
+    assert !text.contains("run")
+    let back = parse(text)?
+    assert back.plugins.len() == 1
+    assert back.profiles[0].keys.len() == 1 && back.profiles[0].keys[0].plugin == "clock"
+    let why = try {
+        back.delete_plugin("clock")?
+        ""
+    } catch { Invalid { reason } => reason }
+    assert why == "Key 3 on a uses clock. Change that key first."
+    let unknown = try {
+        let _ = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[]}],\"plugins\":[{\"name\":\"nope\"}]}")?
+        ""
+    } catch { Invalid { reason } => reason
+        std.json.Bad { .. } => "bad" }
+    assert unknown == "plugin nope needs run, the program to start"
+}

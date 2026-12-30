@@ -17,3 +17,7 @@ test "a plugin that keeps failing backs off and a healthy one starts over" {
     r.launched(44, 15 * SECOND)
     assert r.stopped(100 * SECOND) == 1
 }
+
+test "a bundled plugin runs from this program" {
+    assert Run.new(blooddeck.config.PluginSpec { name: "clock", run: [] }).command == ["/proc/self/exe", "--plugin", "clock"]
+}

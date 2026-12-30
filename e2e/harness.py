@@ -247,6 +247,7 @@ class Window:
         self.display = C.c_void_p(self.x.XOpenDisplay(session.env["DISPLAY"].encode()))
         self.id = until(self.find)
         assert self.id, "the app opened no window"
+        self.width, self.height = self.size()
 
     def xprop(self, *args):
         return subprocess.run(["xprop", *args], env=self.session.env, capture_output=True, text=True).stdout
@@ -272,12 +273,39 @@ class Window:
         self._send(5, 8, x, y, 1, 256)
         time.sleep(0.25)
 
-    def click_manage(self, profiles=2):
-        """Clicks Edit profile, which sits further right when there are profiles to switch between."""
-        self.click(122 if profiles > 1 else 62, 37)
+    def resize(self, width, height):
+        """Asks for a new size, as dragging the window's corner does. Coordinates below follow it."""
+        self.x.XResizeWindow(self.display, C.c_ulong(self.id), width, height)
+        self.x.XFlush(self.display)
+        time.sleep(0.6)
+        self.width, self.height = self.size()
+
+    def size(self):
+        root, x, y, width, height, border, depth = C.c_ulong(), C.c_int(), C.c_int(), C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()
+        self.x.XGetGeometry(self.display, C.c_ulong(self.id), *map(C.byref, (root, x, y, width, height, border, depth)))
+        return width.value, height.value
+
+    def side(self):
+        """The width of the side panel, as `layout` in window.blood has it."""
+        return min(max(self.width * 0.34, 320), 420)
+
+    def in_side(self, x, y):
+        """Clicks in the side panel, `x` from its left or, if negative, from its right."""
+        self.click(round(self.width + x if x < 0 else self.width - self.side() + x), y)
+
+    def click_manage(self):
+        self.click(round(self.width - self.side() - 60), 37)
+
+    def key_place(self, key):
+        """The middle of a key, and its side."""
+        gap, left = 0.16, self.width - self.side()
+        side = int(min((left - 40) / (5 + 6 * gap), (self.height - 34 - 38 - 80) / (3 + 4 * gap)))
+        x = left / 2 + (key % 5 - 2) * side * (1 + gap)
+        y = 20 + 34 + 20 + (self.height - 34 - 38 - 80) / 2 + (key // 5 - 1) * side * (1 + gap)
+        return round(x), round(y), side
 
     def click_key(self, key):
-        self.click(68 + key % 5 * 100, 110 + key // 5 * 100)
+        self.click(*self.key_place(key)[:2])
 
     def press(self, name, state=0):
         code = self.x.XKeysymToKeycode(self.display, C.c_ulong(self.x.XStringToKeysym(name.encode())))

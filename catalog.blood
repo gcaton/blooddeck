@@ -1,0 +1,87 @@
+/// The plugins that come with the app, for the search list. They run from the app's own program, so
+/// installing one only adds its name to the config.
+namespace blooddeck.catalog
+
+pub struct Entry {
+    name: str
+    title: str
+    about: str
+    /// The one number it can be set up with, what to call it, and what it starts as. Empty if none.
+    option: str = ""
+    caption: str = ""
+    start: u64 = 0
+}
+
+pub fn all() -> Vec<Entry> {
+    [
+        Entry { name: "clock", title: "Clock", about: "Shows the time.", option: "hours", caption: "Hours on the clock, 12 or 24", start: 24 }
+        Entry { name: "date", title: "Date", about: "Shows the weekday and day of the month." }
+        Entry { name: "timer", title: "Timer", about: "Counts down. Press to start, press again to stop.", option: "minutes", caption: "Minutes", start: 5 }
+        Entry { name: "counter", title: "Counter", about: "Counts how often you press the key.", option: "step", caption: "Add this much per press", start: 1 }
+        Entry { name: "mute", title: "Mute", about: "Turns the sound off and on, and shows the volume." }
+        Entry { name: "volume-up", title: "Volume up", about: "Makes the sound louder.", option: "percent", caption: "Percent per press", start: 5 }
+        Entry { name: "volume-down", title: "Volume down", about: "Makes the sound quieter.", option: "percent", caption: "Percent per press", start: 5 }
+        Entry { name: "play-pause", title: "Play or pause", about: "Controls the music or video that is playing." }
+        Entry { name: "next-track", title: "Next track", about: "Skips to the next song or video." }
+        Entry { name: "previous-track", title: "Previous track", about: "Goes back to the last song or video." }
+        Entry { name: "cpu", title: "Processor", about: "Shows how busy the processor is." }
+        Entry { name: "memory", title: "Memory", about: "Shows how much memory is in use." }
+    ]
+}
+
+pub fn find(name: str) -> Option<Entry> {
+    for e in all() {
+        if e.name == name { return .Some(e.clone_entry()) }
+    }
+    .None
+}
+
+fn Entry.clone_entry(e: Entry) -> Entry {
+    Entry { name: e.name.clone(), title: e.title.clone(), about: e.about.clone(), option: e.option.clone(), caption: e.caption.clone(), start: e.start }
+}
+
+/// The bundled plugin that `name` means in this config, which can name a program of its own instead.
+pub fn meant(c: blooddeck.config.Config, name: str) -> Option<Entry> {
+    for p in c.plugins {
+        if p.name == name && !p.run.is_empty() { return .None }
+    }
+    find(name)
+}
+
+/// One line of the search list.
+pub struct Listed {
+    name: str
+    title: str
+    about: str
+    installed: bool
+    /// Whether the config names its program, so only the config file can remove it.
+    own: bool = false
+}
+
+/// The plugins that match every word of `query`: those the config adds itself, then the bundled ones.
+pub fn search(c: blooddeck.config.Config, query: str) -> Vec<Listed> {
+    let out: Vec<Listed> = []
+    for p in c.plugins {
+        if p.run.is_empty() { continue }
+        let line = Listed { name: p.name.clone(), title: p.name.clone(), about: "Added in config.json.", installed: true, own: true }
+        if line.matches(query) { out.push(move line) }
+    }
+    for e in all() {
+        if meant(c, e.name).is_none() { continue }
+        let installed = false
+        for p in c.plugins {
+            if p.name == e.name { installed = true }
+        }
+        let line = Listed { name: e.name.clone(), title: e.title.clone(), about: e.about.clone(), installed }
+        if line.matches(query) { out.push(move line) }
+    }
+    out
+}
+
+fn Listed.matches(l: Listed, query: str) -> bool {
+    let text = std.text.lower("${l.name} ${l.title} ${l.about}")
+    for word in std.text.lower(query).split(" ") {
+        if !text.contains(word) { return false }
+    }
+    true
+}

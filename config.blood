@@ -35,7 +35,8 @@ pub struct Key {
 @std.Json(deny_unknown_fields: true)
 pub struct PluginSpec {
     name: str
-    run: Vec<str>
+    /// Empty for a plugin that comes with the app.
+    @std.Json(default: true, omit_empty: true) run: Vec<str>
 }
 
 /// What pressing a key does.
@@ -94,6 +95,9 @@ pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
             if !seen.insert(k.key) { fail Invalid { reason: "$place is listed twice" } }
             let _ = action(c, k)?
         }
+    }
+    for p in c.plugins {
+        if p.run.is_empty() && blooddeck.catalog.find(p.name).is_none() { fail Invalid { reason: "plugin ${p.name} needs run, the program to start" } }
     }
     c
 }
@@ -155,6 +159,24 @@ pub fn Config.put_settings(mut c: Config, new: KeySettings) {
             k.settings = if new.settings.len() == 0 { .None } else { .Some(new.settings.clone()) }
         }
     }
+}
+
+/// Installs a plugin that comes with the app. Does nothing if it is there already.
+pub fn Config.add_plugin(mut c: Config, name: str) {
+    for p in c.plugins {
+        if p.name == name { return }
+    }
+    c.plugins.push(PluginSpec { name: name.clone(), run: [] })
+}
+
+/// Removes a plugin, unless a key still uses it.
+pub fn Config.delete_plugin(mut c: Config, name: str) fails { Invalid } {
+    for p in c.profiles {
+        for k in p.keys {
+            if k.plugin == name { fail Invalid { reason: "Key ${k.key} on ${p.name} uses $name. Change that key first." } }
+        }
+    }
+    c.plugins.retain { p => p.name != name }
 }
 
 fn Config.find_profile(c: Config, name: str) -> u64 fails { Invalid } {

@@ -86,3 +86,32 @@ test "saving the form keeps newer settings from the plugin" {
     again.settings.value = ""
     assert !again.apply(newer)?.contains("settings")
 }
+
+test "using a bundled plugin installs it and sets its number" {
+    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"label\":\"x\",\"run\":[\"y\"]}]}]}"
+    let c = blooddeck.config.parse(text)?
+    let e = Editor.open(c, 0, 2)
+    e.use_plugin(c, "timer")
+    assert e.option.value == "5" && e.option_caption == "Minutes"
+    e.option.value = "25"
+    let saved = blooddeck.config.parse(e.apply(text)?)?
+    assert saved.plugins.len() == 1 && saved.plugins[0].name == "timer"
+    let k = saved.profiles[0].keys[0]
+    assert k.plugin == "timer" && k.run.is_empty()
+    assert k.settings is .Some(v) && v.encode() == "{\"minutes\":25}"
+    let again = Editor.open(saved, 0, 2)
+    assert again.option.value == "25"
+    again.option.value = "soon"
+    assert reason(again) == "Minutes: type a whole number"
+    again.value.value = ""
+    assert reason(again) == "choose a plugin from the list"
+}
+
+test "changing the step keeps the count" {
+    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"plugin\":\"counter\",\"settings\":{\"count\":7}}]}],\"plugins\":[{\"name\":\"counter\"}]}"
+    let e = Editor.open(blooddeck.config.parse(text)?, 0, 2)
+    assert e.option.value == "1"
+    e.option.value = "3"
+    let saved = blooddeck.config.parse(e.apply(text)?)?
+    assert saved.profiles[0].keys[0].settings is .Some(v) && v.encode() == "{\"count\":7,\"step\":3}"
+}

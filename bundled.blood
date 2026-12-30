@@ -1,0 +1,235 @@
+/// The plugins that come with the app. Each runs as its own process, `--plugin NAME`, and talks to
+/// the app like any other plugin.
+namespace blooddeck.bundled
+
+const SECOND: u64 = 1000000000
+const SINK: str = "@DEFAULT_AUDIO_SINK@"
+const PLAYER: str = "org.mpris.MediaPlayer2."
+
+/// One key on the deck that shows this plugin.
+struct Shown {
+    key: u64
+    settings: std.json.Value
+    label: str = ""
+}
+
+struct Plugin {
+    name: str
+    keys: Vec<Shown> = []
+    /// When each key's timer ends, or 0.
+    ends: Vec<u64>
+    /// The processor's busy and total time when last read.
+    busy: u64 = 0
+    total: u64 = 0
+}
+
+/// Runs the plugin until the app closes the connection.
+pub fn run(name: str) -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
+    if blooddeck.catalog.find(name).is_none() {
+        std.sys.Stdio.eprintln("there is no plugin called $name")
+        return 2
+    }
+    try {
+        serve(name)?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$name: $path: $kind")
+            1 }
+        std.os.Errno { code } => { std.sys.Stdio.eprintln("$name: errno $code")
+            1 }
+    }
+}
+
+fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let fd = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.hello(name)))?
+    let p = Plugin { name: name.clone(), ends: Vec.filled(blooddeck.protocol.KEY_COUNT, 0) }
+    let peer = blooddeck.plugins.Peer { fd: 0 }
+    let refresh: u64 = 0
+    loop {
+        let batch = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
+        if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), if name == "timer" { 250 } else { 1000 })? != 0 {
+            let chunk = std.bytes.Bytes.new()
+            if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
+            for m in peer.receive(chunk.view_of()) {
+                if m.event == "appear" {
+                    p.keys = [Shown { key: k.key, settings: k.settings.clone() } for k in m.keys]
+                }
+                if m.event == "key_down" {
+                    if p.press(m.key) is .Some(settings) { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_settings(m.key, settings)))? }
+                }
+                refresh = 0
+            }
+        }
+        // Asking about sound, music and load means running programs or skewing averages, so not on
+        // every turn.
+        let now = std.sys.Clock.now()
+        if now < refresh || p.keys.is_empty() { continue }
+        refresh = now + if name == "timer" || name == "clock" { 0 } else { 2 * SECOND }
+        let same = p.shared_label()
+        for i in 0..p.keys.len() {
+            let label = if same is .Some(text) { text.clone() } else { p.key_label(p.keys[i], now) }
+            if label == p.keys[i].label { continue }
+            std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(p.keys[i].key, label)))?
+            p.keys[i].label = move label
+        }
+    }
+}
+
+fn number(settings: std.json.Value, name: str, otherwise: u64) -> u64 {
+    if settings.get_view(name) is .Some(v) { v.as_u64() ?? otherwise } else { otherwise }
+}
+
+/// Runs a program and returns what it printed, or `.None` if it failed.
+fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    for a in args {
+        c.args.push(a.clone())
+    }
+    c.timeout_ns = 2 * SECOND
+    try { .Some(std.sys.Process.run(c)?.stdout) } catch {
+        std.sys.IoError { .. } => .None
+        std.sys.Nonzero { .. } => .None
+    }
+}
+
+/// Acts on a press. Returns settings to save, if they changed.
+fn Plugin.press(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock } {
+    let settings: std.json.Value = .Null
+    for k in p.keys {
+        if k.key == key { settings = k.settings.clone() }
+    }
+    let percent = std.num.min(number(settings, "percent", 5), 100)
+    match p.name {
+        "counter" => {
+            let new = blooddeck.plugins.with_number(settings, "count", number(settings, "count", 0) + number(settings, "step", 1))
+            for k in mut p.keys {
+                if k.key == key { k.settings = new.clone() }
+            }
+            return .Some(new)
+        }
+        "timer" => {
+            let length = std.num.min(number(settings, "minutes", 5), 1440) * 60 * SECOND
+            p.ends[key] = if p.ends[key] == 0 { std.sys.Clock.now() + length } else { 0 }
+        }
+        "mute" => { let _ = ask("wpctl", ["set-mute", SINK, "toggle"]) }
+        "volume-up" => { let _ = ask("wpctl", ["set-volume", "-l", "1.0", SINK, "$percent%+"]) }
+        "volume-down" => { let _ = ask("wpctl", ["set-volume", SINK, "$percent%-"]) }
+        "play-pause" => tell_player("PlayPause")
+        "next-track" => tell_player("Next")
+        "previous-track" => tell_player("Previous")
+        _ => {}
+    }
+    .None
+}
+
+/// The label when every key of this plugin shows the same.
+fn Plugin.shared_label(mut p: Plugin) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    match p.name {
+        "mute" => .Some(volume_label(ask("wpctl", ["get-volume", SINK]) ?? "", ""))
+        "volume-up" => .Some(volume_label(ask("wpctl", ["get-volume", SINK]) ?? "", "+ "))
+        "volume-down" => .Some(volume_label(ask("wpctl", ["get-volume", SINK]) ?? "", "- "))
+        "play-pause" => .Some(if player() is .Some(now) { if now.playing { "Pause" } else { "Play" } } else { "No player" })
+        "next-track" => .Some("Next")
+        "previous-track" => .Some("Previous")
+        "memory" => .Some(memory_label(std.sys.Fs.read_text("/proc/meminfo") ?? ""))
+        "cpu" => {
+            let (busy, total) = cpu_times(std.sys.Fs.read_text("/proc/stat") ?? "")
+            let text = if total > p.total { "CPU ${(busy - std.num.min(p.busy, busy)) * 100 / (total - p.total)}%" } else { "CPU" }
+            p.busy = busy
+            p.total = total
+            .Some(text)
+        }
+        _ => .None
+    }
+}
+
+fn Plugin.key_label(p: Plugin, k: Shown, now: u64) -> str needs { std.sys.Clock } {
+    match p.name {
+        "counter" => "${number(k.settings, "count", 0)}"
+        "timer" => {
+            let end = p.ends[k.key]
+            if end == 0 { "${std.num.min(number(k.settings, "minutes", 5), 1440)} min" } else if now >= end { "Done" } else { countdown((end - now + SECOND - 1) / SECOND) }
+        }
+        _ => {
+            let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return "No time" }
+            if p.name == "date" { return std.time.format_civil(t, "%a %d") }
+            clock_label(std.time.format_civil(t, "%H:%M"), number(k.settings, "hours", 24) == 12)
+        }
+    }
+}
+
+/// `HH:MM` as it is, or on a 12-hour clock.
+fn clock_label(time: str, twelve: bool) -> str {
+    if !twelve || time.len() != 5 { return time.clone() }
+    let hour = std.num.parse_u64(time[0..2]) ?? 0
+    let short = if hour % 12 == 0 { 12 } else { hour % 12 }
+    "$short${time[2..5]} ${if hour < 12 { "am" } else { "pm" }}"
+}
+
+fn countdown(seconds: u64) -> str {
+    let rest = seconds % 60
+    "${seconds / 60}:${if rest < 10 { "0" } else { "" }}$rest"
+}
+
+/// The label for what `wpctl get-volume` prints, such as `Volume: 0.58 [MUTED]`.
+fn volume_label(printed: str, sign: str) -> str {
+    if printed.contains("MUTED") { return "Muted" }
+    let words = printed.trim().split(" ")
+    if words.len() < 2 { return "No sound" }
+    let level = std.num.parse_f64(words[1]) catch { std.Malformed { .. } => return "No sound" }
+    "$sign${(level * 100.0 + 0.5).to_u64()}%"
+}
+
+/// Memory in use as a share of all there is, from `/proc/meminfo`.
+fn memory_label(info: str) -> str {
+    let total: u64 = 0
+    let free: u64 = 0
+    for line in info.lines() {
+        let words = [w.clone() for w in line.split(" ") if !w.is_empty()]
+        if words.len() < 2 { continue }
+        if words[0] == "MemTotal:" { total = std.num.parse_u64(words[1]) ?? 0 }
+        if words[0] == "MemAvailable:" { free = std.num.parse_u64(words[1]) ?? 0 }
+    }
+    if total == 0 || free > total { return "RAM" }
+    "RAM ${(total - free) * 100 / total}%"
+}
+
+/// Busy and total processor time from `/proc/stat`.
+fn cpu_times(stat: str) -> (u64, u64) {
+    let lines = stat.lines()
+    if lines.is_empty() { return (0, 0) }
+    let times = [std.num.parse_u64(w) ?? 0 for w in lines[0].split(" ") if !w.is_empty() && w != "cpu"]
+    let total: u64 = 0
+    let idle: u64 = 0
+    // Later columns repeat time already counted in the first two.
+    for i in 0..std.num.min(times.len(), 8) {
+        total += times[i]
+        if i == 3 || i == 4 { idle += times[i] }
+    }
+    (total - idle, total)
+}
+
+struct Player {
+    name: str
+    playing: bool
+}
+
+/// The media player to control: one that is playing, or else any.
+fn player() -> Option<Player> needs { std.sys.Process } {
+    let any: Option<Player> = .None
+    for line in (ask("busctl", ["--user", "list", "--acquired", "--no-legend"]) ?? "").lines() {
+        if !line.starts_with(PLAYER) { continue }
+        let name = line.split(" ")[0].clone()
+        let status = ask("busctl", ["--user", "get-property", name.clone(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "PlaybackStatus"]) ?? ""
+        if status.contains("Playing") { return .Some(Player { name: move name, playing: true }) }
+        if any.is_none() { any = .Some(Player { name: move name, playing: false }) }
+    }
+    any
+}
+
+fn tell_player(what: str) needs { std.sys.Process } {
+    let .Some(now) = player() else { return }
+    let _ = ask("busctl", ["--user", "call", now.name.clone(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", what.clone()])
+}

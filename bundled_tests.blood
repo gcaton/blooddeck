@@ -1,0 +1,23 @@
+namespace blooddeck.bundled
+
+test "volume labels" {
+    assert volume_label("Volume: 0.58\n", "+ ") == "+ 58%"
+    assert volume_label("Volume: 1.00\n", "") == "100%"
+    assert volume_label("Volume: 0.58 [MUTED]\n", "- ") == "Muted"
+    assert volume_label("", "") == "No sound"
+}
+
+test "times" {
+    assert countdown(299) == "4:59"
+    assert countdown(61) == "1:01"
+    assert clock_label("00:05", true) == "12:05 am"
+    assert clock_label("13:45", true) == "1:45 pm"
+    assert clock_label("13:45", false) == "13:45"
+}
+
+test "memory and processor use" {
+    assert memory_label("MemTotal:       1000 kB\nMemFree:  10 kB\nMemAvailable:    250 kB\n") == "RAM 75%"
+    assert memory_label("") == "RAM"
+    assert cpu_times("cpu  10 20 30 400 50 6 7 8 9 9\ncpu0 1\n") == (81, 531)
+    assert cpu_times("") == (0, 0)
+}

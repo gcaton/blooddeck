@@ -4,9 +4,9 @@ import time
 
 from harness import Session, Window, until
 
-FIELD = (700, 319)
-SAVE, TRY = (565, 370), (620, 370)
-segment = lambda i: (566 + i * 59, 253)
+FIELD = (100, 290)
+SAVE, TRY = (47, 530), (103, 530)
+segment = lambda i: (52 + i * 59, 225)
 
 with Session() as s:
     one, two = s.folder / "one", s.folder / "two"
@@ -70,22 +70,22 @@ with Session() as s:
 
     w.click_key(4)
     w.type("cmd")
-    w.click(*segment(1))
-    w.click(*FIELD)
+    w.in_side(*segment(1))
+    w.in_side(*FIELD)
     w.type(f'sh -c "touch {two}"')
-    w.click(*SAVE)
+    w.in_side(*SAVE)
     s.check("Save takes a quoted command", until(lambda: (s.entry(4) or {}).get("run") == ["sh", "-c", f"touch {two}"]), s.entry(4))
-    w.click(*TRY)
+    w.in_side(*TRY)
     s.check("Try runs it", until(two.exists))
     before = s.config.read_text()
-    w.click(*segment(3))
-    w.click(*FIELD)
+    w.in_side(*segment(3))
+    w.in_side(*FIELD)
     w.type("ctrl+zz")
-    w.click(*SAVE)
+    w.in_side(*SAVE)
     time.sleep(0.4)
     w.shot("refused.png")
     s.check("an unknown hotkey is refused", s.config.read_text() == before)
-    w.click(66, 37)
+    w.click(528, 37)  # Next
     w.click_key(0)
     w.clear()
     w.type("other")

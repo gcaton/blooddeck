@@ -4,7 +4,7 @@ namespace blooddeck.state
 /// What the window shows beside the keys.
 @derive(Copy, Eq, Show)
 pub enum Panel {
-    Closed
+    Plugins
     EditKey
     EditProfile
 }
@@ -29,9 +29,13 @@ pub struct State {
     /// What each deck key shows; empty means unknown.
     drawn: Vec<str> = []
     status: str = ""
-    panel: Panel = .Closed
+    panel: Panel = .Plugins
     editor: blooddeck.editor.Editor = blooddeck.editor.Editor {}
     profile_form: blooddeck.profiles.Form = blooddeck.profiles.Form {}
+    /// What the plugin list is searched for.
+    search: ui.TextField = ui.TextField {}
+    /// Why the last plugin could not be installed or removed.
+    plugin_error: str = ""
     /// Why the config file on disk is not in use, if it isn't.
     config_error: str = ""
     peers: Vec<blooddeck.plugins.Peer> = []
@@ -111,14 +115,13 @@ pub fn State.forget_drawn(mut s: State) {
     s.drawn = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
 }
 
-/// The line at the top of the window.
-pub fn State.headline(s: State) -> str {
+/// The line under the keys: whatever needs attention.
+pub fn State.notice(s: State) -> str {
     let parts: Vec<str> = []
-    if s.deck < 0 { parts.push("Waiting for the deck") }
+    if s.deck < 0 { parts.push("No deck connected. Plug it in and it shows up here.") }
     if !s.config_error.is_empty() { parts.push(s.config_error.clone()) }
     if !s.status.is_empty() { parts.push(s.status.clone()) }
-    if parts.is_empty() { return "Profile: ${s.config.profiles[s.profile].name}" }
-    std.text.join(parts, " | ")
+    std.text.join(parts, "\n")
 }
 
 /// Stores the new key states and returns the keys that changed.
