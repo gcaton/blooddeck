@@ -12,7 +12,7 @@ struct Shown {
     key: u64
     context: u64
     down: u64 = 0
-    talking: str = ""
+    talking: Option<Microphone> = .None
     heard: str = ""
     /// Audio state is independent of the song title or user-supplied label.
     on: Option<bool> = .None
@@ -35,6 +35,9 @@ struct Plugin {
     keys: Vec<Shown> = []
     times: Vec<Timepiece> = []
     checks: Vec<Check> = []
+    /// A failed mute must outlive changes to the visible keys.
+    mutes: Vec<Microphone> = []
+    next_mute: u64 = 0
     forecasts: Vec<Forecast> = []
     choices: Vec<blooddeck.plugins.Device> = []
     temperatures: Vec<blooddeck.sensors.Sensor> = []
@@ -77,13 +80,14 @@ pub fn run(name: str) -> u8 needs { blooddeck.hotkey.Uinput, std.sys.Random, std
     }
 }
 
-fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let fd = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
     defer std.sys.Net.close_quiet(move fd)
     std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.hello(name)))?
     std.sys.Process.ignore_sigpipe()
     let p = Plugin { name: name.clone() }
-    defer p.silence()
+    defer p.finish_holds()
+    let warned = false
     let peer = blooddeck.plugins.Peer { fd: 0 }
     let refresh: u64 = 0
     loop {
@@ -128,6 +132,16 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
         // Asking about sound, music and load means running programs or skewing averages, so not on
         // every turn.
         let now = std.sys.Clock.now()
+        if !p.mutes.is_empty() && now >= p.next_mute {
+            p.retry_mutes()
+            p.next_mute = std.sys.Clock.now() + SECOND
+            refresh = 0
+        }
+        if warned != !p.mutes.is_empty() {
+            warned = !p.mutes.is_empty()
+            let message = blooddeck.plugins.key_event(if warned { "mute_pending" } else { "mute_restored" }, 0)
+            std.sys.Net.send(fd, blooddeck.plugins.encode(message))?
+        }
         p.tick_timers(now)
         if p.repeat_volume(now) { refresh = 0 }
         if now < refresh || p.keys.is_empty() { continue }
@@ -140,13 +154,14 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
             if pending(fd.borrow().raw_fd()) { continue }
         }
         if name == "temperatures" { p.temperatures = blooddeck.sensors.temperatures() }
-        if p.listen() is .Some(choices) { std.sys.Net.send(fd, blooddeck.plugins.encode(choices))? }
+        if p.mutes.is_empty() && p.listen(fd.borrow().raw_fd()) is .Some(choices) { std.sys.Net.send(fd, blooddeck.plugins.encode(choices))? }
+        if name == "microphone" && pending(fd.borrow().raw_fd()) { continue }
         for i in 0..p.keys.len() {
             let face = p.face(i, now)
             let label = face.label.clone()
             let icon = face.icon.clone()
             if face.reading.is_none() && (name == "microphone" || name == "audio-device" || name == "play-pause" || name == "mute") {
-                let on: Option<bool> = if p.keys[i].failure.is_empty() { p.keys[i].on } else { .None }
+                let on: Option<bool> = if p.keys[i].failure.is_empty() && p.mutes.is_empty() { p.keys[i].on } else { .None }
                 face.reading = .Some(blooddeck.meters.switch(name, label, on))
             }
             if face.reading is .Some(r) {
@@ -179,6 +194,7 @@ fn Plugin.discovery(mut p: Plugin, now: u64) -> Option<blooddeck.plugins.Message
 
 /// Milliseconds until there may be something new to show. A clock changes when the second does.
 fn Plugin.wait(p: Plugin) -> i32 needs { std.sys.Clock } {
+    if !p.mutes.is_empty() { return 200 }
     for k in p.keys {
         if k.repeat_at != 0 { return 50 }
     }
@@ -298,34 +314,6 @@ fn Plugin.press(mut p: Plugin, i: u64) -> Option<std.json.Value> needs { std.sys
     .None
 }
 
-/// Resolve the default once. It may change while the key is down.
-fn microphone_id() -> str needs { std.sys.Process, std.sys.Fs } {
-    let info = ask("wpctl", ["inspect", SOURCE]) ?? ""
-    if info.starts_with("id ") {
-        let first = info.split(",")[0].clone()
-        let id = first[3..first.len()].trim()
-        if (std.num.parse_u64(id) ?? 0) > 0 { return id.clone() }
-    }
-    SOURCE
-}
-
-fn Plugin.silence(mut p: Plugin) needs { std.sys.Process, std.sys.Fs } {
-    for i in 0..p.keys.len() {
-        p.stop_talking(i)
-    }
-}
-
-fn Plugin.stop_talking(mut p: Plugin, i: u64) needs { std.sys.Process, std.sys.Fs } {
-    let source = std.mem.take(mut p.keys[i].talking)
-    if source.is_empty() { return }
-    for k in p.keys {
-        if k.talking == source { return }
-    }
-    if ask("wpctl", ["set-mute", source.clone(), "1"]).is_none() {
-        let _ = ask("wpctl", ["set-mute", source, "1"])
-    }
-}
-
 fn Plugin.release(mut p: Plugin, i: u64, cancel: bool) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let down = p.keys[i].down
     if down == 0 { return .None }
@@ -369,6 +357,7 @@ fn Plugin.face(mut p: Plugin, i: u64, now: u64) -> Face needs { std.sys.Process,
     let name = p.name.clone()
     let own = p.keys[i].name.clone()
     let heard = p.keys[i].heard.clone()
+    if !p.mutes.is_empty() { return usual(name, "Check mic") }
     if !p.keys[i].failure.is_empty() {
         if p.keys[i].failure_until == 0 { p.keys[i].failure_until = now + 4 * SECOND }
         if now < p.keys[i].failure_until { return usual(name, p.keys[i].failure) }

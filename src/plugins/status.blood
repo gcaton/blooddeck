@@ -45,62 +45,14 @@ fn Plugin.sync_checks(mut p: Plugin) {
     }
 }
 
-fn pending(fd: i32) -> bool needs { std.os.Libc } {
-    let batch = std.os.poll_batch(fd, std.os.POLLIN)
-    (std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 0) ?? 1) != 0
-}
-
 fn Check.run(mut check: Check, fd: i32) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
     check.failed = true
     let words = blooddeck.command.split(check.command) ?? return "Bad command"
     if words.is_empty() || words[0].is_empty() { return "Set command" }
-    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
-    let c = std.sys.command(words[0])
-    c.args = words.slice(1, words.len())
-    c.timeout_ns = check.timeout * SECOND
-    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
-    let deadline = std.sys.Clock.now() + c.timeout_ns
-    let child = std.sys.spawn_io(c, options) ?? return "Can't run"
-    let output = std.bytes.Bytes.new()
-    loop {
-        // A changed profile or a disconnect takes priority over any slow check.
-        if pending(fd) || std.sys.Clock.now() >= deadline {
-            std.sys.IoChild.abort(move child)
-            return "Timed out"
-        }
-        let n = child.read_stdout_within(mut output, 50000000) catch {
-            std.sys.IoError { kind: .TimedOut, .. } => continue
-            std.sys.IoError { .. } => {
-                std.sys.IoChild.abort(move child)
-                return "Read failed"
-            }
-        }
-        if n == 0 { break }
-        if output.len() > MAX_STATUS {
-            std.sys.IoChild.abort(move child)
-            return "Too long"
-        }
+    let printed = match query(move words, fd, check.timeout, MAX_STATUS) {
+        .Ok(text) => text
+        .Err(reason) => return reason
     }
-    // Some programs close stdout long before exiting. Keep responding
-    // to a profile change even after EOF.
-    loop {
-        if pending(fd) || std.sys.Clock.now() >= deadline {
-            std.sys.IoChild.abort(move child)
-            return "Timed out"
-        }
-        let finished = child.wait_within(50000000) catch {
-            std.sys.IoError { .. } => {
-                std.sys.IoChild.abort(move child)
-                return "Timed out"
-            }
-        }
-        if finished.is_some() { break }
-    }
-    let exit = std.sys.IoChild.wait(move child) ?? return "Timed out"
-    if exit is .Code { code } {
-        if code != 0 { return "Exit $code" }
-    } else { return "Stopped" }
-    let printed = output.to_str() ?? return "Bad text"
     let first = printed.split("\n")[0].trim().clone()
     if first.is_empty() { return "No output" }
     check.failed = false

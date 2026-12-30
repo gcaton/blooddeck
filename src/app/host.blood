@@ -393,6 +393,10 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
             if s.completed(fd, ticket, m.label) { advance(mut s) }
             continue
         }
+        if name == "microphone" && (m.event == "mute_pending" || m.event == "mute_restored") {
+            s.mute_pending = m.event == "mute_pending"
+            continue
+        }
         let context = m.context ?? 0
         if name.is_empty() || (context != 0 && m.event != "set_settings" && s.context(name, m.key) != context) { continue }
         if m.event == "set_label" { let _ = s.plugin_label(name, m.key, m.label) }

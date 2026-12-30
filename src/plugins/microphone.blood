@@ -1,0 +1,98 @@
+/// A hold belongs to the input we opened, even if the default changes.
+namespace blooddeck.bundled
+
+@derive(Eq)
+struct Microphone {
+    id: str
+    name: str = ""
+    serial: str = ""
+}
+
+fn property(info: str, key: str) -> str {
+    for line in info.lines() {
+        let parts = line.trim().split(" = ")
+        if parts.len() != 2 || (parts[0] != key && parts[0] != "* $key") { continue }
+        return parts[1].replace("\"", "")
+    }
+    ""
+}
+
+fn inspected(info: str) -> Option<Microphone> {
+    if !info.starts_with("id ") { return .None }
+    let first = info.split(",")[0].clone()
+    let id = first[3..first.len()].trim()
+    if (std.num.parse_u64(id) ?? 0) == 0 { return .None }
+    .Some(Microphone { id: id.clone(), name: property(info, "node.name"), serial: property(info, "object.serial") })
+}
+
+fn microphone(device: str) -> Option<Microphone> needs { std.sys.Process, std.sys.Fs } {
+    if !device.is_empty() {
+        let id = audio_id(devices(true), device, true)
+        if id.is_empty() { return .None }
+        return .Some(Microphone { id: move id, name: device.clone() })
+    }
+    let .Some(source) = inspected(ask("wpctl", ["inspect", SOURCE]) ?? "") else { return .None }
+    if source.name.is_empty() && source.serial.is_empty() {
+        for n in devices(true) {
+            if n.id == source.id { source.name = n.name.clone() }
+        }
+    }
+    .Some(move source)
+}
+
+fn Microphone.mute(m: Microphone) -> bool needs { std.sys.Process, std.sys.Fs } {
+    ask("wpctl", ["set-mute", m.id.clone(), "1"]).is_some()
+}
+
+/// Numeric IDs are recycled. A delayed retry needs a matching identity.
+fn Microphone.same_input(m: Microphone) -> bool needs { std.sys.Process, std.sys.Fs } {
+    if !m.serial.is_empty() {
+        let .Some(now) = inspected(ask("wpctl", ["inspect", m.id.clone()]) ?? "") else { return false }
+        return now.id == m.id && now.serial == m.serial
+    }
+    !m.name.is_empty() && audio_id(devices(true), m.name, true) == m.id
+}
+
+fn Plugin.held_open(p: Plugin, id: str) -> bool {
+    for k in p.keys {
+        if k.talking is .Some(source) && source.id == id { return true }
+    }
+    false
+}
+
+fn Plugin.stop_talking(mut p: Plugin, i: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let .Some(source) = std.mem.take(mut p.keys[i].talking) else { return }
+    if p.held_open(source.id) { return }
+    if source.mute() {
+        p.mutes.retain { m => m != source }
+    } else if !p.mutes.contains(source) {
+        p.mutes.push(move source)
+        p.next_mute = std.sys.Clock.now() + 200000000
+    }
+}
+
+fn Plugin.silence(mut p: Plugin) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    for i in 0..p.keys.len() {
+        p.stop_talking(i)
+    }
+}
+
+fn Plugin.retry_mutes(mut p: Plugin) needs { std.sys.Process, std.sys.Fs } {
+    let remaining: Vec<Microphone> = []
+    for m in p.mutes {
+        if p.held_open(m.id) || !m.same_input() || !m.mute() { remaining.push(m.clone()) }
+    }
+    p.mutes = move remaining
+}
+
+/// Runs in the microphone child only. Give a recovering tool a final chance
+/// after the host socket closes, without keeping the plugin alive indefinitely.
+fn Plugin.finish_holds(mut p: Plugin) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    p.silence()
+    for ms in [100i64, 300, 600] {
+        if p.mutes.is_empty() { return }
+        std.sys.Clock.sleep(std.time.millis(ms))
+        p.retry_mutes()
+    }
+    if !p.mutes.is_empty() { std.sys.Stdio.eprintln("microphone: could not confirm mute after Hold to Talk. Check your microphone.") }
+}

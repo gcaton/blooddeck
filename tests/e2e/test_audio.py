@@ -116,3 +116,75 @@ esac
     d.tap(1)
     time.sleep(.4)
     s.check("a missing device cannot change the default volume", audio() == stopped)
+
+# Block a level read during Talk, fail mute twice and reuse an input ID.
+with Session() as s:
+    tools = s.folder / "tools"
+    tools.mkdir()
+    calls = tools / "calls"
+    calls.touch()
+    serial = tools / "serial"
+    serial.write_text("799")
+    wpctl = tools / "wpctl"
+    wpctl.write_text(r"""#!/bin/sh
+case "$1" in
+inspect)
+    echo 'id 23, type PipeWire:Interface:Node'
+    echo " * object.serial = \"$(/bin/cat "$TOOLS/serial")\"" ;;
+list) printf '23\tboom\tAudio/Source\t*\n' ;;
+get-volume)
+    if [ -e "$TOOLS/open" ] && [ ! -e "$TOOLS/reading" ]; then
+        /usr/bin/touch "$TOOLS/reading"
+        /bin/sleep 1.5
+    fi
+    echo 'Volume: 0.80' ;;
+set-mute)
+    if [ "$3" = 0 ]; then
+        /usr/bin/touch "$TOOLS/open"
+    elif [ -e "$TOOLS/recovered" ]; then
+        /usr/bin/mv "$TOOLS/open" "$TOOLS/closed"
+    else
+        echo "failed $2" >> "$TOOLS/calls"
+        exit 1
+    fi
+    echo "$2 $3" >> "$TOOLS/calls" ;;
+*) exit 2 ;;
+esac
+""")
+    wpctl.chmod(0o755)
+    s.env.update(TOOLS=str(tools), PATH=str(tools))
+    mic = key(0, "microphone", press="talk")
+    s.save(dict(profiles=[dict(name="A", keys=[mic, dict(key=14, profile="B")]),
+                          dict(name="B", keys=[dict(key=1, profile="A")])],
+                plugins=[dict(name="microphone")]))
+    deck = s.plug_in()
+    app = s.start("--hidden")
+    ops = lambda: calls.read_text().splitlines()
+    assert until(lambda: len(deck.images) == 15 and deck.images[0] != deck.images[13])
+    original = deck.images[0]
+    deck.hold(0)
+    assert until(lambda: (tools / "reading").exists())
+    deck.hold()
+    s.check("Talk release preempts a slow level check", until(lambda: "failed 23" in ops(), .8), ops())
+    assert until(lambda: ops().count("failed 23") >= 2)
+    s.check("a mute failure stays visible", until(lambda: deck.images[0] != original))
+    deck.tap(14)
+    assert until(lambda: deck.images[0] == deck.images[13])
+    serial.write_text("800")
+    before = ops()
+    (tools / "recovered").touch()
+    time.sleep(1.5)
+    s.check("a retry cannot mute a different input with a reused ID", before == ops(), ops())
+    serial.write_text("799")
+    s.check("a pending mute survives the profile change", until(lambda: ops()[-1] == "23 1"), ops())
+    deck.tap(1)
+    assert until(lambda: deck.images[0] == original)
+    (tools / "recovered").unlink()
+    deck.hold(0)
+    assert until(lambda: ops()[-1] == "23 0")
+    s.desktop.tray_quit()
+    assert until(lambda: ops()[-1] == "failed 23")
+    (tools / "recovered").touch()
+    s.check("a mute that fails on shutdown is retried", until(lambda: ops()[-1] == "23 1"), ops())
+    assert app.exit_code() == 0
+    s.check("the mic plugin finishes cleanup", until(lambda: not s.processes("--plugin microphone")))

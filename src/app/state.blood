@@ -161,6 +161,8 @@ pub struct State {
     /// What each deck key shows; empty means unknown.
     drawn: Vec<str> = []
     status: str = ""
+    /// Survives ordinary status changes until the plugin confirms recovery.
+    mute_pending: bool = false
     panel: Panel = .Library
     editor: blooddeck.editor.Editor = blooddeck.editor.Editor {}
     profile_form: blooddeck.profiles.Form = blooddeck.profiles.Form {}
@@ -564,6 +566,7 @@ pub fn State.forget_drawn(mut s: State) {
 /// Whatever needs attention, or empty.
 pub fn State.notice(s: State) -> str {
     let parts: Vec<str> = []
+    if s.mute_pending { parts.push("Hold to Talk could not mute an input. Check your microphone.") }
     if s.deck < 0 { parts.push("No deck connected. Plug it in and it shows up here.") }
     if !s.config_error.is_empty() { parts.push(s.config_error.clone()) }
     if !s.status.is_empty() { parts.push(s.status.clone()) }

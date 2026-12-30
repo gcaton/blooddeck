@@ -98,17 +98,17 @@ fn Plugin.adjust(mut p: Plugin, i: u64, again: bool) -> bool needs { std.sys.Pro
         let to = switch_to(nodes, device, text(settings, "other"))
         return !to.is_empty() && ask("wpctl", ["set-default", to]).is_some()
     }
+    if input && text(settings, "press") == "talk" {
+        let .Some(source) = microphone(device) else { return false }
+        // Even a failed call may have unmuted the input before timing out.
+        p.keys[i].talking = .Some(source.clone())
+        return ask("wpctl", ["set-mute", source.id.clone(), "0"]).is_some()
+    }
     let id = if again { p.keys[i].target.clone() } else if device.is_empty() {
-        if input && text(settings, "press") == "talk" { microphone_id() } else if input { SOURCE } else { SINK }
+        if input { SOURCE } else { SINK }
     } else { audio_id(devices(input), device, input) }
     if id.is_empty() { return false }
     let percent = std.num.min(number(settings, "percent", 5), 100)
-    if input && text(settings, "press") == "talk" {
-        // Never unmute a moving default that we cannot identify again on release.
-        if id == SOURCE { return false }
-        p.keys[i].talking = id.clone()
-        return ask("wpctl", ["set-mute", id, "0"]).is_some()
-    }
     if p.name == "mute" && text(settings, "press") == "set" {
         return ask("wpctl", ["set-volume", id, "${std.num.min(number(settings, "percent", 50), 100)}%"]).is_some()
     }
@@ -136,9 +136,15 @@ fn Plugin.repeat_volume(mut p: Plugin, now: u64) -> bool needs { std.sys.Process
     ran
 }
 
-fn Plugin.volumes(mut p: Plugin) -> Vec<blooddeck.plugins.Device> needs { std.sys.Process, std.sys.Fs } {
+fn mic_read(move words: Vec<str>, fd: i32) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if query(move words, fd, 2, 262144) is .Ok(output) { output } else { "" }
+}
+
+fn Plugin.volumes(mut p: Plugin, fd: i32) -> Vec<blooddeck.plugins.Device> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
     let input = p.name == "microphone"
-    let nodes = devices(input)
+    let nodes = if input {
+        audio_nodes(mic_read(["wpctl", "list", "audio", "sources"], fd), true)
+    } else { devices(false) }
     if p.name == "audio-device" { nodes.append_move(devices(true)) }
     let levels: Map<str, str> = Map.new()
     for k in mut p.keys {
@@ -158,7 +164,7 @@ fn Plugin.volumes(mut p: Plugin) -> Vec<blooddeck.plugins.Device> needs { std.sy
         k.heard = ""
         if id.is_empty() { continue }
         if (try levels.get(id)) is .Ok(value) { k.heard = value.clone() } else {
-            k.heard = ask("wpctl", ["get-volume", id.clone()]) ?? ""
+            k.heard = if input { mic_read(["wpctl", "get-volume", id.clone()], fd) } else { ask("wpctl", ["get-volume", id.clone()]) ?? "" }
             let _ = levels.insert(id.clone(), k.heard.clone())
         }
         if (input || (p.name == "mute" && text(k.settings, "press") != "set")) && k.heard.starts_with("Volume:") {
@@ -266,8 +272,8 @@ fn Plugin.tell_player(mut p: Plugin, settings: std.json.Value) -> bool needs { s
     ask("busctl", ["--user", "call", now.name.clone(), MPRIS_PATH, MPRIS_INTERFACE, action]).is_some()
 }
 
-fn Plugin.listen(mut p: Plugin) -> Option<blooddeck.plugins.Message> needs { std.sys.Process, std.sys.Fs } {
-    let found = if sound(p.name) { p.volumes() } else if media(p.name) { p.music() } else { return .None }
+fn Plugin.listen(mut p: Plugin, fd: i32) -> Option<blooddeck.plugins.Message> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let found = if sound(p.name) { p.volumes(fd) } else if media(p.name) { p.music() } else { return .None }
     if found == p.choices { return .None }
     p.choices = found.clone()
     .Some(blooddeck.plugins.set_devices(move found))

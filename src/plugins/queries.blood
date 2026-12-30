@@ -1,0 +1,60 @@
+/// Read-only commands run by the bundled plugins. A pending message
+/// must be able to interrupt both reading the output and waiting for exit.
+namespace blooddeck.bundled
+
+fn pending(fd: i32) -> bool needs { std.os.Libc } {
+    let batch = std.os.poll_batch(fd, std.os.POLLIN)
+    (std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 0) ?? 1) != 0
+}
+
+fn query(move words: Vec<str>, fd: i32, seconds: u64, limit: u64) -> Result<str, str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if pending(fd) { return .Err("Interrupted") }
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
+    let c = std.sys.command(words[0])
+    c.args = words.slice(1, words.len())
+    c.timeout_ns = seconds * SECOND
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let deadline = std.sys.Clock.now() + c.timeout_ns
+    let child = std.sys.spawn_io(c, options) ?? return .Err("Can't run")
+    let output = std.bytes.Bytes.new()
+    loop {
+        // Releases, a changed view and a disconnect take priority over slow reads.
+        if pending(fd) || std.sys.Clock.now() >= deadline {
+            std.sys.IoChild.abort(move child)
+            return .Err("Timed out")
+        }
+        let n = child.read_stdout_within(mut output, 50000000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            std.sys.IoError { .. } => {
+                std.sys.IoChild.abort(move child)
+                return .Err("Read failed")
+            }
+        }
+        if n == 0 { break }
+        if output.len() > limit {
+            std.sys.IoChild.abort(move child)
+            return .Err("Too long")
+        }
+    }
+    // Some programs close stdout long before exiting. Keep responding
+    // to a profile change even after EOF.
+    loop {
+        if pending(fd) || std.sys.Clock.now() >= deadline {
+            std.sys.IoChild.abort(move child)
+            return .Err("Timed out")
+        }
+        let finished = child.wait_within(50000000) catch {
+            std.sys.IoError { .. } => {
+                std.sys.IoChild.abort(move child)
+                return .Err("Timed out")
+            }
+        }
+        if finished.is_some() { break }
+    }
+    let exit = std.sys.IoChild.wait(move child) ?? return .Err("Timed out")
+    if exit is .Code { code } {
+        if code != 0 { return .Err("Exit $code") }
+    } else { return .Err("Stopped") }
+    let printed = output.to_str() ?? return .Err("Bad text")
+    .Ok(move printed)
+}

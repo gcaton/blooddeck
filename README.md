@@ -345,6 +345,10 @@ half a second if an interval is set.
 
 Hold to talk resolves the original input before unmuting it and mutes that input on release, unplug,
 profile switch or normal exit. It won't start a hold on an unidentified default input.
+Releasing interrupts a slow volume poll. If muting fails, **Check mic** stays on the keys and the
+window warns you, even on another profile. Check the input in your sound settings. The plugin
+retries while it can verify the original device and makes three final attempts when quitting.
+If the audio tool stays unavailable, the input may still be open.
 
 Playback keys use `busctl` and [MPRIS](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html).
 They prefer a playing app and remember it when paused. Pick a specific player to keep several keys

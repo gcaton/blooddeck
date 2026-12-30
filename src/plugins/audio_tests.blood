@@ -20,3 +20,10 @@ test "an active player wins, then the last one, unless explicitly pinned" {
     assert choose_player(list, "", "music") is .Some(p) && p.name == "music"
     assert artist_of("{\"data\":{\"xesam:artist\":{\"data\":[\"Luna\"]}}}") == "Luna"
 }
+
+test "a microphone keeps its node identity apart from its changeable default" {
+    let source = inspected("id 23, type PipeWire:Interface:Node\n  * node.name = \"boom\"\n  * object.serial = \"799\"\n")
+    assert source == .Some(Microphone { id: "23", name: "boom", serial: "799" })
+    assert inspected("id 0, type unknown").is_none()
+    assert inspected("default missing").is_none()
+}
