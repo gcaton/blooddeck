@@ -29,24 +29,24 @@ with Session() as s:
     until(lambda: len(deck.drawn) == 15)
     s.check("nothing is saved unasked", "brightness" not in s.load())
 
-    w.click_settings()
+    w.click_on("deck/top/settings")
     time.sleep(0.3)
-    w.in_side(100, 156)
-    s.check("a brightness that is picked is saved", until(lambda: 20 <= s.load().get("brightness", 0) <= 45), s.load())
+    w.click_on("side/form/model/brightness")
+    s.check("a brightness that is picked is saved", until(lambda: 40 <= s.load().get("brightness", 0) <= 60), s.load())
     s.check("and nothing else changes", s.load()["profiles"][0]["keys"] == keys, s.load())
     w.shot("settings.png")
 
     entry = s.folder / "config/autostart/blooddeck.desktop"
     s.check("it doesn't start at login by itself", not entry.exists())
-    w.in_side(-45, LOGIN := 210)
+    w.click_on("side/form/login/segments/pick1")
     s.check("it starts at login once asked", until(entry.exists))
-    w.in_side(-45, LOGIN)
+    w.click_on("side/form/login/segments/pick0")
     s.check("until asked not to", until(lambda: not entry.exists()))
 
     text = lambda: opened.read_text().split() if opened.exists() else []
-    w.in_side(60, 254)
+    w.click_on("side/form/folder")
     s.check("the config folder opens", until(lambda: text() == [str(s.config.parent)]), text())
-    w.in_side(60, 362)
+    w.click_on("side/form/about/links/source")
     s.check("the source code opens", until(lambda: len(text()) == 2 and text()[1].startswith("https://")), text())
     w.shot("later.png")
 
@@ -57,6 +57,6 @@ with Session() as s:
     time.sleep(0.4)
     w = Window(s, app)
     w.shot("tray.png")
-    w.in_side(60, 362)
+    w.click_on("side/form/about/links/source")
     s.check("which are showing", until(lambda: len(text()) == 3), text())
     s.check("still running", app.alive())

@@ -238,12 +238,22 @@ fn Playing.play(mut p: Playing, raw: i32, now: u64) -> bool needs { std.os.Libc 
 struct Shown {
     key: u64
     settings: std.json.Value
+    /// What the user calls it, or empty.
+    name: str = ""
+}
+
+/// What a key says while nothing happens.
+fn title(keys: Vec<Shown>, key: u64) -> str {
+    for k in keys {
+        if k.key == key && !k.name.is_empty() { return k.name.clone() }
+    }
+    "Macro"
 }
 
 priv fn label(k: Shown, playing: bool, open: bool) -> str {
     if !open { return "No access" }
     if blooddeck.measuring.text(k.settings, "steps").trim().is_empty() { return "No steps" }
-    if playing { "Playing" } else { "Macro" }
+    if playing { "Playing" } else if k.name.is_empty() { "Macro" } else { k.name.clone() }
 }
 
 /// Runs the plugin until the app closes the connection.
@@ -263,7 +273,7 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
         let now = std.sys.Clock.now()
         let left: Vec<Playing> = []
         for p in mut playing {
-            if p.play(raw, now)? { left.push(p.clone()) } else { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(p.key, "Macro")))? }
+            if p.play(raw, now)? { left.push(p.clone()) } else { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(p.key, title(keys, p.key))))? }
         }
         playing = move left
         let wait: u64 = 1000
@@ -281,7 +291,7 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
                     p.release(raw)?
                 }
                 playing = []
-                keys = [Shown { key: k.key, settings: k.settings.clone() } for k in m.keys]
+                keys = [Shown { key: k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys]
                 for k in keys {
                     std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}macro")))?
                     std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, label(k, false, raw >= 0))))?
@@ -299,7 +309,7 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
                         if p.key == k.key { p.release(raw)? }
                     }
                     playing.retain { p => p.key != k.key }
-                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, "Macro")))?
+                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, title(keys, k.key))))?
                 } else if m.event == "key_down" {
                     let strokes = parse(blooddeck.measuring.text(k.settings, "steps"), blooddeck.measuring.text(k.settings, "speed") == "fast") catch {
                         Bad { reason } => {

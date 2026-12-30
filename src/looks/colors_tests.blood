@@ -8,9 +8,12 @@ test "colours are read" {
 }
 
 test "the palette is valid and dark enough for white text" {
-    for c in PALETTE {
+    for i in 0..PALETTE.len() {
+        let c = PALETTE[i].0
         assert c.is_empty() || (parse(c).is_some() && !is_light(c))
+        assert swatch(c) == .Some(i) && swatch(EARLIER[i]) == .Some(i)
     }
+    assert swatch("#123456").is_none()
     assert is_light("#ffffff") && is_light("#ffd54a") && !is_light("")
 }
 

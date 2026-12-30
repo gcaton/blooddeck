@@ -12,7 +12,7 @@ fn example() -> blooddeck.state.State fails { std.json.Bad, blooddeck.config.Inv
     blooddeck.state.State.new(blooddeck.config.parse(blooddeck.config.EXAMPLE)?)
 }
 
-fn grid() -> ui.Id { ui.key("all").child("root").child("deck").child("middle").child("grid") }
+fn grid() -> ui.Id { ui.key("all").child("root").child("deck").child("middle").child("plate").child("grid") }
 
 fn side() -> ui.Id { ui.key("all").child("root").child("side") }
 
@@ -22,64 +22,90 @@ fn place(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect fails { NotFound } {
     r
 }
 
-test "keys fill the space at every size and never touch the side panel" {
+fn key(number: u64) -> ui.Id { grid().child("row${number / 5}").child("cell$number").child("key$number") }
+
+const WIDTHS: [f32; 5] = [900.0, 1240.0, 1000.0, 1600.0, 2400.0]
+const HEIGHTS: [f32; 5] = [600.0, 840.0, 1200.0, 900.0, 700.0]
+
+test "keys fill the space at every size and never touch the panel or the profiles" {
     let s = example()?
-    let widths: [f32; 5] = [MIN_WIDTH, WIDTH, 1000.0, 1600.0, 2400.0]
-    let heights: [f32; 5] = [MIN_HEIGHT, HEIGHT, 1200.0, 900.0, 700.0]
     for i in 0..5 {
-        let scene = drawn(s, widths[i], heights[i])
-        let first = place(scene, grid().child("row0").child("key0"))?
-        let fifth = place(scene, grid().child("row0").child("key4"))?
-        let last = place(scene, grid().child("row2").child("key14"))?
+        let scene = drawn(s, WIDTHS[i], HEIGHTS[i])
+        let at = layout(s.model, ui.Size.new(WIDTHS[i], HEIGHTS[i]))
+        let first = place(scene, key(0))?
+        let last = place(scene, key(14))?
         let plate = place(scene, grid())?
         let panel = place(scene, side())?
+        let strip = place(scene, ui.key("all").child("root").child("deck").child("strip"))?
         assert first.w == first.h && first.w >= 60.0
-        assert fifth.x > first.x && fifth.y == first.y
-        assert last.x == fifth.x && last.y > fifth.y
+        // Dropping needs to know where they are.
+        assert std.f32.abs(first.x - at.left) < 1.5 && std.f32.abs(first.y - at.top) < 1.5
+        for k in 0..15u64 {
+            let r = place(scene, key(k))?
+            assert key_at(s.model, at, r.x + 2.0, r.y + 2.0) == .Some(k) && key_at(s.model, at, r.x + r.w - 2.0, r.y + r.h - 2.0) == .Some(k)
+        }
+        assert last.x > first.x && last.y > first.y
         assert plate.x >= EDGE - 1.0 && plate.x + plate.w <= panel.x - EDGE + 1.0
-        assert plate.y >= TOP + EDGE && plate.y + plate.h <= heights[i] - BOTTOM - EDGE
-        // One more point per key would not fit in at least one direction.
-        let spare_w = panel.x - EDGE * 2.0 - plate.w
-        let spare_h = heights[i] - TOP - BOTTOM - EDGE * 4.0 - plate.h
-        assert std.num.min(spare_w, spare_h) < 8.0
-        assert panel.y == 0.0 && panel.h == heights[i] && panel.x + panel.w == widths[i]
+        assert plate.y >= ABOVE + TALL && plate.y + plate.h + FOOT <= strip.y && strip.y + strip.h <= HEIGHTS[i] - BELOW + 1.0
+        assert panel.y == 0.0 && panel.h == HEIGHTS[i] && panel.x + panel.w == WIDTHS[i]
+    }
+}
+
+test "every kind of deck fits the smallest window" {
+    let s = example()?
+    for m in blooddeck.devices.all() {
+        s.model = m.clone()
+        let scene = drawn(s, MIN_WIDTH, MIN_HEIGHT)
+        let plate = place(scene, grid())?
+        assert plate.x >= 0.0 && plate.x + plate.w <= place(scene, side())?.x
     }
 }
 
 test "the key form's buttons and errors stay in view in the smallest window" {
     let s = example()?
-    s.editor = blooddeck.editor.Editor.open(s.config, 0, 0, [])
-    s.editor.pick(4)
+    s.chosen = .Some(0)
+    let .Some(form) = blooddeck.editor.Editor.open(s.config, 0, 0, blooddeck.editor.Around {}) else { fail NotFound {} }
+    s.editor = form.clone()
     s.editor.error = "something is wrong"
     s.panel = .EditKey
     let scene = drawn(s, MIN_WIDTH, MIN_HEIGHT)
     let error = place(scene, side().child("actions").child("error"))?
-    let save = place(scene, side().child("actions").child("buttons").child("save"))?
-    assert error.y > 0.0 && save.y > error.y && save.y + save.h <= MIN_HEIGHT
-    let use = place(scene, side().child("form").child("plugin-clock").child("use"))?
-    assert use.x + use.w <= MIN_WIDTH - EDGE + 1.0
+    let done = place(scene, side().child("actions").child("buttons").child("done"))?
+    assert error.y > 0.0 && done.y > error.y && done.y + done.h <= MIN_HEIGHT
+    let command = place(scene, side().child(form_key(s)).child("press").child("command"))?
+    assert command.x + command.w <= MIN_WIDTH - PAD + 1.0
 }
 
-test "the plugin list offers to install or remove" {
+test "the library offers what is installed, and the rest when asked" {
     let s = example()?
-    s.config.add_plugin("clock")
-    let scene = drawn(s, WIDTH, HEIGHT)
-    let list = side().child("form")
-    let _ = place(scene, list.child("plugin-clock").child("remove"))?
-    let _ = place(scene, list.child("plugin-date").child("install"))?
-    s.search.value = "minutes nothing"
-    assert drawn(s, WIDTH, HEIGHT).rect_of(list.child("nothing")).is_some()
-}
-
-test "the profile form fits in the smallest window" {
-    let s = example()?
-    s.profile_form = blooddeck.profiles.Form.open("main")
-    s.profile_form.error = "something is wrong"
-    s.panel = .EditProfile
-    let scene = drawn(s, MIN_WIDTH, MIN_HEIGHT)
     let form = side().child("form")
-    let delete = place(scene, form.child("buttons").child("delete"))?
-    let error = place(scene, form.child("error"))?
-    assert delete.x + delete.w <= MIN_WIDTH
-    assert error.y > delete.y && error.y + error.h <= MIN_HEIGHT
+    let scene = drawn(s, WIDTH, HEIGHT)
+    let cpu = place(scene, form.child("group0").child("row0").child("item-cpu"))?
+    let memory = place(scene, form.child("group0").child("row0").child("item-memory"))?
+    assert cpu.w == memory.w && memory.x + memory.w <= WIDTH - PAD + 1.0
+    assert scene.rect_of(form.child("plugin-timer")).is_none()
+    s.adding = true
+    s.config.add_plugin("timer")
+    let more = drawn(s, WIDTH, HEIGHT)
+    form = side().child(form_key(s))
+    let _ = place(more, form.child("plugin-timer").child("remove"))?
+    let _ = place(more, form.child("plugin-counter").child("install"))?
+    let _ = place(more, form.child("group2").child("row1").child("item-timer"))?
+    s.search.value = "nothing like it"
+    let _ = place(drawn(s, WIDTH, HEIGHT), form.child("nothing"))?
+}
+
+test "many profiles show the ones around the current" {
+    let s = example()?
+    for i in 0..20u64 {
+        s.config.add_profile("p$i", "main")?
+    }
+    let strip = ui.key("all").child("root").child("deck").child("strip")
+    for now in [0u64, 10, 21] {
+        s.show_profile(now)
+        let scene = drawn(s, WIDTH, HEIGHT)
+        let _ = place(scene, strip.child("profile$now"))?
+        let new = place(scene, strip.child("new"))?
+        assert place(scene, strip.child("previous"))?.x >= EDGE - 1.0 && new.x + new.w <= place(scene, side())?.x - EDGE + 1.0
+    }
 }

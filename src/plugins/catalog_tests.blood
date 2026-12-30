@@ -1,35 +1,70 @@
 namespace blooddeck.catalog
 
 fn found(text: str, query: str) -> Vec<str> fails { std.json.Bad, blooddeck.config.Invalid } {
-    [l.name.clone() for l in search(blooddeck.config.parse(text)?, query)]
+    [i.id.clone() for i in items(blooddeck.config.parse(text)?) if i.matches(query)]
 }
 
 const NONE: str = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}]}"
 
-test "search looks at names and descriptions, whatever the case" {
-    assert found(NONE, "")?.len() == all().len()
+test "search looks at names, descriptions and groups, whatever the case" {
+    assert found(NONE, "")?.len() == listed().len()
     assert found(NONE, "VOLUME up")? == ["volume-up"]
     assert found(NONE, "music")? == ["play-pause"]
+    assert found(NONE, "heat")? == ["temperature", "drive-heat"]
     assert found(NONE, "zzz")?.is_empty()
 }
 
-test "every pick is JSON, and no two are the same" {
+test "every item has an icon and settings that its plugin knows" {
+    for i in listed() {
+        assert blooddeck.glyphs.find("${blooddeck.glyphs.PREFIX}${i.icon}").is_some()
+        if i.plugin.is_empty() {
+            assert i.press != 0 && !i.label.is_empty()
+            continue
+        }
+        let .Some(e) = find(i.plugin) else { fail NotFound {} }
+        let preset = std.json.Value.parse(i.preset)?
+        for o in e.options {
+            let .Some(v) = preset.get_view(o.name) else { continue }
+            assert [p.value.clone() for p in o.picks].contains(v.encode()) || !o.source.is_empty()
+        }
+    }
+    for e in all() {
+        assert [i.plugin.clone() for i in listed()].contains(e.name)
+    }
+}
+
+test "every pick is JSON, no two are the same, and the usual one is there" {
     for e in all() {
         for o in e.options {
             let seen: Set<str> = Set.new()
             for p in o.picks {
                 assert std.json.Value.parse(p.value)?.encode() == p.value && seen.insert(p.value.clone())
             }
+            assert o.usual.is_empty() || seen.contains(o.usual)
         }
     }
 }
 
-test "the user's own plugins come first and hide a bundled one of the same name" {
-    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}],\"plugins\":[{\"name\":\"memory\"},{\"name\":\"counter\",\"run\":[\"/x\"]}]}"
-    let c = blooddeck.config.parse(text)?
-    let list = search(c, "")
-    assert list.len() == all().len()
-    assert list[0].name == "counter" && list[0].own
-    assert [l.name.clone() for l in list if l.installed] == ["counter", "memory"]
+test "every look can be shown before the plugin runs" {
+    provide { std.sys.Host } {
+        for e in all() {
+            for o in e.options {
+                if !o.drawn { continue }
+                for p in o.picks {
+                    let style = std.json.Value.parse(p.value)?.as_str() ?? ""
+                    let _ = blooddeck.icons.picture("x", drawing(e.name, style, .Null, .None, ""), "#ffffff")?
+                }
+            }
+        }
+    }
+}
+
+test "the user's own plugins come last and hide a bundled one of the same name" {
+    let c = blooddeck.config.parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[]}],\"plugins\":[{\"name\":\"battery\"},{\"name\":\"counter\",\"run\":[\"/x\"]}]}")?
+    let list = items(c)
+    assert list.len() == listed().len()
+    assert list[list.len() - 1].id == "own/counter" && item(c, "counter").is_none()
+    assert item(c, "battery") is .Some(b) && b.installed
+    assert item(c, "timer") is .Some(t) && !t.installed
     assert meant(c, "counter").is_none() && meant(c, "clock").is_some()
 }

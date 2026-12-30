@@ -20,6 +20,8 @@ const RETRY: u64 = 3000000000
 struct Shown {
     key: u64
     settings: std.json.Value
+    /// What the user calls it, or empty.
+    name: str = ""
     icon: str = ""
     label: str = ""
 }
@@ -83,8 +85,8 @@ fn input_name(number: u64) -> str {
     "Input $number"
 }
 
-/// The icon and the label.
-fn face(settings: std.json.Value, k: Known) -> (str, str) {
+/// The icon and the label. `own` is what the user calls it, or empty.
+fn face(settings: std.json.Value, own: str, k: Known) -> (str, str) {
     let plain = "${blooddeck.glyphs.PREFIX}monitor"
     if !k.trouble.is_empty() { return (plain, k.trouble.clone()) }
     let does = text(settings, "does")
@@ -102,7 +104,8 @@ fn face(settings: std.json.Value, k: Known) -> (str, str) {
         "volume" => "Volume"
         _ => "Bright"
     }
-    let r = blooddeck.meters.Reading { name, value: "$percent%", percent, icon: "monitor" }
+    if !own.is_empty() { name = own.clone() }
+    let r = blooddeck.meters.Reading { name, value: "$percent%", percent, calm: true, icon: "monitor" }
     let style = text(settings, "style")
     if style.is_empty() || style == "icon" { return (plain, "$percent%") }
     (blooddeck.meters.draw(style, r, text(settings, "color")) ?? plain, "$percent%")
@@ -171,7 +174,7 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
     let keys: Vec<Shown> = []
     loop {
         for k in mut keys {
-            let (icon, label) = face(k.settings, p.ask(k.settings, false))
+            let (icon, label) = face(k.settings, k.name, p.ask(k.settings, false))
             if icon != k.icon { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(k.key, icon)))? }
             if label != k.label { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, label)))? }
             k.icon = icon.clone()
@@ -182,7 +185,7 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
         let chunk = std.bytes.Bytes.new()
         if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
         for m in peer.receive(chunk.view_of()) {
-            if m.event == "appear" { keys = [Shown { key: k.key, settings: k.settings.clone() } for k in m.keys] }
+            if m.event == "appear" { keys = [Shown { key: k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys] }
             if m.event != "key_down" { continue }
             for k in keys {
                 if k.key == m.key { p.press(k.settings) }

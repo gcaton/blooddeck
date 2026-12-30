@@ -84,7 +84,7 @@ fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) nee
                 lose_deck(mut s)
                 return
             }
-            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Could not draw key $key" }
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Could not draw ${s.place(key)}" }
         }
         s.drawn[key] = move want
     }

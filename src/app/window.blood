@@ -29,10 +29,19 @@ fn open(mut s: blooddeck.state.State, what: str) needs { std.sys.Process, std.sy
 
 /// Loads every icon the config names. A bad one leaves its key with just the label.
 fn load_icons(mut s: blooddeck.state.State, config_dir: str) needs { std.sys.Env, std.sys.Fs } {
+    // Plugins draw theirs again only when something changes, and the app's own never do.
     for old in s.icons {
-        if old.uploaded is .Some(id) { s.old_pictures.push(id) }
+        if !stays(s, old.name) && old.uploaded is .Some(id) { s.old_pictures.push(id) }
     }
-    s.icons = []
+    let kept = [stays(s, old.name) for old in s.icons]
+    let at: u64 = 0
+    s.icons.retain() { _ =>
+        at += 1
+        kept[at - 1]
+    }
+    for key in 0..s.drawn.len() {
+        if !s.icon_names[key].is_empty() && s.icon_on(key).is_none() { s.drawn[key] = "" }
+    }
     let names: Set<str> = Set.new()
     for p in s.config.profiles {
         for k in p.keys {
@@ -42,11 +51,42 @@ fn load_icons(mut s: blooddeck.state.State, config_dir: str) needs { std.sys.Env
     let home = std.sys.Env.var("HOME") ?? ""
     let dirs = blooddeck.icons.data_dirs()
     for name in names.items_view() {
+        if stays(s, name) { continue }
         try { s.icons.push(blooddeck.icons.open(name, config_dir, home, dirs)?) } catch {
             blooddeck.icons.Unusable { reason } => { s.status = "Icon: $reason" }
         }
     }
-    s.forget_drawn()
+}
+
+/// Whether an icon is loaded and can't have changed since.
+fn stays(s: blooddeck.state.State, name: str) -> bool {
+    let from_plugin = name.contains("\n") && s.icon_names.contains(name)
+    if !from_plugin && !name.starts_with(blooddeck.glyphs.PREFIX) { return false }
+    for old in s.icons {
+        if old.name == name { return true }
+    }
+    false
+}
+
+/// Notes which looks have to be drawn again for the key in the form.
+fn refresh_looks(mut s: blooddeck.state.State) needs { std.sys.Clock } {
+    s.looks_due = false
+    let .Some(option) = s.editor.looks() else { return s.drop_looks() }
+    if s.panel != .EditKey { return s.drop_looks() }
+    let settings = s.editor.now()
+    let measured: Option<blooddeck.meters.Reading> = if s.editor.profile == s.profile_name() { s.reading(s.editor.key) } else { .None }
+    let own = s.editor.label.value.trim().clone()
+    let ink = blooddeck.colors.ink_on(s.editor.color)
+    let picks = s.editor.options[option].setting.picks.len()
+    if s.looks.len() != picks { s.drop_looks() }
+    for i in 0..picks {
+        let style = std.json.Value.parse(s.editor.options[option].setting.picks[i].value) ?? .Null
+        let drawing = blooddeck.catalog.drawing(s.editor.plugin, style.as_str() ?? "", settings, measured, own).replace("currentColor", ink)
+        if i >= s.looks.len() { s.looks.push(blooddeck.state.Look { drawing: move drawing }) } else if s.looks[i].drawing != drawing {
+            if s.looks[i].picture is .Some(id) { s.old_pictures.push(id) }
+            s.looks[i] = blooddeck.state.Look { drawing: move drawing }
+        }
+    }
 }
 
 /// Gives the window its copies of new icons and frees old ones. The icon browser fills a few at a time,
@@ -64,26 +104,36 @@ fn upload_icons(mut s: blooddeck.state.State, mut w: ui.Window, config_dir: str)
             s.choices[i].picture = .Some(w.upload_image(picture.pixels, BROWSE_PIXELS.to_u64(), BROWSE_PIXELS.to_u64()))
         } catch { blooddeck.icons.Unusable { .. } => { s.choices[i].broken = true } }
     }
+    for l in mut s.looks {
+        if l.picture.is_some() { continue }
+        let drawn = blooddeck.icons.drawing(l.drawing, LOOK_PIXELS, LOOK_PIXELS) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => blooddeck.icons.blank(LOOK_PIXELS) }
+        drawn = blooddeck.icons.over(blooddeck.render.shade(.Idle, s.editor.color), drawn)
+        l.picture = .Some(w.upload_image(drawn.pixels, LOOK_PIXELS.to_u64(), LOOK_PIXELS.to_u64()))
+    }
     if s.list_icons.is_empty() {
-        for e in blooddeck.catalog.all() {
-            let side: u32 = 72
-            let picture = blooddeck.icons.glyph("${blooddeck.glyphs.PREFIX}${e.name}", side) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => continue }
-            s.list_icons.push(blooddeck.state.ListIcon { name: e.name.clone(), id: w.upload_image(picture.pixels, side.to_u64(), side.to_u64()) })
-            for o in e.options {
-                for p in o.picks {
-                    if p.picture.is_empty() { continue }
-                    let full = blooddeck.icons.WINDOW.to_u64()
-                    let example = blooddeck.icons.picture("", p.picture, blooddeck.colors.ink_on("")) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => continue }
-                    s.list_icons.push(blooddeck.state.ListIcon { name: blooddeck.state.example_name(e.name, p.value), id: w.upload_image(example.window.pixels, full, full) })
-                }
-            }
+        for g in blooddeck.glyphs.LIST {
+            let side: u32 = 96
+            let picture = blooddeck.icons.glyph("${blooddeck.glyphs.PREFIX}${g.0}", side) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => continue }
+            s.list_icons.push(blooddeck.state.ListIcon { name: g.0.clone(), id: w.upload_image(picture.pixels, side.to_u64(), side.to_u64()) })
+        }
+        let card = card_size(s.model)
+        for f in [("drop", DROP, 80u32, 104u32), ("empty", dashes(100.0, 100.0, 10.8, 1.6, EMPTY_EDGE, PLUS), 288, 288), ("new", dashes(card.w, card.h, 12.0, 2.0, OUTLINE, ""), (card.w * 2.0).to_u32(), (card.h * 2.0).to_u32())
+            ("up", arrow(UP), 48, 48), ("down", arrow(DOWN), 48, 48), ("left", arrow(LEFT), 48, 48), ("right", arrow(RIGHT), 48, 48)] {
+            let picture = blooddeck.icons.drawing(f.1, f.2, f.3) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => continue }
+            s.list_icons.push(blooddeck.state.ListIcon { name: "@${f.0}", id: w.upload_image(picture.pixels, f.2.to_u64(), f.3.to_u64()) })
         }
     }
-    for icon in mut s.icons {
-        if icon.uploaded is .None {
-            let side = blooddeck.icons.WINDOW.to_u64()
-            icon.uploaded = .Some(w.upload_image(icon.window.pixels, side, side))
+    for i in 0..s.icons.len() {
+        if s.icons[i].uploaded.is_some() { continue }
+        let side = blooddeck.icons.WINDOW.to_u64()
+        let picture = s.icons[i].window.clone()
+        if s.icons[i].whole {
+            // The window mixes see-through colours differently from the deck, so they are mixed here.
+            for key in 0..s.icon_names.len() {
+                if s.icon_names[key] == s.icons[i].name { picture = blooddeck.icons.over(blooddeck.render.shade(.Idle, s.color_on(key)), s.icons[i].window) }
+            }
         }
+        s.icons[i].uploaded = .Some(w.upload_image(picture.pixels, side, side))
     }
 }
 
@@ -113,7 +163,7 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.o
             .About => {
                 s.visible = true
                 // Settings must not take the place of a form with something typed in it.
-                if !(s.panel == .EditKey && s.editor.is_changed()) { show_settings(mut s) }
+                if !((s.panel == .EditKey || s.panel == .PickIcon) && s.editor.is_changed()) { show_settings(mut s) }
             }
             .Quit => { return true }
         }
@@ -145,6 +195,34 @@ fn await_access(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.E
     s.asking = 0
     s.locked = blooddeck.access.is_locked()
     if s.locked { s.refused = "Access was not given. You can try again." }
+}
+
+/// Tells a test where the nodes are whose paths are in the file `ask`, one on each line. `form` is what
+/// the scrolling part of the panel is called now; tests call it "form".
+fn tell_places(mut r: ui.app.Runner<ui.app.Main, Msg>, file: str, form: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let paths = std.sys.Fs.read_text("$file.ask") catch {
+        std.sys.IoError { .. } => return
+        std.Malformed { .. } => return
+    }
+    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return }
+    let slot = r.take_slot(ix)
+    let out = ""
+    if move slot is .Some(lw) {
+        for path in paths.trim().lines() {
+            let parts = path.split("/")
+            let id = ui.key(parts[0])
+            for i in 1..parts.len() {
+                id = id.child(if i == 3 && parts[i] == "form" { form } else { parts[i] })
+            }
+            if lw.session.scene.rect_of(id) is .Some(p) { out.push("${p.x} ${p.y} ${p.w} ${p.h}\n") } else { out.push("-\n") }
+        }
+        r.restore_slot(ix, move lw)
+    }
+    try {
+        std.sys.Fs.remove("$file.ask")?
+        std.sys.write_text("$file.new", out)?
+        std.sys.Fs.rename("$file.new", file)?
+    } catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("could not write $path") }
 }
 
 fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
@@ -189,7 +267,9 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
     }
     tend_plugins(mut s, at.socket)
 
-    let renderer = blooddeck.render.Renderer.open(s.model.side())
+    let fonts = blooddeck.fonts.unpack(std.path.parent(at.socket) ?? "/tmp")
+    defer blooddeck.fonts.remove(fonts)
+    let renderer = blooddeck.render.Renderer.open(s.model.side(), fonts)
     defer renderer.close()
     if !renderer.is_open() {
         std.sys.Stdio.eprintln("could not start the renderer; is wgpu-native v29 installed?")
@@ -205,6 +285,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     r.set_quit_policy(.Explicit)
+    for f in fonts {
+        r.font(f.face, f.path, f.weight)
+    }
+    // Only the tests ask where things are.
+    let places = std.sys.Env.var("BLOODDECK_PLACES") ?? ""
     // Why the app is about to quit.
     let reason = ""
     let running = true
@@ -214,12 +299,13 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
         running = r.next(
             mut s,
             { s, mut sh =>
-                sh.window_with(ui.app.MAIN, "blooddeck", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(MIN_WIDTH, MIN_HEIGHT)), visible: s.visible }, capacity: 1024 })
+                sh.window_with(ui.app.MAIN, "blooddeck", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(MIN_WIDTH, MIN_HEIGHT)), visible: s.visible }, capacity: 4096 })
                 sh.on_close(.WindowClosed)
                 if signal_fd >= 0 { sh.fd(signal_fd, .SignalReady) }
                 if s.icon.fd >= 0 { sh.fd(s.icon.fd, .TrayReady) }
                 if s.deck >= 0 { sh.fd(s.deck, .DeckReady) }
                 sh.every("tick", std.time.seconds(1), .Tick)
+                if s.typed > 0 { sh.every("settle", std.time.millis(400), .Settle) }
                 sh.fd(listen_fd, .PluginConnect)
                 for p in s.peers {
                     sh.fd(p.fd, .PluginReady { fd: p.fd })
@@ -227,6 +313,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
             },
             { _, s, mut v => draw(s, mut v) },
             { mut s, move msg, mut cmds =>
+                s.looks_due = true
                 match msg {
                     .DeckReady => deck_input(mut s)
                     .Tick => {
@@ -241,6 +328,9 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                         if now != config_text {
                             config_text = move now
                             use_config(mut s, config_text, s.profile_name(), at)
+                            // The changes made here may not fit what is in the file now.
+                            s.history = []
+                            if s.panel == .EditKey && !s.editor.is_changed() { refresh(mut s) }
                         }
                         // At most once a second, however often plugins save.
                         if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
@@ -265,28 +355,22 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             cmds.quit()
                         }
                     }
-                    .Select { key } => {
-                        if !select_key(mut s, key, mut config_text, at) { return }
-                        cmds.focus(ui.key("all").child("root").child("side").child("form").child("label"))
-                    }
-                    .Drag { from, plugin, moment, over } => {
+                    .Select { key } => choose_key(mut s, key, mut config_text, at)
+                    .Take { id } => put_item(mut s, id, .None, mut config_text, at)
+                    .Drag { from, item, moment, over } => {
                         match moment.kind {
                             .Start => { s.drag = .None }
                             .Move => {
                                 // A click can shake a little.
                                 let far = std.f32.abs(moment.dx) + std.f32.abs(moment.dy) > 8.0
-                                if far || s.drag.is_some() { s.drag = .Some(blooddeck.state.Drag { from, plugin, x: moment.x, y: moment.y, over }) }
+                                if far || s.drag.is_some() { s.drag = .Some(blooddeck.state.Drag { from, item, x: moment.x, y: moment.y, over }) }
                             }
                             .Cancel => { s.drag = .None }
                             .End => {
                                 let was = std.mem.replace(mut s.drag, .None)
-                                if move was is .Some(drag) {
-                                    drop(mut s, move drag, mut config_text, at)
-                                    // Keeps Escape and typing working in the form.
-                                    if s.panel == .EditKey { cmds.focus(ui.key("all").child("root").child("side").child("form").child("label")) }
-                                } else if from is .Some(key) {
-                                    if select_key(mut s, key, mut config_text, at) { cmds.focus(ui.key("all").child("root").child("side").child("form").child("label")) }
-                                }
+                                if move was is .Some(drag) { drop(mut s, move drag, mut config_text, at) } else if from is .Some(key) {
+                                    choose_key(mut s, key, mut config_text, at)
+                                } else { put_item(mut s, item, .None, mut config_text, at) }
                             }
                         }
                     }
@@ -294,18 +378,15 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                     .Record => {
                         if s.recorder.is_some() {
                             s.recorder = .None
-                            if save_key(mut s, config_text, at.config) is .Some(next) {
-                                config_text = next
-                                use_config(mut s, config_text, s.profile_name(), at)
-                            }
+                            let _ = save_form(mut s, mut config_text, "", at)
                         } else {
                             s.recorder = .Some(blooddeck.macros.Recorder {})
-                            cmds.focus(ui.key("all").child("root").child("side").child("form").child("pad"))
+                            cmds.focus(ui.key("all").child("root").child("side").child(form_key(s)).child("pad"))
                         }
                     }
                     .Step { option, from, to } => {
                         s.editor.select(option, from, to)
-                        cmds.focus(ui.key("all").child("root").child("side").child("form").child("option$option"))
+                        cmds.focus(ui.key("all").child("root").child("side").child("head").child("option$option"))
                     }
                     .Recorded { step, typed, at } => {
                         let was = std.mem.replace(mut s.recorder, .None)
@@ -317,137 +398,109 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                     }
                     .Turn { by } => {
                         let count = s.config.profiles.len().to_i64()
-                        s.show_profile(((s.profile.to_i64() + by + count) % count).to_u64())
-                        announce(mut s)
-                        if s.panel == .EditProfile { s.profile_form = blooddeck.profiles.Form.open(s.profile_name()) }
+                        turn_to(mut s, ((s.profile.to_i64() + by + count) % count).to_u64(), mut config_text, at)
                     }
-                    .ManageProfile => {
+                    .ShowProfile { index } => {
+                        if index != s.profile { return turn_to(mut s, index, mut config_text, at) }
+                        // A second click is for changing the profile itself.
                         if !leave_key(mut s, mut config_text, at) { return }
+                        s.chosen = .None
                         s.drop_choices()
                         s.profile_form = blooddeck.profiles.Form.open(s.profile_name())
                         s.panel = .EditProfile
-                        cmds.focus(ui.key("all").child("root").child("side").child("form").child("name"))
+                        cmds.focus(ui.key("all").child("root").child("side").child(form_key(s)).child("name"))
                     }
-                    .ProfileName { change } => {
-                        let _ = s.profile_form.name.apply_change(change)
-                        s.profile_form.sure = false
-                    }
-                    .ChangeProfile { change } => {
-                        if save_profile(mut s, change, config_text, at.config) is .Some(saved) {
-                            config_text = saved.text
-                            use_config(mut s, config_text, saved.show, at)
-                            s.profile_form = blooddeck.profiles.Form.open(s.profile_name())
-                        }
-                    }
+                    .NewProfile => add_profile(mut s, mut config_text, at)
+                    .ProfileName { change } => { let _ = s.profile_form.name.apply_change(change) }
+                    .ChangeProfile { change } => change_profile(mut s, change, mut config_text, at)
                     .Edit { field, change } => {
-                        s.editor.sure = false
+                        let before = s.editor.fields()
                         s.editor.change(field, change)
+                        // Moving the cursor changes nothing.
+                        if s.editor.fields() == before { return }
+                        s.editor.error = ""
+                        s.refused_leave = false
+                        s.typed = 2
+                        s.typed_field = "${s.editor.profile} ${s.editor.key} $field"
                     }
-                    .Kind { index } => {
+                    .Settle => {
+                        if s.typed == 1 && s.recorder.is_none() && !s.editor.is_unfinished() {
+                            let field = s.typed_field.clone()
+                            let _ = save_form(mut s, mut config_text, field, at)
+                        }
+                        if s.typed > 0 { s.typed -= 1 }
+                    }
+                    .SaveNow => { let _ = save_form(mut s, mut config_text, "", at) }
+                    .Press { index } => {
+                        s.open_list = ""
                         s.editor.pick(index)
+                        let _ = save_form(mut s, mut config_text, "", at)
+                        let press = ui.key("all").child("root").child("side").child(form_key(s)).child("press")
+                        if index == blooddeck.editor.COMMAND { cmds.focus(press.child("command")) }
+                        if index == blooddeck.editor.APP || index == blooddeck.editor.HOTKEY { cmds.focus(press.child("line").child("target")) }
+                        if index == blooddeck.editor.PROFILE { s.open_list = "target" }
+                    }
+                    .Aim { target } => {
+                        s.open_list = ""
+                        s.editor.aim(target)
+                        let _ = save_form(mut s, mut config_text, "", at)
                     }
                     .Color { value } => {
-                        s.editor.color = ui.TextField {}
-                        s.editor.color.value = value
-                        if save_look(mut s, config_text, at.config) is .Some(next) {
-                            config_text = next
-                            use_config(mut s, config_text, s.profile_name(), at)
-                        }
+                        s.editor.color = value
+                        let _ = save_form(mut s, mut config_text, "", at)
                     }
                     .Browse => {
                         s.drop_choices()
                         s.choices = blooddeck.browse.scan(at.config_dir, blooddeck.icons.data_dirs())
                         s.search = ui.TextField {}
                         s.panel = .PickIcon
-                        cmds.focus(ui.key("all").child("root").child("side").child("form").child("search"))
+                        cmds.focus(ui.key("all").child("root").child("side").child("head").child("search"))
                     }
                     .PickIcon { icon } => {
-                        s.editor.icon = ui.TextField {}
-                        s.editor.icon.value = icon
+                        s.editor.icon = icon
                         s.search = ui.TextField {}
                         s.drop_choices()
                         s.panel = .EditKey
-                        if save_look(mut s, config_text, at.config) is .Some(next) {
-                            config_text = next
-                            use_config(mut s, config_text, s.profile_name(), at)
-                        }
+                        let _ = save_form(mut s, mut config_text, "", at)
                     }
                     .Choice { option, index } => {
+                        s.open_list = ""
                         s.editor.choose(option, index)
-                        // Shows at once, unless there is more to fill in first.
-                        if !s.editor.wants_app() && save_key(mut s, config_text, at.config) is .Some(next) {
-                            config_text = next
-                            use_config(mut s, config_text, s.profile_name(), at)
-                        }
+                        let _ = save_form(mut s, mut config_text, "", at)
                     }
+                    .Toggle { list } => { s.open_list = if s.open_list == list { "" } else { list } }
                     .Search { change } => { let _ = s.search.apply_change(change) }
-                    .Install { name } => {
-                        if save_plugin(mut s, name, true, config_text, at.config) is .Some(next) {
-                            config_text = next
-                            use_config(mut s, config_text, s.profile_name(), at)
-                        }
-                    }
-                    .Remove { name } => {
-                        if save_plugin(mut s, name, false, config_text, at.config) is .Some(next) {
-                            config_text = next
-                            use_config(mut s, config_text, s.profile_name(), at)
-                        }
-                    }
-                    .UsePlugin { name } => {
-                        s.editor.use_plugin(s.config, name)
-                        s.search = ui.TextField {}
-                        if save_key(mut s, config_text, at.config) is .Some(next) {
-                            config_text = next
-                            use_config(mut s, config_text, s.profile_name(), at)
-                        }
-                    }
+                    .MorePlugins => { s.adding = !s.adding }
+                    .Install { name } => change_plugin(mut s, name, .Install, mut config_text, at)
+                    .Remove { name } => change_plugin(mut s, name, .Remove, mut config_text, at)
                     .Open { what } => open(mut s, what)
                     .OpenConfigFolder => open(mut s, at.config_dir)
                     .OpenSettings => {
-                        if leave_key(mut s, mut config_text, at) { show_settings(mut s) }
+                        if !leave_key(mut s, mut config_text, at) { return }
+                        s.chosen = .None
+                        show_settings(mut s)
                     }
-                    .ShowProfile { index } => {
-                        if index < s.config.profiles.len() { s.show_profile(index) }
-                        announce(mut s)
-                        s.profile_form = blooddeck.profiles.Form.open(s.profile_name())
+                    .Undo => undo(mut s, mut config_text, at)
+                    .Change => {
+                        if leave_key(mut s, mut config_text, at) { s.panel = .Library }
                     }
-                    .Move => { s.moving = !s.moving }
-                    .Clear => {
-                        if !s.editor.sure {
-                            s.editor.sure = true
-                            s.editor.error = "Press Clear again to empty this key."
-                            return
-                        }
-                        let .Some(next) = rearrange(mut s, s.editor.profile, s.editor.key, .None, config_text, at.config) else { return }
-                        config_text = next
-                        use_config(mut s, config_text, s.profile_name(), at)
-                        s.panel = .Plugins
-                    }
+                    .Clear => clear_key(mut s, mut config_text, at)
                     .Brightness { percent } => {
                         s.config.brightness = .Some(percent)
                         s.brightness_unsaved = true
                         dim(mut s)
                     }
                     .StartAtLogin { on } => start_at_login(mut s, on)
-                    .OtherPlugin => { s.editor.value = ui.TextField {} }
-                    .Save => {
-                        if save_key(mut s, config_text, at.config) is .Some(next) {
-                            config_text = next
-                            use_config(mut s, config_text, s.profile_name(), at)
+                    .Done => {
+                        if s.panel == .PickIcon {
+                            s.search = ui.TextField {}
+                            s.drop_choices()
+                            s.panel = .EditKey
+                            return
                         }
-                    }
-                    .Try => {
-                        let key = s.editor.key
-                        if s.editor.profile == s.config.profiles[s.profile].name {
-                            press(mut s, key)
-                            release(mut s, key)
-                        } else { s.editor.error = "switch to profile ${s.editor.profile} first" }
-                    }
-                    .CloseForm => {
-                        s.moving = false
-                        s.panel = if s.panel == .PickIcon { .EditKey } else { .Plugins }
-                        s.search = ui.TextField {}
-                        s.drop_choices()
+                        if !leave_key(mut s, mut config_text, at) { return }
+                        s.chosen = .None
+                        show_key(mut s)
                     }
                     .PluginReady { fd } => plugin_input(mut s, fd, at.config_dir)
                     .PluginConnect => {
@@ -462,6 +515,8 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
         for fd in unused {
             std.sys.Net.close_quiet(std.os.from_raw(fd))
         }
+        if running && s.looks_due { refresh_looks(mut s) }
+        if !places.is_empty() { tell_places(mut r, places, form_key(s)) }
         if running && s.pictures_stale() {
             let _ = r.with_window(ui.app.MAIN) { mut w => upload_icons(mut s, mut w, at.config_dir) }
             r.invalidate_all()

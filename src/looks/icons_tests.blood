@@ -61,5 +61,5 @@ test "missing and broken files are explained" {
 test "svg icons draw" {
     let icon = decode("x", std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\" fill=\"#ff0000\"/></svg>"), true)?
     assert icon.small.w == SMALL
-    assert icon.small.pixels[(20 * 42 + 20) * 4] == 255
+    assert icon.small.pixels[(20 * 35 + 20) * 4] == 255
 }

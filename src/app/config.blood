@@ -17,7 +17,8 @@ pub struct Profile {
     keys: Vec<Key>
 }
 
-/// One key as written in the file. At most one of `run`, `profile`, `hotkey` and `plugin` is set.
+/// One key as written in the file. At most one of `run`, `profile` and `hotkey` is set. With a `plugin`
+/// too, that says what the key shows, and is told of presses as well.
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
 pub struct Key {
@@ -50,7 +51,6 @@ pub enum Action {
     Run { command: Vec<str> }
     Profile { index: u64 }
     Hotkey { keys: str }
-    Plugin { name: str }
 }
 
 /// Settings a plugin gave one of its keys.
@@ -107,20 +107,26 @@ pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
     c
 }
 
-/// The action `k` describes, with profile and plugin names checked against `c`.
+/// What pressing `k` does, besides telling its plugin, with profile and plugin names checked against `c`.
 pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     let place = "key ${k.key}"
     let count: u64 = 0
     if !k.run.is_empty() { count += 1 }
     if !k.profile.is_empty() { count += 1 }
     if !k.hotkey.is_empty() { count += 1 }
-    if !k.plugin.is_empty() { count += 1 }
     if k.settings is .Some(v) {
         if k.plugin.is_empty() { fail Invalid { reason: "$place has settings but no plugin" } }
         if !v.is_object() { fail Invalid { reason: "$place: settings must look like {\"name\": value}" } }
     }
     if !k.color.is_empty() && blooddeck.colors.parse(k.color).is_none() { fail Invalid { reason: "$place: a colour looks like #336699" } }
     if count > 1 { fail Invalid { reason: "$place has more than one action" } }
+    if !k.plugin.is_empty() {
+        let known = false
+        for p in c.plugins {
+            if p.name == k.plugin { known = true }
+        }
+        if !known { fail Invalid { reason: "$place names a missing plugin: ${k.plugin}" } }
+    }
     if !k.run.is_empty() { return .Run { command: k.run.clone() } }
     if !k.hotkey.is_empty() {
         if blooddeck.hotkey.codes(k.hotkey).is_none() { fail Invalid { reason: "$place has an unknown hotkey: ${k.hotkey}" } }
@@ -132,36 +138,11 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
         }
         fail Invalid { reason: "$place names a missing profile: ${k.profile}" }
     }
-    if !k.plugin.is_empty() {
-        for p in c.plugins {
-            if p.name == k.plugin { return .Plugin { name: k.plugin.clone() } }
-        }
-        fail Invalid { reason: "$place names a missing plugin: ${k.plugin}" }
-    }
     .None
 }
 
-fn Key.is_blank(k: Key) -> bool {
+pub fn Key.is_blank(k: Key) -> bool {
     k.label.is_empty() && k.icon.is_empty() && k.color.is_empty() && k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty()
-}
-
-/// How a key looks apart from its label.
-pub struct KeyLook {
-    icon: str
-    color: str
-}
-
-/// Changes only the look of one key, which may have no entry yet.
-pub fn Config.put_look(mut c: Config, profile: str, key: u64, look: KeyLook) fails { Invalid } {
-    let place = c.find_profile(profile)?
-    for k in mut c.profiles[place].keys {
-        if k.key != key { continue }
-        k.icon = look.icon.clone()
-        k.color = look.color.clone()
-        if k.is_blank() { c.profiles[place].keys.retain { old => old.key != key } }
-        return
-    }
-    c.put_key(profile, Key { key, label: "", icon: look.icon.clone(), color: look.color.clone(), run: [], profile: "", hotkey: "", plugin: "", settings: .None })?
 }
 
 /// Makes two keys trade places. Either may have no entry.
@@ -173,10 +154,25 @@ pub fn Config.swap_keys(mut c: Config, profile: str, a: u64, b: u64) fails { Inv
     c.profiles[place].keys.sort_by() { x, y => x.key.cmp(y.key) }
 }
 
+/// Puts something from the library on a key, in place of what was there. The key keeps its colour.
+pub fn Config.put_item(mut c: Config, profile: str, key: u64, item: blooddeck.catalog.Item) fails { Invalid } {
+    let color = ""
+    for p in c.profiles {
+        if p.name != profile { continue }
+        for old in p.keys {
+            if old.key == key { color = old.color.clone() }
+        }
+    }
+    if blooddeck.catalog.meant(c, item.plugin).is_some() { c.add_plugin(item.plugin) }
+    c.put_key(profile, item.entry(key, color))?
+    c.tidy()
+}
+
 /// Leaves a key with nothing on it.
 pub fn Config.clear_key(mut c: Config, profile: str, key: u64) fails { Invalid } {
     let place = c.find_profile(profile)?
     c.profiles[place].keys.retain { k => k.key != key }
+    c.tidy()
 }
 
 /// Replaces the entry for `k.key` on the profile called `profile`, keeping entries in key order. An
@@ -213,11 +209,32 @@ pub fn Config.add_plugin(mut c: Config, name: str) {
     c.plugins.push(PluginSpec { name: name.clone(), run: [] })
 }
 
+/// Forgets the bundled plugins that no key uses any more, except those the user installed.
+pub fn Config.tidy(mut c: Config) {
+    let used: Set<str> = Set.new()
+    for p in c.profiles {
+        for k in p.keys {
+            let _ = used.insert(k.plugin.clone())
+        }
+    }
+    c.plugins.retain { p => !p.run.is_empty() || used.contains(p.name) || blooddeck.catalog.is_extra(p.name) }
+}
+
+/// A name for a new profile.
+pub fn Config.free_name(c: Config) -> str {
+    let number = c.profiles.len() + 1
+    loop {
+        let name = "profile $number"
+        if (try c.find_profile(name)).is_err() { return name }
+        number += 1
+    }
+}
+
 /// Removes a plugin, unless a key still uses it.
 pub fn Config.delete_plugin(mut c: Config, name: str) fails { Invalid } {
     for p in c.profiles {
         for k in p.keys {
-            if k.plugin == name { fail Invalid { reason: "Key ${k.key} on ${p.name} uses $name. Change that key first." } }
+            if k.plugin == name { fail Invalid { reason: "A key on ${p.name} uses it. Change that key first." } }
         }
     }
     c.plugins.retain { p => p.name != name }
@@ -231,9 +248,9 @@ fn Config.find_profile(c: Config, name: str) -> u64 fails { Invalid } {
 }
 
 fn Config.check_new_name(c: Config, name: str) fails { Invalid } {
-    if name.is_empty() { fail Invalid { reason: "fill in: Name" } }
+    if name.is_empty() { fail Invalid { reason: "Type a name." } }
     for p in c.profiles {
-        if p.name == name { fail Invalid { reason: "there is already a profile called $name" } }
+        if p.name == name { fail Invalid { reason: "There is already a profile called $name." } }
     }
 }
 
@@ -247,7 +264,7 @@ pub fn Config.add_profile(mut c: Config, name: str, after: str) fails { Invalid 
 /// Renames a profile, and the keys that switch to it follow.
 pub fn Config.rename_profile(mut c: Config, old: str, name: str) fails { Invalid } {
     let place = c.find_profile(old)?
-    if name == old { fail Invalid { reason: "type a new name first" } }
+    if name == old { fail Invalid { reason: "Type a new name first." } }
     c.check_new_name(name)?
     c.profiles[place].name = name.clone()
     for p in mut c.profiles {
@@ -260,11 +277,11 @@ pub fn Config.rename_profile(mut c: Config, old: str, name: str) fails { Invalid
 /// Deletes a profile with its keys, unless a key elsewhere still switches to it.
 pub fn Config.delete_profile(mut c: Config, name: str) fails { Invalid } {
     let _ = c.find_profile(name)?
-    if c.profiles.len() == 1 { fail Invalid { reason: "the last profile can't be deleted" } }
+    if c.profiles.len() == 1 { fail Invalid { reason: "The last profile can't be deleted." } }
     for p in c.profiles {
         if p.name == name { continue }
         for k in p.keys {
-            if k.profile == name { fail Invalid { reason: "key ${k.key} on ${p.name} switches to $name, change it first" } }
+            if k.profile == name { fail Invalid { reason: "A key on ${p.name} switches to $name. Change that key first." } }
         }
     }
     c.profiles.retain { p => p.name != name }

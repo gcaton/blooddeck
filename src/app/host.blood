@@ -53,7 +53,12 @@ fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc }
 
 fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     s.status = ""
-    match s.action(key) {
+    let plugin = s.plugin_on(key)
+    let action = s.action(key)
+    if !plugin.is_empty() {
+        if s.has_peer(plugin) { tell_named(mut s, plugin, blooddeck.plugins.key_event("key_down", key)) } else if action == .None { s.status = "Plugin $plugin is not running" }
+    }
+    match action {
         .None => {}
         .Run { command } => {
             try { blooddeck.launch.start(command, s.child_env)? } catch {
@@ -70,16 +75,12 @@ fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os
                 std.os.Errno { code } => { s.status = "Hotkey failed: errno $code" }
             }
         }
-        .Plugin { name } => {
-            if s.has_peer(name) { tell_named(mut s, name, blooddeck.plugins.key_event("key_down", key)) } else { s.status = "Plugin $name is not running" }
-        }
     }
 }
 
 fn release(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os.Libc } {
-    if s.action(key) is .Plugin { name } {
-        tell_named(mut s, name, blooddeck.plugins.key_event("key_up", key))
-    }
+    let plugin = s.plugin_on(key)
+    if !plugin.is_empty() { tell_named(mut s, plugin, blooddeck.plugins.key_event("key_up", key)) }
 }
 
 /// Notices plugins that exited and starts those that are due. While something is
@@ -142,14 +143,17 @@ fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, con
     if blooddeck.glyphs.find(icon).is_some() {
         // The user's own icon beats one that is only there to have one.
         for k in s.config.profiles[s.profile].keys {
-            if k.key == key && !k.icon.is_empty() { return }
+            if k.key == key && !k.icon.is_empty() {
+                s.icon_names[key] = blooddeck.state.tinted(k.icon, k.color)
+                return
+            }
         }
     }
     if blooddeck.icons.is_drawing(icon) {
         try {
             s.put_plugin_icon(key, blooddeck.icons.picture(blooddeck.state.plugin_icon_name(key), icon, blooddeck.colors.ink_on(s.color_on(key)))?)
         } catch {
-            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Plugin $name: can't use its drawing for key $key" }
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Plugin $name: can't use its drawing for ${s.place(key)}" }
         }
         return
     }
@@ -201,8 +205,9 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
         if m.event == "set_label" { let _ = s.plugin_label(name, m.key, m.label) }
         if m.event == "set_settings" {
             let taken = if m.settings is .Some(v) { s.plugin_settings(name, m.key, v) } else { false }
-            if !taken { s.status = "Plugin $name: can't save those settings for key ${m.key}" }
+            if !taken { s.status = "Plugin $name: can't save those settings for ${s.place(m.key)}" }
         }
+        if m.event == "set_reading" && m.reading is .Some(r) { s.put_reading(name, m.key, r) }
         if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
     }
     if broken { drop_peer(mut s, fd) }

@@ -6,7 +6,7 @@ const MAX_LINE: u64 = 65536
 /// Every message, in both directions. Unused fields keep their defaults and aren't sent.
 ///
 /// To the host: `hello` (`name`), `set_label` (`key`, `label`), `set_icon` (`key`, `icon`),
-/// `set_settings` (`key`, `settings`).
+/// `set_settings` (`key`, `settings`), and from the app's own plugins `set_reading` (`key`, `reading`).
 /// To the plugin: `appear` (`keys`), `key_down` (`key`), `key_up` (`key`).
 @derive(std.Json)
 pub struct Message {
@@ -17,12 +17,16 @@ pub struct Message {
     @std.Json(default: true, omit_empty: true) icon: str
     @std.Json(default: true, omit_empty: true) keys: Vec<PluginKey>
     @std.Json(default: true, omit_empty: true) settings: Option<std.json.Value>
+    /// The amount behind a drawing, so that the window can show it in other looks.
+    @std.Json(default: true, omit_empty: true) reading: Option<blooddeck.meters.Reading>
 }
 
 /// A key that belongs to the plugin and is on the deck now.
 @derive(std.Json)
 pub struct PluginKey {
     key: u64
+    /// What the user calls the key, or empty.
+    @std.Json(default: true, omit_empty: true) label: str
     /// The key's `settings` from the config, `{}` if it has none.
     settings: std.json.Value
 }
@@ -60,7 +64,7 @@ pub fn encode(m: Message) -> str {
 }
 
 fn message(event: str, key: u64) -> Message {
-    Message { event: event.clone(), name: "", key, label: "", icon: "", keys: [], settings: .None }
+    Message { event: event.clone(), name: "", key, label: "", icon: "", keys: [], settings: .None, reading: .None }
 }
 
 pub fn key_event(event: str, key: u64) -> Message {
@@ -82,6 +86,12 @@ pub fn set_label(key: u64, label: str) -> Message {
 pub fn set_icon(key: u64, icon: str) -> Message {
     let m = message("set_icon", key)
     m.icon = icon.clone()
+    m
+}
+
+pub fn set_reading(key: u64, reading: blooddeck.meters.Reading) -> Message {
+    let m = message("set_reading", key)
+    m.reading = .Some(reading.clone())
     m
 }
 

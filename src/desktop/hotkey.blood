@@ -22,7 +22,7 @@ const NAMES: str = "esc:1 1:2 2:3 3:4 4:5 5:6 6:7 7:8 8:9 9:10 0:11 minus:12 equ
 pub fn codes(keys: str) -> Option<Vec<u16>> {
     let out: Vec<u16> = []
     for name in keys.split("+") {
-        let .Some(code) = code_of(name.trim()) else { return .None }
+        let .Some(code) = code_of(std.text.lower(name.trim())) else { return .None }
         out.push(code)
     }
     .Some(out)

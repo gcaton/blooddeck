@@ -1,11 +1,13 @@
-/// The plugins that come with the app, for the search list. They run from the app's own program, so
-/// installing one only adds its name to the config.
+/// Everything a key can show or do: what the window's library lists, and the plugins behind it that come
+/// with the app. Those run from the app's own program, so installing one only adds its name to the config.
 namespace blooddeck.catalog
 
+/// A plugin that comes with the app.
 pub struct Entry {
     name: str
-    title: str
     about: str
+    /// Whether a press does something already.
+    presses: bool = false
     /// What can be set up about it, in the order of the form.
     options: Vec<Setting> = []
 }
@@ -17,8 +19,12 @@ pub struct Setting {
     caption: str = ""
     /// What a number starts as.
     start: u64 = 0
-    /// What to pick from, the usual one first. Empty if it is a number or text to type.
+    /// What to pick from. Empty if it is a number or text to type.
     picks: Vec<Pick> = []
+    /// The value a key has that says nothing about it, or empty for the first pick.
+    usual: str = ""
+    /// Whether each pick is a look, for `drawing`.
+    drawn: bool = false
     /// Whether it is text to type.
     words: bool = false
     /// What this computer has that adds to the picks, one of `SOURCES`. Empty if nothing does.
@@ -32,8 +38,6 @@ pub struct Pick {
     /// What to save, as JSON.
     value: str
     title: str
-    /// An example of what it looks like, as an SVG. Empty if it has none.
-    picture: str = ""
 }
 
 /// Picks that depend on the computer.
@@ -60,23 +64,60 @@ pub fn look_around() -> Vec<Found> needs { std.sys.Env, std.sys.Fs } {
     ]
 }
 
-/// The looks in `names` for a plugin that shows an amount, each drawn with `r`, and the colours.
-fn looks(names: Vec<str>, r: blooddeck.meters.Reading) -> Vec<Setting> {
-    let picks: Vec<Pick> = []
-    for l in blooddeck.meters.LOOKS {
-        if names.contains(l.0) { picks.push(Pick { value: "\"${l.0}\"", title: l.1.clone(), picture: blooddeck.meters.draw(l.0, r, "levels") ?? "" }) }
-    }
+/// The looks in `names` for a plugin that shows an amount, and the colours.
+fn looks(names: Vec<str>) -> Vec<Setting> {
+    let picks = [pick("\"${l.0}\"", l.1) for l in blooddeck.meters.LOOKS if names.contains(l.0)]
     let colors = [pick("\"${c.0}\"", c.1) for c in blooddeck.meters.COLORS]
-    [Setting { name: "style", caption: "Look", picks: move picks }, Setting { name: "color", caption: "Colour of the amount", picks: move colors }]
+    [Setting { name: "style", caption: "Look", picks: move picks, usual: "\"icon\"", drawn: true }, Setting { name: "color", caption: "Colour of the amount", picks: move colors }]
 }
 
-/// An amount for the examples, with a past that goes up and down.
-fn example(name: str, value: str, percent: u64, icon: str) -> blooddeck.meters.Reading {
-    blooddeck.meters.Reading {
-        name: name.clone(), value: value.clone(), percent, icon: icon.clone()
-        history: [30, 34, 28, 40, 52, 47, 60, 72, 66, 58, 44, 39, 48, 63, 77, 90, 82, 70, 61, 66, 54, 42, 50, 58, 71, 64, 52, 59, 66, percent]
-        parts: [62, 35, 88, 20, 47, 71, 15, 54]
+/// The looks for a share of something whole.
+const SHARE: [str; 7] = ["fill", "drop", "blocks", "ring", "dial", "number", "icon"]
+/// Those for something that goes up and down all the time.
+const LOAD: [str; 9] = ["fill", "drop", "blocks", "ring", "dial", "number", "chart", "bars", "icon"]
+
+/// Those in `names` and one more.
+fn plus(names: [str], extra: str) -> Vec<str> {
+    let out: Vec<str> = [n.clone() for n in names]
+    out.push(extra.clone())
+    out
+}
+
+/// An amount for a look before the plugin measured one, with a past that goes up and down.
+fn example(plugin: str) -> blooddeck.meters.Reading {
+    let (name, value, percent): (str, str, u64) = match plugin {
+        "cpu" => ("CPU", "36%", 36)
+        "memory" => ("RAM", "48%", 48)
+        "gpu" => ("GPU", "39%", 39)
+        "temperature" => ("CPU", "58°", 47)
+        "fan" => ("Fan rpm", "2300", 57)
+        "disk" => ("Disk", "62%", 62)
+        "network" => ("Down", "12 MB", 66)
+        "battery" => ("Battery", "62%", 62)
+        "timer" => ("Timer", "3:12", 64)
+        "stopwatch" => ("Running", "0:37", 62)
+        "counter" => ("Count", "7", 70)
+        "monitor" => ("Bright", "58%", 58)
+        _ => ("Volume", "58%", 58)
     }
+    blooddeck.meters.Reading { name, value, percent, icon: plugin.clone(), calm: true, history: [30, 34, 28, 40, 52, 47, 60, 72, 66, 58, 44, percent], parts: [62, 35, 88, 20, 47, 71, 15, 54] }
+}
+
+/// How a key of `plugin` would look with that pick of its style, given its settings, the last amount if
+/// known, and the user's own name for it.
+pub fn drawing(plugin: str, style: str, settings: std.json.Value, measured: Option<blooddeck.meters.Reading>, own: str) -> str needs { std.sys.Clock } {
+    if plugin == "clock" {
+        let now = blooddeck.bundled.moment(settings) ?? blooddeck.faces.Shown { hour: 10, minute: 9, second: 0 }
+        return blooddeck.faces.draw(style, now) ?? ""
+    }
+    if plugin == "date" { return blooddeck.bundled.date_drawing(settings, style) }
+    let r = if measured is .Some(now) { now.clone() } else { example(plugin) }
+    if r.icon.is_empty() { r.icon = plugin.clone() }
+    if !own.is_empty() {
+        r.name = own.clone()
+        if style == "icon" { r.value = "$own ${r.value}" }
+    }
+    blooddeck.meters.draw(style, r, blooddeck.measuring.text(settings, "color")) ?? ""
 }
 
 /// `first` and then `rest`.
@@ -115,14 +156,13 @@ fn monitor_options() -> Vec<Setting> {
         setting("does", "Change", [pick("\"\"", "Brightness"), pick("\"contrast\"", "Contrast"), pick("\"volume\"", "Volume"), pick("\"input\"", "Input"), pick("\"power\"", "On or off")])
         sensor("Monitor", [pick("\"\"", "The first one")], "monitors")
     ]
-    let amount = both([setting("way", "A press", [pick("\"\"", "Up"), pick("\"down\"", "Down"), pick("\"set\"", "Sets it")]), Setting { name: "percent", caption: "Percent", start: 10 }], looks(["icon", "fill", "ring", "dial", "blocks", "number"], example("Bright", "58%", 58, "monitor")))
+    let amount = both([setting("way", "A press", [pick("\"\"", "Up"), pick("\"down\"", "Down"), pick("\"set\"", "Sets it")]), Setting { name: "percent", caption: "Percent", start: 10 }], looks(["fill", "blocks", "ring", "dial", "number", "icon"]))
     let input: Vec<Setting> = [setting("input", "Input", inputs), setting("back", "Pressed again, goes to", back)]
     both(both(first, only(amount, "does", amounts)), only(input, "does", ["\"input\""]))
 }
 
 fn volume_options() -> Vec<Setting> {
-    let v = example("Volume", "58%", 58, "mute")
-    looks(["icon", "fill", "ring", "dial", "blocks", "number"], v)
+    looks(["fill", "blocks", "ring", "dial", "number", "icon"])
 }
 
 fn count(name: str, caption: str, start: u64) -> Vec<Setting> { [Setting { name: name.clone(), caption: caption.clone(), start }] }
@@ -130,17 +170,15 @@ fn count(name: str, caption: str, start: u64) -> Vec<Setting> { [Setting { name:
 fn pick(value: str, title: str) -> Pick { Pick { value: value.clone(), title: title.clone() } }
 
 /// The date formats of the clock, for `std.time.format_civil`, and what each looks like.
-const DATES: [(str, str); 6] = [("%a %d", "Wed 30"), ("%d %b", "30 Dec"), ("%b %d", "Dec 30"), ("%d/%m", "30/12"), ("%m/%d", "12/30"), ("%Y-%m-%d", "2026-12-30")]
+const DATES: [(str, str); 7] = [("%a %d %b", "Wed 30 Dec"), ("%a %d", "Wed 30"), ("%d %b", "30 Dec"), ("%b %d", "Dec 30"), ("%d/%m", "30/12"), ("%m/%d", "12/30"), ("%Y-%m-%d", "2026-12-30")]
 
 fn clock_options() -> Vec<Setting> {
-    let example = blooddeck.faces.Shown { hour: 10, minute: 9, second: 0 }
-    let looks = [Pick { value: "\"${l.0}\"", title: l.1.clone(), picture: blooddeck.faces.draw(l.0, example) ?? "" } for l in blooddeck.faces.STYLES]
     let dates: Vec<Pick> = [pick("\"\"", "None")]
     for d in DATES {
         dates.push(pick("\"${d.0}\"", d.1))
     }
     [
-        Setting { name: "style", caption: "Look", picks: move looks }
+        Setting { name: "style", caption: "Look", picks: [pick("\"${l.0}\"", l.1) for l in blooddeck.faces.STYLES], usual: "\"icon\"", drawn: true }
         Setting { name: "date", caption: "Date", picks: move dates }
         Setting { name: "hours", caption: "Hours", picks: [pick("24", "24"), pick("12", "12, am and pm")] }
         Setting { name: "seconds", caption: "Seconds", picks: [pick("false", "Hide"), pick("true", "Show")] }
@@ -148,63 +186,64 @@ fn clock_options() -> Vec<Setting> {
 }
 
 pub fn all() -> Vec<Entry> {
+    let celsius = setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])
     [
-        Entry { name: "clock", title: "Clock", about: "Shows the time, and the date if you like. Comes in nine looks.", options: clock_options() }
-        Entry { name: "date", title: "Date", about: "Shows the date, also as a calendar page.", options: [
-            setting("style", "Look", [
-                Pick { value: "\"icon\"", title: "Icon", picture: blooddeck.meters.draw("icon", example("", "Wed 30", 0, "date"), "") ?? "" }
-                Pick { value: "\"page\"", title: "Page", picture: blooddeck.faces.page("Dec", "30", "Wednesday") }
-                Pick { value: "\"number\"", title: "Text", picture: blooddeck.lettering.sheet(blooddeck.lettering.rows([blooddeck.lettering.Row { text: "Wed 30", height: 17.0 }])) }
-            ])
-            setting("date", "Format, except on the page", [pick("\"${d.0}\"", d.1) for d in DATES])
+        Entry { name: "cpu", about: "Shows how busy the processor is.", options: looks(plus(LOAD, "cores")) }
+        Entry { name: "memory", about: "Shows how much memory is in use.", options: both(looks([l.clone() for l in LOAD]), [
+            setting("shows", "Number", [pick("\"\"", "Percent"), pick("\"used\"", "In use"), pick("\"free\"", "Free")])
+        ]) }
+        Entry { name: "gpu", about: "Shows how busy the graphics chip is.", options: looks([l.clone() for l in LOAD]) }
+        Entry { name: "disk", about: "Shows how full a disk is, or how much room is left.", options: both(looks([l.clone() for l in SHARE]), [
+            Setting { name: "shows", caption: "Number", picks: [pick("\"percent\"", "Percent"), pick("\"used\"", "In use"), pick("\"\"", "Free")], usual: "\"\"" }
+            sensor("Disk", [pick("\"\"", "Your files")], "disks")
+        ]) }
+        Entry { name: "temperature", about: "Shows how hot any part with a sensor is, such as the processor, one core, the SSD or memory.", options: both(looks(plus(LOAD, "thermometer")), [
+            sensor("Measure", [pick("\"\"", "Processor"), pick("\"drive\"", "First drive"), pick("\"hottest\"", "Hottest part")], "temperatures")
+            celsius.clone()
+        ]) }
+        Entry { name: "fan", about: "Shows how fast a fan turns.", options: both(looks(["fill", "blocks", "ring", "dial", "number", "chart", "bars", "icon"]), [sensor("Fan", [pick("\"\"", "The first one")], "fans")]) }
+        Entry { name: "network", about: "Shows how fast data comes in or goes out.", options: both(looks(["fill", "number", "chart", "bars", "icon"]), [
+            setting("shows", "Direction", [pick("\"\"", "Down"), pick("\"up\"", "Up")])
+            sensor("Adapter", [pick("\"\"", "All")], "adapters")
+            setting("unit", "Unit", [pick("\"\"", "Bytes"), pick("\"bits\"", "Bits")])
+        ]) }
+        Entry { name: "battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard.", options: both(looks(plus(SHARE, "cell")), [sensor("Battery of", [pick("\"\"", "The first one")], "batteries")]) }
+        Entry { name: "temperatures", about: "Lists how hot the processor, graphics, SSD and memory are.", options: [move celsius] }
+        Entry { name: "monitor", presses: true, about: "Changes the brightness, contrast, volume or input of a Dell or other monitor, or turns it off.", options: monitor_options() }
+        Entry { name: "mute", presses: true, about: "Shows the volume. Press to turn the sound off and on.", options: volume_options() }
+        Entry { name: "play-pause", presses: true, about: "Controls the music or video that is playing.", options: [setting("shows", "Label shows", [pick("\"\"", "Play or pause"), pick("\"title\"", "The title")])] }
+        Entry { name: "volume-up", presses: true, about: "Makes the sound louder.", options: both(both(volume_options(), count("percent", "Percent per press", 5)), [
+            setting("limit", "Loudest", [pick("\"\"", "100%"), pick("\"150\"", "150%")])
+        ]) }
+        Entry { name: "volume-down", presses: true, about: "Makes the sound quieter.", options: both(volume_options(), count("percent", "Percent per press", 5)) }
+        Entry { name: "next-track", presses: true, about: "Skips to the next song or video." }
+        Entry { name: "previous-track", presses: true, about: "Goes back to the last song or video." }
+        Entry { name: "microphone", presses: true, about: "Turns the microphone off and on for every app.", options: [setting("press", "A press", [pick("\"\"", "Turns it off or on"), pick("\"talk\"", "Hold to talk")])] }
+        Entry { name: "discord", presses: true, about: "Mutes your microphone or deafens you in Discord.", options: [setting("action", "A press", [pick("\"mute\"", "Mutes you"), pick("\"deafen\"", "Deafens you")])] }
+        Entry { name: "clock", about: "Shows the time, and the date if you like.", options: clock_options() }
+        Entry { name: "date", about: "Shows the date, also as a calendar page.", options: [
+            Setting { name: "style", caption: "Look", picks: [pick("\"day\"", "Day"), pick("\"page\"", "Page"), pick("\"number\"", "Text"), pick("\"icon\"", "Icon")], usual: "\"icon\"", drawn: true }
+            Setting { name: "date", caption: "Format", picks: [pick("\"${d.0}\"", d.1) for d in DATES], usual: "\"%a %d\"", over: "style", among: ["\"number\"", "\"icon\""] }
         ] }
-        Entry { name: "timer", title: "Timer", about: "Counts down. Press to start, press again to stop.", options: both(both([Setting { name: "minutes", caption: "Minutes", start: 5 }], looks(["icon", "fill", "drop", "ring", "dial", "blocks", "number"], example("Timer", "3:12", 64, "timer"))), [
+        Entry { name: "timer", presses: true, about: "Counts down. Press to start or stop.", options: both(looks([l.clone() for l in SHARE]), [
+            Setting { name: "minutes", caption: "Minutes", start: 5 }
             setting("then", "At the end", [pick("\"\"", "Say done"), pick("\"blink\"", "Blink"), pick("\"again\"", "Start again")])
         ]) }
-        Entry { name: "counter", title: "Counter", about: "Counts how often you press the key.", options: both(both([Setting { name: "step", caption: "Add this much per press", start: 1 }], looks(["icon", "fill", "ring", "number"], example("Count", "7", 70, "counter"))), [
+        Entry { name: "stopwatch", presses: true, about: "Counts up. Press to start, to stop, and to go back to zero.", options: both(looks(["ring", "number", "icon"]), [
+            setting("shows", "Shows", [pick("\"\"", "Seconds"), pick("\"tenths\"", "Tenths too")])
+        ]) }
+        Entry { name: "counter", presses: true, about: "Counts how often you press the key.", options: both(looks(["fill", "ring", "number", "icon"]), [
+            Setting { name: "step", caption: "Add this much per press", start: 1 }
             setting("way", "Count", [pick("\"\"", "Up"), pick("\"down\"", "Down")])
             Setting { name: "goal", caption: "Goal, which fills the key, or 0", start: 0 }
             setting("hold", "Hold the key for a second", [pick("\"\"", "Nothing"), pick("\"zero\"", "Back to zero")])
         ]) }
-        Entry { name: "mute", title: "Mute", about: "Turns the sound off and on, and shows the volume.", options: volume_options() }
-        Entry { name: "volume-up", title: "Volume up", about: "Makes the sound louder.", options: both(both(count("percent", "Percent per press", 5), volume_options()), [
-            setting("limit", "Loudest", [pick("\"\"", "100%"), pick("\"150\"", "150%")])
-        ]) }
-        Entry { name: "volume-down", title: "Volume down", about: "Makes the sound quieter.", options: both(count("percent", "Percent per press", 5), volume_options()) }
-        Entry { name: "play-pause", title: "Play or pause", about: "Controls the music or video that is playing.", options: [setting("shows", "Shows", [pick("\"\"", "Play or pause"), pick("\"title\"", "The title")])] }
-        Entry { name: "next-track", title: "Next track", about: "Skips to the next song or video." }
-        Entry { name: "previous-track", title: "Previous track", about: "Goes back to the last song or video." }
-        Entry { name: "cpu", title: "Processor", about: "Shows how busy the processor is.", options: looks(["icon", "fill", "drop", "chart", "bars", "ring", "dial", "blocks", "cores", "number"], example("CPU", "62%", 62, "cpu")) }
-        Entry { name: "memory", title: "Memory", about: "Shows how much memory is in use.", options: both(looks(["icon", "fill", "drop", "chart", "bars", "ring", "dial", "blocks", "number"], example("RAM", "62%", 62, "memory")), [
-            setting("shows", "Number", [pick("\"\"", "Percent"), pick("\"used\"", "In use"), pick("\"free\"", "Free")])
-        ]) }
-        Entry { name: "microphone", title: "Microphone", about: "Turns the microphone off and on for every app.", options: [setting("press", "A press", [pick("\"\"", "Turns it off or on"), pick("\"talk\"", "Hold to talk")])] }
-        Entry { name: "stopwatch", title: "Stopwatch", about: "Press to start, to stop, and to go back to zero.", options: [
-            looks(["icon", "ring", "number"], example("Running", "0:37", 62, "stopwatch"))[0].clone()
-            setting("shows", "Shows", [pick("\"\"", "Seconds"), pick("\"tenths\"", "Tenths too")])
-        ] }
-        Entry { name: "lock", title: "Lock screen", about: "Locks the screen or puts the computer to sleep.", options: [setting("does", "A press", [pick("\"\"", "Locks the screen"), pick("\"sleep\"", "Puts it to sleep")])] }
-        Entry { name: "temperature", title: "Temperature", about: "Shows how hot any part with a sensor is, such as the processor, one core, the SSD or memory.", options: both([sensor("Measure", [pick("\"\"", "Processor"), pick("\"hottest\"", "Hottest")], "temperatures"), setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])], looks(["icon", "fill", "drop", "chart", "bars", "ring", "dial", "blocks", "thermometer", "number"], example("CPU", "68°", 60, "temperature"))) }
-        Entry { name: "network", title: "Network", about: "Shows how fast data comes in or goes out.", options: both([
-            setting("shows", "Direction", [pick("\"\"", "Down"), pick("\"up\"", "Up")])
-            sensor("Adapter", [pick("\"\"", "All")], "adapters")
-            setting("unit", "Unit", [pick("\"\"", "Bytes"), pick("\"bits\"", "Bits")])
-        ], looks(["icon", "fill", "chart", "bars", "number"], example("Down", "12 MB", 66, "network"))) }
-        Entry { name: "disk", title: "Disk", about: "Shows how much room is left for your files.", options: both([
-            sensor("Disk", [pick("\"\"", "Your files")], "disks")
-            setting("shows", "Number", [pick("\"\"", "Free"), pick("\"used\"", "In use"), pick("\"percent\"", "Percent")])
-        ], looks(["icon", "fill", "drop", "ring", "dial", "blocks", "number"], example("Free", "181 GB", 62, "disk"))) }
-        Entry { name: "battery", title: "Battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard.", options: both([sensor("Battery of", [pick("\"\"", "The first one")], "batteries")], looks(["icon", "fill", "drop", "ring", "dial", "blocks", "cell", "number"], blooddeck.meters.Reading { name: "Battery", value: "62%", percent: 62, scarce: true, icon: "battery" })) }
-        Entry { name: "temperatures", title: "All temperatures", about: "Lists how hot the processor, graphics, SSD and memory are.", options: [setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])] }
-        Entry { name: "gpu", title: "Graphics", about: "Shows how busy the graphics chip is.", options: looks(["icon", "fill", "drop", "chart", "bars", "ring", "dial", "blocks", "number"], example("GPU", "62%", 62, "gpu")) }
-        Entry { name: "fan", title: "Fan", about: "Shows how fast a fan turns.", options: both([sensor("Fan", [pick("\"\"", "The first one")], "fans")], looks(["icon", "fill", "chart", "bars", "ring", "dial", "number"], example("Fan", "2300", 46, "fan"))) }
-        Entry { name: "macro", title: "Macro", about: "Plays keystrokes and mouse clicks that you record or write.", options: [
+        Entry { name: "lock", presses: true, about: "Locks the screen or puts the computer to sleep.", options: [setting("does", "A press", [pick("\"\"", "Locks the screen"), pick("\"sleep\"", "Sleeps")])] }
+        Entry { name: "macro", presses: true, about: "Plays keystrokes and mouse clicks that you record or write.", options: [
             Setting { name: "steps", caption: "Steps", words: true }
-            setting("repeat", "A press plays them", [pick("\"\"", "Once"), pick("\"hold\"", "While held"), pick("\"toggle\"", "Until pressed")])
+            setting("repeat", "A press plays them", [pick("\"\"", "Once"), pick("\"hold\"", "While held"), pick("\"toggle\"", "On and off")])
             setting("speed", "Waits", [pick("\"\"", "As recorded"), pick("\"fast\"", "Skip them")])
         ] }
-        Entry { name: "monitor", title: "Monitor", about: "Changes the brightness, contrast, volume or input of a Dell or other monitor, or turns it off.", options: monitor_options() }
-        Entry { name: "discord", title: "Discord", about: "Mutes your microphone or deafens you in Discord.", options: [Setting { name: "action", picks: [pick("\"mute\"", "Mute"), pick("\"deafen\"", "Deafen")] }] }
     ]
 }
 
@@ -223,40 +262,144 @@ pub fn meant(c: blooddeck.config.Config, name: str) -> Option<Entry> {
     find(name)
 }
 
-/// One line of the search list.
-pub struct Listed {
-    name: str
+/// What a press can do on a key whose plugin leaves presses alone, or that has none.
+pub const PRESSES: [str; 5] = ["Do nothing", "Open an app", "Run a command", "Send a hotkey", "Switch profile"]
+
+/// The headings in the library.
+pub const GROUPS: [str; 5] = ["System", "Sound and media", "Time", "Open and switch", "Your plugins"]
+
+/// Something to put on a key.
+pub struct Item {
+    id: str
     title: str
-    about: str
-    installed: bool
-    /// Whether the config names its program, so only the config file can remove it.
-    own: bool = false
+    /// What the key is called if the user says nothing, or empty if it takes no name.
+    label: str
+    /// One of `glyphs`.
+    icon: str
+    /// Index into `GROUPS`.
+    group: u64
+    /// The plugin that does it, or empty.
+    plugin: str = ""
+    /// The settings it starts with, as JSON.
+    preset: str = "{}"
+    /// Index into `PRESSES`, for one without a plugin.
+    press: u64 = 0
+    /// Whether it has to be installed first, so that the library stays short.
+    extra: bool = false
+    installed: bool = true
 }
 
-/// The plugins that match every word of `query`: those the config adds itself, then the bundled ones.
-pub fn search(c: blooddeck.config.Config, query: str) -> Vec<Listed> {
-    let out: Vec<Listed> = []
-    for p in c.plugins {
-        if p.run.is_empty() { continue }
-        let line = Listed { name: p.name.clone(), title: p.name.clone(), about: "Added in config.json.", installed: true, own: true }
-        if line.matches(query) { out.push(move line) }
+/// A look to start with that shows a lot at once.
+const BLOCKS: str = "{\"style\":\"blocks\"}"
+
+fn listed() -> Vec<Item> {
+    [
+        Item { id: "cpu", title: "Processor", label: "CPU", icon: "cpu", group: 0, plugin: "cpu", preset: BLOCKS }
+        Item { id: "memory", title: "Memory", label: "RAM", icon: "memory", group: 0, plugin: "memory", preset: BLOCKS }
+        Item { id: "gpu", title: "Graphics", label: "GPU", icon: "gpu", group: 0, plugin: "gpu", preset: BLOCKS }
+        Item { id: "disk", title: "Disk space", label: "Disk", icon: "disk", group: 0, plugin: "disk", preset: "{\"style\":\"blocks\",\"shows\":\"percent\"}" }
+        Item { id: "temperature", title: "Processor heat", label: "CPU", icon: "temperature", group: 0, plugin: "temperature", preset: BLOCKS }
+        Item { id: "drive-heat", title: "Drive heat", label: "SSD", icon: "temperature", group: 0, plugin: "temperature", preset: "{\"style\":\"blocks\",\"sensor\":\"drive\"}" }
+        Item { id: "fan", title: "Fan speed", label: "Fan rpm", icon: "fan", group: 0, plugin: "fan", preset: "{\"style\":\"dial\"}" }
+        Item { id: "network", title: "Network", label: "Net", icon: "network", group: 0, plugin: "network" }
+        Item { id: "battery", title: "Battery", label: "Battery", icon: "battery", group: 0, plugin: "battery", preset: BLOCKS, extra: true }
+        Item { id: "temperatures", title: "All temperatures", label: "", icon: "temperature", group: 0, plugin: "temperatures", extra: true }
+        Item { id: "monitor", title: "Monitor", label: "Bright", icon: "monitor", group: 0, plugin: "monitor", preset: BLOCKS, extra: true }
+        Item { id: "mute", title: "Volume", label: "Volume", icon: "mute", group: 1, plugin: "mute", preset: BLOCKS }
+        Item { id: "play-pause", title: "Play or pause", label: "Play", icon: "play-pause", group: 1, plugin: "play-pause" }
+        Item { id: "volume-up", title: "Volume up", label: "Louder", icon: "volume-up", group: 1, plugin: "volume-up" }
+        Item { id: "volume-down", title: "Volume down", label: "Quieter", icon: "volume-down", group: 1, plugin: "volume-down" }
+        Item { id: "next-track", title: "Next track", label: "Next", icon: "next-track", group: 1, plugin: "next-track" }
+        Item { id: "previous-track", title: "Previous track", label: "Previous", icon: "previous-track", group: 1, plugin: "previous-track", extra: true }
+        Item { id: "microphone", title: "Microphone", label: "", icon: "microphone", group: 1, plugin: "microphone", extra: true }
+        Item { id: "discord", title: "Discord", label: "", icon: "headphones", group: 1, plugin: "discord", extra: true }
+        Item { id: "clock", title: "Clock", label: "", icon: "clock", group: 2, plugin: "clock", preset: "{\"style\":\"digital\",\"date\":\"%a %d %b\"}" }
+        Item { id: "date", title: "Date", label: "", icon: "date", group: 2, plugin: "date", preset: "{\"style\":\"day\"}" }
+        Item { id: "timer", title: "Timer", label: "Timer", icon: "timer", group: 2, plugin: "timer", preset: "{\"style\":\"ring\"}", extra: true }
+        Item { id: "stopwatch", title: "Stopwatch", label: "Stopwatch", icon: "stopwatch", group: 2, plugin: "stopwatch", extra: true }
+        Item { id: "counter", title: "Counter", label: "Count", icon: "counter", group: 2, plugin: "counter", preset: "{\"style\":\"number\"}", extra: true }
+        Item { id: "app", title: "App or command", label: "Open", icon: "app", group: 3, press: 1 }
+        Item { id: "hotkey", title: "Hotkey", label: "Hotkey", icon: "macro", group: 3, press: 3 }
+        Item { id: "lock", title: "Lock screen", label: "Lock", icon: "lock", group: 3, plugin: "lock" }
+        Item { id: "profile", title: "Profile", label: "More", icon: "pages", group: 3, press: 4 }
+        Item { id: "macro", title: "Macro", label: "Macro", icon: "macro", group: 3, plugin: "macro", extra: true }
+    ]
+}
+
+/// Everything there is, with the user's own plugins last.
+pub fn items(c: blooddeck.config.Config) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in listed() {
+        let one = i.clone()
+        if !one.plugin.is_empty() && meant(c, one.plugin).is_none() { continue }
+        one.installed = !one.extra || has(c, one.plugin)
+        out.push(move one)
     }
-    for e in all() {
-        if meant(c, e.name).is_none() { continue }
-        let installed = false
-        for p in c.plugins {
-            if p.name == e.name { installed = true }
-        }
-        let line = Listed { name: e.name.clone(), title: e.title.clone(), about: e.about.clone(), installed }
-        if line.matches(query) { out.push(move line) }
+    for p in c.plugins {
+        if !p.run.is_empty() { out.push(own_item(p.name)) }
     }
     out
 }
 
-fn Listed.matches(l: Listed, query: str) -> bool {
-    let text = std.text.lower("${l.name} ${l.title} ${l.about}")
+fn own_item(name: str) -> Item { Item { id: "own/$name", title: name.clone(), label: "", icon: "app", group: 4, plugin: name.clone() } }
+
+fn has(c: blooddeck.config.Config, plugin: str) -> bool {
+    for p in c.plugins {
+        if p.name == plugin { return true }
+    }
+    false
+}
+
+/// Whether a bundled plugin stays in the config without a key that uses it.
+pub fn is_extra(plugin: str) -> bool {
+    for i in listed() {
+        if i.plugin == plugin { return i.extra }
+    }
+    false
+}
+
+pub fn item(c: blooddeck.config.Config, id: str) -> Option<Item> {
+    for i in items(c) {
+        if i.id == id { return .Some(i.clone()) }
+    }
+    .None
+}
+
+/// What a key was made from, as well as its entry tells.
+pub fn item_of(c: blooddeck.config.Config, k: blooddeck.config.Key) -> Item {
+    let id = if !k.plugin.is_empty() { k.plugin.clone() } else if !k.hotkey.is_empty() { "hotkey" } else if !k.profile.is_empty() { "profile" } else { "app" }
+    if !k.plugin.is_empty() && meant(c, k.plugin).is_none() { return own_item(k.plugin) }
+    let sensor = if k.settings is .Some(v) && k.plugin == "temperature" { blooddeck.measuring.text(v, "sensor") } else { "" }
+    if sensor == "drive" { id = "drive-heat" }
+    let found = item(c, id) ?? own_item(id)
+    if !sensor.is_empty() && sensor != "drive" {
+        found.title = "Temperature"
+        found.label = ""
+    }
+    found
+}
+
+/// Whether the key can be given a name.
+pub fn Item.takes_label(i: Item) -> bool { !i.label.is_empty() || i.group == 4 || i.title == "Temperature" }
+
+/// Whether every word of `query` is in what is said about it.
+pub fn Item.matches(i: Item, query: str) -> bool {
+    let about = if find(i.plugin) is .Some(e) { e.about.clone() } else { "" }
+    let text = std.text.lower("${i.title} ${i.label} ${i.plugin} $about ${GROUPS[i.group]}")
     for word in std.text.lower(query).split(" ") {
         if !text.contains(word) { return false }
     }
     true
+}
+
+/// A new entry for a key with this on it.
+pub fn Item.entry(i: Item, key: u64, color: str) -> blooddeck.config.Key {
+    let plain = i.plugin.is_empty()
+    let preset = std.json.Value.parse(i.preset) ?? .Null
+    blooddeck.config.Key {
+        key, color: color.clone(), run: [], profile: "", hotkey: "", plugin: i.plugin.clone()
+        label: if plain { i.label.clone() } else { "" }
+        icon: if plain { "${blooddeck.glyphs.PREFIX}${i.icon}" } else { "" }
+        settings: if plain || preset.len() == 0 { .None } else { .Some(move preset) }
+    }
 }

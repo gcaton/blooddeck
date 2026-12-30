@@ -324,31 +324,97 @@ class Window:
         self.x.XGetGeometry(self.display, C.c_ulong(self.id), *map(C.byref, (root, x, y, width, height, border, depth)))
         return width.value, height.value
 
-    def side(self):
-        """The width of the side panel, as `layout` in views.blood has it."""
-        return min(max(self.width * 0.34, 320), 420)
+    def places(self, *paths):
+        """Where controls are, by their keys in views.blood below `all/root`: x, y, width and height, or None."""
+        answer = self.session.folder / "places"
+        answer.unlink(missing_ok=True)
+        ask = answer.with_suffix(".half")
+        ask.write_text("\n".join("all/root/" + p for p in paths))
+        ask.rename(answer.with_suffix(".ask"))
+        # The app answers when something happens, such as a move of the mouse where nothing is.
+        for i in range(100):
+            self._send(6, 64, 2 + i % 2, 2)
+            if until(answer.exists, 0.1):
+                break
+        lines = answer.read_text().splitlines()
+        return [None if line == "-" else tuple(map(float, line.split())) for line in lines]
 
-    def in_side(self, x, y):
-        """Clicks in the side panel, `x` from its left or, if negative, from its right."""
-        self.click(round(self.width + x if x < 0 else self.width - self.side() + x), y)
+    def place(self, path):
+        return self.places(path)[0]
 
-    def click_manage(self):
-        self.click(round(self.width - self.side() - 127), 37)
+    def middle(self, path):
+        """The middle of a control that must be there, scrolled into view if need be."""
+        for _ in range(90):
+            spot = until(lambda: self.place(path), 3)
+            assert spot, f"there is no {path}"
+            if spot != self.place(path):
+                continue  # still scrolling
+            x, y, width, height = spot
+            if not path.startswith("side/form/"):
+                break
+            _, top, _, tall = self.place("side/form")
+            if top - 1 <= y and y + height <= top + tall + 1:
+                break
+            self.wheel(down=y > top)
+        return round(x + width / 2), round(y + height / 2)
 
-    def click_settings(self):
-        self.click(round(self.width - self.side() - 51), 37)
+    def click_on(self, path):
+        self.click(*self.middle(path))
+
+    def wheel(self, down):
+        """Turns the mouse wheel over the side panel."""
+        x, y, width, height = self.place("side/form")
+        button = 5 if down else 4
+        self._send(4, 4, round(x + width / 2), round(y + height / 2), button)
+        self._send(5, 8, round(x + width / 2), round(y + height / 2), button)
+        time.sleep(0.15)
+
+    def fill(self, path, text):
+        """Types into a field, in place of what is there."""
+        self.click_on(path)
+        self.clear()
+        self.type(text)
+
+    def pick(self, path, index):
+        """Picks from one of the options in a form: a list that opens, or choices side by side."""
+        if self.place(f"{path}/segments"):
+            return self.click_on(f"{path}/segments/pick{index}")
+        self.click_on(path + "/list" + path.rpartition("option")[2])
+        self.click_on(f"{path}/picks/pick{index}")
+
+    def press_does(self, index):
+        """Picks what pressing the key in the form does: 0 nothing, 1 an app, 2 a command, 3 a hotkey, 4 a profile."""
+        self.click_on("side/form/press/line/does")
+        self.click_on(f"side/form/press/presses/pick{index}")
+
+    def look(self, index):
+        """Picks a look in the form."""
+        self.click_on(f"side/form/looks/row{index // 3}/look{index}")
+
+    def rename(self, label):
+        """Types a label in the form and has it used at once."""
+        self.fill("side/form/name/label", label)
+        self.press("Return")
 
     def key_place(self, key):
         """The middle of a key, and its side."""
-        gap, left = 0.16, self.width - self.side()
-        columns, rows = self.session.model.columns, self.session.model.rows
-        side = int(min((left - 40) / (columns + (columns + 1) * gap), (self.height - 34 - 38 - 80) / (rows + (rows + 1) * gap)))
-        x = left / 2 + (key % columns - (columns - 1) / 2) * side * (1 + gap)
-        y = 20 + 34 + 20 + (self.height - 34 - 38 - 80) / 2 + (key // columns - (rows - 1) / 2) * side * (1 + gap)
-        return round(x), round(y), side
+        x, y, side, _ = self.place(f"deck/middle/plate/grid/row{key // self.session.model.columns}/cell{key}/key{key}")
+        return round(x + side / 2), round(y + side / 2), side
 
     def click_key(self, key):
         self.click(*self.key_place(key)[:2])
+
+    def item(self, name):
+        """The path of something in the library."""
+        paths = [f"side/form/group{g}/row{r}/item-{name}" for g in range(5) for r in range(8)]
+        for path, spot in zip(paths, self.places(*paths)):
+            if spot:
+                return path
+        raise AssertionError(f"{name} is not in the library")
+
+    def take(self, name):
+        """Clicks something in the library."""
+        self.click_on(self.item(name))
 
     def press(self, name, state=0):
         code = self.x.XKeysymToKeycode(self.display, C.c_ulong(self.x.XStringToKeysym(name.encode())))
@@ -399,7 +465,8 @@ class Session:
         self.env.update(HOME=str(folder / "home"), XDG_CONFIG_HOME=str(folder / "config"), XDG_DATA_HOME=str(folder / "data"),
                         XDG_RUNTIME_DIR=str(folder / "run"), XDG_CACHE_HOME=real_cache, GSETTINGS_BACKEND="memory",
                         BLOODDECK_DEVICE=str(self.device), BLOODDECK_UINPUT=str(folder / "typed"),
-                        BLOODDECK_MONITOR=str(folder / "monitor"), BLOODDECK_PRODUCT=self.model.product)
+                        BLOODDECK_MONITOR=str(folder / "monitor"), BLOODDECK_PRODUCT=self.model.product,
+                        BLOODDECK_PLACES=str(folder / "places"))
         try:
             self.desktop = Desktop(folder, self.env)
         except BaseException:

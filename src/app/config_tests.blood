@@ -80,7 +80,7 @@ test "a plugin that comes with the app needs no program" {
         back.delete_plugin("clock")?
         ""
     } catch { Invalid { reason } => reason }
-    assert why == "Key 3 on a uses clock. Change that key first."
+    assert why == "A key on a uses it. Change that key first."
     let unknown = try {
         let _ = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[]}],\"plugins\":[{\"name\":\"nope\"}]}")?
         ""
@@ -97,4 +97,25 @@ test "keys trade places and can be cleared" {
     assert c.profiles[0].keys[0].key == 0 && c.profiles[0].keys[0].label == "x"
     c.clear_key("a", 0)?
     assert c.profiles[0].keys.len() == 1 && c.profiles[0].keys[0].label == "y"
+}
+
+test "a key can show a plugin and do something else" {
+    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":1,\"plugin\":\"cpu\",\"hotkey\":\"ctrl+z\"}]}],\"plugins\":[{\"name\":\"cpu\"}]}"
+    let c = parse(text)?
+    assert action(c, c.profiles[0].keys[0])? == .Hotkey { keys: "ctrl+z" }
+}
+
+test "something from the library takes the place of what was there, but not of its colour" {
+    let c = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":1,\"label\":\"x\",\"color\":\"#112233\",\"plugin\":\"cpu\"}]}],\"plugins\":[{\"name\":\"cpu\"},{\"name\":\"timer\"},{\"name\":\"z\",\"run\":[\"z\"]}]}")?
+    let .Some(heat) = blooddeck.catalog.item(c, "drive-heat") else { fail NotFound {} }
+    c.put_item("a", 1, heat)?
+    let k = c.profiles[0].keys[0].clone()
+    assert k.plugin == "temperature" && k.color == "#112233" && k.label.is_empty()
+    assert blooddeck.catalog.item_of(c, k).title == "Drive heat"
+    // What nobody uses is gone, except what was installed on purpose.
+    assert [p.name.clone() for p in c.plugins] == ["timer", "z", "temperature"]
+    let .Some(hotkey) = blooddeck.catalog.item(c, "hotkey") else { fail NotFound {} }
+    c.put_item("a", 2, hotkey)?
+    assert c.profiles[0].keys[1].label == "Hotkey" && c.profiles[0].keys[1].icon == "blooddeck:macro"
+    let _ = format(c)?
 }

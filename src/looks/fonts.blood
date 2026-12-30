@@ -1,0 +1,46 @@
+/// The app's own font, for the window and for the labels on keys.
+namespace blooddeck.fonts
+
+/// The numbers under which the window knows each weight, and the narrow one of keys.
+pub const REGULAR: u8 = 16
+pub const MEDIUM: u8 = 17
+pub const STRONG: u8 = 18
+pub const BOLD: u8 = 19
+pub const KEY: u8 = 20
+
+pub struct File {
+    face: u8
+    path: str
+    weight: u8
+}
+
+/// Writes the fonts to `folder`, as the text engine only takes files. Without them the window shows the
+/// desktop's usual font.
+pub fn unpack(folder: str) -> Vec<File> needs { std.sys.Fs, std.sys.Stdio } {
+    let out: Vec<File> = []
+    for f in [(REGULAR, blooddeck.typeface.REGULAR, 4u8), (MEDIUM, blooddeck.typeface.MEDIUM, 5), (STRONG, blooddeck.typeface.STRONG, 6), (BOLD, blooddeck.typeface.BOLD, 7), (KEY, blooddeck.typeface.KEY, 6)] {
+        let path = std.path.join(folder, "blooddeck-font-${f.0}.ttf")
+        try {
+            std.sys.Fs.write(path, decode(f.1)?)?
+            out.push(File { face: f.0, path, weight: f.2 })
+        } catch { _ => std.sys.Stdio.eprintln("could not unpack the font to $path") }
+    }
+    out
+}
+
+pub fn remove(files: Vec<File>) needs { std.sys.Fs, std.sys.Stdio } {
+    for f in files {
+        std.sys.Fs.remove(f.path) catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("could not remove $path") }
+    }
+}
+
+fn decode(packed: str) -> Vec<u8> fails { std.Malformed, std.compress.deflate.Error } {
+    std.compress.deflate.inflate(std.enc.base64_decode_vec(std.bytes.of_str(packed), .Standard)?, std.compress.deflate.Options { max_out: 1000000, max_blocks: 1000, size_hint: 60000 })?
+}
+
+test "every weight unpacks to a font file" {
+    for packed in [blooddeck.typeface.REGULAR, blooddeck.typeface.MEDIUM, blooddeck.typeface.STRONG, blooddeck.typeface.BOLD, blooddeck.typeface.KEY] {
+        let font = decode(packed)?
+        assert font.len() > 20000 && font[0] == 0 && font[1] == 1
+    }
+}

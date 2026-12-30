@@ -4,7 +4,7 @@ import time
 
 from harness import Session, Window, until
 
-RECORD, PAD, STOP, STEP = (47, 430), (170, 505), (60, 430), (110, 544)
+RECORD, PAD = "side/form/record", "side/form/pad"
 
 with Session() as s:
     typed = s.folder / "typed"
@@ -61,27 +61,24 @@ with Session() as s:
     time.sleep(0.4)
     s.check("switching the profile stops it", len(played()) == count and downs() == 0, played()[-4:])
 
-    w.click(round(w.width - w.side() - 250), 37)  # Previous
+    w.click_on("deck/strip/profile0")
     time.sleep(0.3)
     w.click_key(7)
-    w.in_side(100, 327)
-    w.type("macro")
-    time.sleep(0.3)
-    w.in_side(-37, 375)
+    w.take("macro")
     until(lambda: (s.entry(7) or {}).get("plugin") == "macro")
     time.sleep(0.5)
     w.shot("form.png")
-    w.in_side(*RECORD)
+    w.click_on(RECORD)
     time.sleep(0.4)
     w.shot("recording.png")
     w.type("Ab")
     w.press("c", w.CONTROL)
     w.press("Return")
     time.sleep(0.6)
-    w.in_side(*PAD)
+    w.click_on(PAD)
     time.sleep(0.2)
     w.shot("recorded.png")
-    w.in_side(*STOP)
+    w.click_on(RECORD)
     steps = lambda: s.entry(7)["settings"].get("steps", "")
     until(steps)
     words = steps().split(", ")
@@ -102,7 +99,7 @@ with Session() as s:
     w.click_key(4)
     time.sleep(0.4)
     w.shot("long.png")
-    w.in_side(*STEP)
+    w.click_on("side/form/steps/row0/step1")
     time.sleep(0.3)
     w.shot("step.png")
     w.type("f5")
@@ -116,7 +113,7 @@ with Session() as s:
     w.click_key(4)
     time.sleep(0.4)
     w.shot("skipped.png")
-    w.in_side(*STEP)
+    w.click_on("side/form/steps/row0/step1")
     time.sleep(0.3)
     w.type("f6")
     w.press("Return")

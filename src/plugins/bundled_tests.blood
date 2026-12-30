@@ -1,10 +1,10 @@
 namespace blooddeck.bundled
 
 test "volume labels" {
-    assert volume_label("Volume: 0.58\n", "+ ") == "+ 58%"
-    assert volume_label("Volume: 1.00\n", "") == "100%"
-    assert volume_label("Volume: 0.58 [MUTED]\n", "- ") == "Muted"
-    assert volume_label("", "") == "No sound"
+    assert volume_label("Volume: 0.58\n") == "58%"
+    assert volume_label("Volume: 1.00\n") == "100%"
+    assert volume_label("Volume: 0.58 [MUTED]\n") == "Muted"
+    assert volume_label("") == "No sound"
 }
 
 test "times" {
@@ -29,11 +29,11 @@ fn timer(then: str, style: str) -> std.json.Value { std.json.Value.parse("{\"min
 test "a timer counts down, blinks or starts again" {
     let none: Vec<u64> = Vec.filled(4, 0)
     let p = Plugin { name: "timer", ends: none.clone(), since: none.clone(), lap: none.clone(), down: none.clone() }
-    assert p.timer_face(0, timer("", ""), 100 * SECOND).label == "1 min"
+    assert p.timer_face(0, timer("", ""), "", 100 * SECOND).label == "1 min"
     p.ends[0] = 160 * SECOND
-    assert p.timer_face(0, timer("", ""), 130 * SECOND).label == "0:30"
-    assert p.timer_face(0, timer("", "fill"), 130 * SECOND).icon.starts_with("<svg")
-    assert p.timer_face(0, timer("", ""), 170 * SECOND).label == "Done"
-    assert p.timer_face(0, timer("blink", ""), 170 * SECOND).icon != p.timer_face(0, timer("blink", ""), 170 * SECOND + SECOND / 2).icon
-    assert p.timer_face(0, timer("again", ""), 170 * SECOND).label == "0:50" && p.ends[0] == 220 * SECOND
+    assert p.timer_face(0, timer("", ""), "", 130 * SECOND).label == "0:30"
+    assert p.timer_face(0, timer("", "fill"), "", 130 * SECOND).icon.starts_with("<svg")
+    assert p.timer_face(0, timer("", ""), "", 170 * SECOND).label == "Done"
+    assert p.timer_face(0, timer("blink", ""), "", 170 * SECOND).icon != p.timer_face(0, timer("blink", ""), "", 170 * SECOND + SECOND / 2).icon
+    assert p.timer_face(0, timer("again", ""), "", 170 * SECOND).label == "0:50" && p.ends[0] == 220 * SECOND
 }

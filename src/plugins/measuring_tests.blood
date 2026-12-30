@@ -54,11 +54,11 @@ test "temperatures say what they are of" {
         assert [s.id.clone() for s in list] == ["coretemp/Package id 0", "spd5118/temp1", "spd5118 2/temp1", "coretemp/Core 0"]
         let m = Meter.new("temperature", .Null)
         m.temperature("", "")
-        assert m.label == "CPU 81°C" && m.reading.percent == 76
+        assert m.label == "81°" && m.reading.name == "CPU" && m.reading.percent == 76
         m.temperature("hottest", "f")
-        assert m.label == "RAM 2 194°F"
+        assert m.label == "194°" && m.reading.name == "RAM 2"
         m.temperature("coretemp/Core 0", "")
-        assert m.label == "CORE 0 76°C"
+        assert m.label == "76°" && m.reading.name == "Core 0"
         m.temperature("gone", "")
         assert m.label == "No sensor" && m.reading.percent == 0
         assert [r.value.clone() for r in overview("")] == ["81°", "56°"]
@@ -70,11 +70,11 @@ test "fans and batteries, the computer's before a mouse's" {
         computer()?
         let m = Meter.new("fan", .Null)
         m.fan("")
-        assert m.label == "2300 rpm" && m.reading.name == "CPU FAN" && m.reading.percent == 46
+        assert m.label == "2300 rpm" && m.reading.name == "Fan rpm" && m.reading.percent == 57
         assert [s.id.clone() for s in blooddeck.sensors.batteries()] == ["b", "Good Mouse"]
         m.battery("")
         assert m.label == "81%"
         m.battery("Good Mouse")
-        assert m.label == "Mouse 20%"
+        assert m.label == "20%" && m.reading.name == "Mouse"
     }
 }

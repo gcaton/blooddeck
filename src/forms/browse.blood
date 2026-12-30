@@ -29,7 +29,7 @@ fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
-/// The name and icon in a `.desktop` file, unless it is one that menus leave out.
+/// The name and icon, which can be empty, in a `.desktop` file, unless it is one that menus leave out.
 fn read_entry(text: str) -> Option<(str, str)> {
     let name = ""
     let icon = ""
@@ -41,7 +41,7 @@ fn read_entry(text: str) -> Option<(str, str)> {
         if line.starts_with("Icon=") { icon = line[5..line.len()].trim() }
         if line.trim() == "NoDisplay=true" || line.trim() == "Hidden=true" { return .None }
     }
-    if name.is_empty() || icon.is_empty() { .None } else { .Some((move name, move icon)) }
+    if name.is_empty() { .None } else { .Some((move name, move icon)) }
 }
 
 /// Lists the pictures in the config folder and its `icons` folder, the app's own icons, and those of
@@ -68,7 +68,7 @@ pub fn scan(config_dir: str, data_dirs: Vec<str>) -> Vec<Choice> needs { std.sys
                 std.sys.IoError { .. } => continue
                 std.Malformed { .. } => continue
             }
-            if read_entry(text) is .Some(entry) && icons.insert(entry.1.clone()) {
+            if read_entry(text) is .Some(entry) && !entry.1.is_empty() && icons.insert(entry.1.clone()) {
                 apps.push(Choice { group: .Apps, icon: entry.1.clone(), title: entry.0.clone() })
             }
         }
@@ -92,6 +92,44 @@ pub fn found(list: Vec<Choice>, query: str) -> Vec<u64> {
             if !text.contains(word) { all = false }
         }
         if all { out.push(i) }
+    }
+    out
+}
+
+/// An installed app: what to give `gtk-launch`, and its name.
+pub struct App {
+    id: str
+    title: str
+}
+
+/// Every app that menus show, by name.
+pub fn apps(data_dirs: Vec<str>) -> Vec<App> needs { std.sys.Fs } {
+    let out: Vec<App> = []
+    let files: Set<str> = Set.new()
+    for dir in data_dirs {
+        let folder = std.path.join(dir, "applications")
+        for name in names_in(folder) {
+            if !name.ends_with(".desktop") || !files.insert(name.clone()) { continue }
+            let text = std.sys.Fs.read_text(std.path.join(folder, name)) catch {
+                std.sys.IoError { .. } => continue
+                std.Malformed { .. } => continue
+            }
+            if read_entry(text) is .Some(entry) { out.push(App { id: name[0..name.len() - ".desktop".len()].clone(), title: entry.0.clone() }) }
+        }
+    }
+    out.sort_by() { a, b => std.text.lower(a.title).cmp(std.text.lower(b.title)) }
+    out
+}
+
+/// The apps that a search means, by index: those that start with it first.
+pub fn apps_like(list: Vec<App>, query: str, most: u64) -> Vec<u64> {
+    let wanted = std.text.lower(query)
+    let out: Vec<u64> = []
+    for start in [true, false] {
+        for i in 0..list.len() {
+            let title = std.text.lower(list[i].title)
+            if out.len() < most && title.starts_with(wanted) == start && title.contains(wanted) { out.push(i) }
+        }
     }
     out
 }

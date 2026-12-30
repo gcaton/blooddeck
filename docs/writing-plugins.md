@@ -47,7 +47,7 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
    { "key": 2, "plugin": "dice", "settings": { "sides": 6 } }
    ```
 
-   You can also pick it for a key in the window, where it shows in the list. Its `settings` are only in the file.
+   You can also put it on a key in the window, where the library has it under Your plugins. Its `settings` are only in the file.
 
 5. **Draw**, if a label isn't enough. Send an SVG as the icon and it fills the whole key:
 
@@ -73,7 +73,7 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
 
 | From the app | Meaning |
 |---|---|
-| `{"event":"appear","keys":[{"key":2,"settings":{"step":5}}]}` | The plugin's keys on the deck now; sent at the start, on a profile switch and when the config changes |
+| `{"event":"appear","keys":[{"key":2,"settings":{"step":5},"label":"Mine"}]}` | The plugin's keys on the deck now, with the user's own label if there is one; sent at the start, on a profile switch and when the config changes |
 | `{"event":"key_down","key":2}`, `{"event":"key_up","key":2}` | A key was pressed or released |
 
 A key's `settings` in the config can be any JSON object, passed on as it is:
@@ -95,14 +95,15 @@ A plugin named like a bundled one replaces that.
 
 ## Adding one to the app
 
-Bundled plugins are part of the app's program, show in the list, and have options in the form.
+Bundled plugins are part of the app's program, show in the library, and have options in the form.
 
-1. **`src/plugins/catalog.blood`**: add an `Entry` to `all` with its name, title, what it does, and `options`. The form
-   draws those by itself:
+1. **`src/plugins/catalog.blood`**: add an `Entry` to `all` with its name, what it does, `options`, and `presses: true` if it
+   does something when pressed. Otherwise the user can say what a press does. Add an `Item` to `listed` for the library, with its title,
+   group, usual label and settings to start with, and `extra: true` if it has to be installed first. The form draws the options by itself:
    - `setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])` is a choice. The first is
      the usual one. A pick's value is JSON.
    - `Setting { name: "step", caption: "Step", start: 1 }` is a number to type.
-   - `looks([...], example(...))` adds the looks for an amount, and their colours.
+   - `looks([...])` adds the looks for an amount, and their colours. `example` has the amount to show before there is one.
    - `sensor("Fan", [...], "fans")` adds what the computer has. To add another kind, extend `SOURCES` and `look_around`.
 2. **`src/looks/glyphs.blood`**: add an icon with the same name to `LIST` and its shapes, on a 24 by 24 grid, drawn in lines.
 3. **What it does:**

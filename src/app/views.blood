@@ -2,27 +2,46 @@
 namespace blooddeck.window
 
 /// The window's size at first, and the least it can shrink to.
-const WIDTH: f32 = 1000.0
-const HEIGHT: f32 = 640.0
-const MIN_WIDTH: f32 = 780.0
-const MIN_HEIGHT: f32 = 460.0
-/// Space around things.
-const EDGE: f32 = 20.0
-/// The heights kept for the profile's name above the keys and for notices below them.
-const TOP: f32 = 34.0
-const BOTTOM: f32 = 38.0
-/// The width of a gap between keys, as a share of a key.
-const GAP: f32 = 0.16
+const WIDTH: f32 = 1240.0
+const HEIGHT: f32 = 800.0
+const MIN_WIDTH: f32 = 900.0
+const MIN_HEIGHT: f32 = 600.0
+/// Space around the deck's side of the window, and between its parts.
+const EDGE: f32 = 36.0
+const ABOVE: f32 = 24.0
+const BELOW: f32 = 28.0
+const BETWEEN: f32 = 24.0
+/// Space around the side panel's contents.
+const PAD: f32 = 24.0
+/// The height of buttons and fields, and so of the header.
+const TALL: f32 = 44.0
+/// Shares of a key: a gap between keys, the deck's rim, and how round a key is.
+const GAP: f32 = 0.1206
+const RIM: f32 = 0.187
+const ROUND: f32 = 0.108
+/// The deck's lower edge.
+const FOOT: f32 = 6.0
+/// Space between the library's tiles, and between the profiles.
+const TILE_GAP: f32 = 8.0
+const CARD_GAP: f32 = 14.0
+/// The side of a look to pick, and in how many pixels it is drawn.
+const LOOK: f32 = 88.0
+const LOOK_PIXELS: u32 = 176
 /// Icons across in the browser, the side of each, and in how many pixels it is loaded.
 const BROWSE_COLUMNS: u64 = 4
 const BROWSE_ICON: f32 = 36.0
 const BROWSE_PIXELS: u32 = 96
-/// The side of a colour to pick.
-const SWATCH: f32 = 20.0
-/// The side of a plugin's icon in the list.
-const GLYPH: f32 = 24.0
-/// The side of an example of a look.
-const EXAMPLE: f32 = 56.0
+/// The icons in the form of a key that shows one.
+const ICONS: [str; 12] = ["folder", "app", "macro", "pages", "lock", "play-pause", "next-track", "mute", "network", "cpu", "timer", "counter"]
+
+const EMPTY_EDGE: str = "#4b3f4f"
+const OUTLINE: str = "#6b5d6f"
+const UP: str = "M6 14.5l6-6 6 6"
+const DOWN: str = "M6 9.5l6 6 6-6"
+const LEFT: str = "M14.5 6l-6 6 6 6"
+const RIGHT: str = "M9.5 6l6 6-6 6"
+const PLUS: str = "<path d='M50 41.7v16.6M41.7 50h16.6' stroke='#8b7c8e' stroke-width='3.4'/>"
+const DROP: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 26'><path fill='#d7263d' d='M10 1C13 7 18.5 11 18.5 16.5a8.5 8.5 0 0 1-17 0C1.5 11 7 7 10 1z'/></svg>"
 
 pub enum Msg {
     /// The deck has an input report waiting.
@@ -31,10 +50,20 @@ pub enum Msg {
     PluginConnect
     /// A connected plugin sent something, or hung up.
     PluginReady { fd: i32 }
-    /// A key was clicked in the window, to edit it.
+    /// A key was chosen in the window.
     Select { key: u64 }
-    /// A key or a plugin from the list is pressed, dragged or let go, over that key of the deck.
-    Drag { from: Option<u64>, plugin: str, moment: ui.DragEvent, over: Option<u64> }
+    /// Something from the library was chosen, to go on a key.
+    Take { id: str }
+    /// A key or something from the library is pressed, dragged or let go, over that key of the deck.
+    Drag { from: Option<u64>, item: str, moment: ui.DragEvent, over: Option<u64> }
+    /// Something else is wanted on the key in the form.
+    Change
+    /// The key in the form should have nothing on it.
+    Clear
+    /// The form or panel is no longer needed.
+    Done
+    /// Take back the last change.
+    Undo
     /// Ask for the password that access to monitors takes.
     AllowMonitor
     /// Start or stop recording a macro.
@@ -43,44 +72,40 @@ pub enum Msg {
     Step { option: u64, from: u64, to: u64 }
     /// Something was done in the record pad: a step, or text that was typed.
     Recorded { step: str, typed: bool, at: u64 }
-    /// The next (1) or previous (-1) profile was asked for.
-    Turn { by: i64 }
     Edit { field: blooddeck.editor.Field, change: ui.FieldChange }
-    Kind { index: u64 }
-    /// A colour was picked for the edited key.
+    /// Some time went by since something was typed.
+    Settle
+    /// What was typed is meant to be used now.
+    SaveNow
+    /// What a press does was picked, and what it is about.
+    Press { index: u64 }
+    Aim { target: str }
+    /// A colour was picked for the key.
     Color { value: str }
-    /// The icon browser was asked for.
+    /// All icons were asked for.
     Browse
-    /// An icon was picked in it.
     PickIcon { icon: str }
-    /// Something else the plugin can do was picked for the edited key.
+    /// An option of a bundled plugin was picked.
     Choice { option: u64, index: u64 }
-    Save
+    /// A list in the form was opened or closed.
+    Toggle { list: str }
     Search { change: ui.FieldChange }
+    /// The plugins that can be added were asked for, or no longer.
+    MorePlugins
     Install { name: str }
     Remove { name: str }
-    /// A plugin was picked for the edited key.
-    UsePlugin { name: str }
-    /// Another plugin is wanted for the edited key.
-    OtherPlugin
     OpenSettings
     Brightness { percent: u64 }
     StartAtLogin { on: bool }
     /// A web page or folder was asked for.
     Open { what: str }
     OpenConfigFolder
-    /// The profile form was asked for.
-    ManageProfile
+    /// The next (1) or previous (-1) profile was asked for.
+    Turn { by: i64 }
+    ShowProfile { index: u64 }
+    NewProfile
     ProfileName { change: ui.FieldChange }
     ChangeProfile { change: blooddeck.profiles.Change }
-    /// The edited key should trade places with the next one clicked, or no longer.
-    Move
-    /// The edited key should have nothing on it.
-    Clear
-    ShowProfile { index: u64 }
-    /// Do what the edited key does, as last saved.
-    Try
-    CloseForm
     /// The desktop sent something to the tray icon.
     TrayReady
     /// Time to look for a missing deck and for config changes.
@@ -90,16 +115,87 @@ pub enum Msg {
     SignalReady
 }
 
-/// The window is a grey desk with the black deck on it and a lighter sheet beside it.
-fn desk() -> ui.Color { ui.Color.srgb(35, 36, 41, 1.0) }
+fn hue(rgb: u32) -> ui.Color { ui.Color.srgb((rgb >> 16).to_u8(), (rgb >> 8 & 255).to_u8(), (rgb & 255).to_u8(), 1.0) }
 
-fn plate() -> ui.Color { ui.Color.srgb(8, 8, 9, 1.0) }
+/// The window is a dark plum desk with the black deck on it and a lighter panel beside it.
+fn desk() -> ui.Color { hue(0x231d26) }
 
-fn sheet() -> ui.Color { ui.Color.srgb(50, 52, 59, 1.0) }
+fn plate() -> ui.Color { hue(0x0c090d) }
 
-fn rule() -> ui.Color { ui.Color.srgb(78, 81, 91, 1.0) }
+fn sheet() -> ui.Color { hue(0x2e2732) }
 
-fn quiet() -> ui.Color { ui.Color.srgb(178, 181, 190, 1.0) }
+fn tile() -> ui.Color { hue(0x3a323e) }
+
+fn lit() -> ui.Color { hue(0x4a3f4e) }
+
+fn well() -> ui.Color { hue(0x1a151c) }
+
+fn rule() -> ui.Color { hue(0x857588) }
+
+fn outline() -> ui.Color { hue(0x6b5d6f) }
+
+fn ink() -> ui.Color { hue(0xf3edf2) }
+
+fn quiet() -> ui.Color { hue(0xb9adba) }
+
+fn soft() -> ui.Color { hue(0xcfc4d0) }
+
+fn white() -> ui.Color { hue(0xffffff) }
+
+fn alarm() -> ui.Color { hue(0xff9ca0) }
+
+/// A drawing of a dashed line around a rounded rectangle, with `inside` in it.
+fn dashes(w: f32, h: f32, round: f32, thick: f32, color: str, inside: str) -> str {
+    let (wide, high, r) = (w.to_f64() - thick.to_f64(), h.to_f64() - thick.to_f64(), round.to_f64())
+    let edge = thick.to_f64() / 2.0
+    let out = ""
+    // Straight sides first, each with whole dashes from corner to corner.
+    for side in 0..4u64 {
+        let long = (if side % 2 == 0 { wide } else { high }) - r * 2.0
+        let count = std.num.max(std.f64.floor(long / (thick.to_f64() * 5.0)), 1.0)
+        let step = long / count
+        for i in 0..count.to_u64() {
+            let from = r + step * (i.to_f64() + 0.2)
+            let to = from + step * 0.6
+            let place = match side {
+                0 => "M${from + edge} ${edge}H${to + edge}"
+                1 => "M${wide + edge} ${from + edge}V${to + edge}"
+                2 => "M${from + edge} ${high + edge}H${to + edge}"
+                _ => "M${edge} ${from + edge}V${to + edge}"
+            }
+            out.push(place)
+        }
+    }
+    let corners: Vec<(f64, f64, f64)> = [(r, r, 0.75), (wide - r, r, 0.0), (wide - r, high - r, 0.25), (r, high - r, 0.5)]
+    for c in corners {
+        for i in 0..2u64 {
+            let from: f64 = c.2 + 0.025 + i.to_f64() * 0.125
+            out.push(blooddeck.lettering.arc(c.0 + edge, c.1 + edge, r, from, from + 0.075))
+        }
+    }
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 $w $h'><g fill='none' stroke-linecap='butt'><path stroke='$color' stroke-width='$thick' d='$out'/>$inside</g></svg>"
+}
+
+/// A drawing of one line in a square.
+fn arrow(line: str) -> str { "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='#cfc4d0' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' d='$line'/></svg>" }
+
+/// The little picture of a deck on a profile's card.
+@derive(Copy)
+struct Mini {
+    cell: f32
+    w: f32
+    h: f32
+}
+
+fn mini(m: blooddeck.devices.Model) -> Mini {
+    let cell = std.num.min(16.0, std.f32.floor(128.0 / m.columns.to_f32()))
+    Mini { cell, w: m.columns.to_f32() * (cell + 3.0) + 7.0, h: m.rows.to_f32() * (cell + 3.0) + 7.0 }
+}
+
+fn card_size(m: blooddeck.devices.Model) -> ui.Size {
+    let deck = mini(m)
+    ui.Size.new(std.num.max(deck.w + 28.0, 117.0), deck.h + 50.0)
+}
 
 /// Sizes that follow from the window's.
 @derive(Copy)
@@ -107,42 +203,61 @@ struct Layout {
     side: f32
     key: f32
     gap: f32
+    /// The space around a key for the line that shows it is chosen.
+    ring: f32
+    /// Where the first key starts.
+    left: f32
+    top: f32
+    room: ui.Size
 }
 
-fn layout(m: blooddeck.devices.Model, width: f32, height: f32) -> Layout {
-    let side = std.num.clamp(width * 0.34, 320.0, 420.0)
-    // Around the keys: the space beside the plate, and a plate edge as wide as a gap.
-    let across = (width - side - EDGE * 2.0) / (m.columns.to_f32() + (m.columns + 1).to_f32() * GAP)
-    let down = (height - TOP - BOTTOM - EDGE * 4.0) / (m.rows.to_f32() + (m.rows + 1).to_f32() * GAP)
-    let key = std.num.max(std.f32.floor(std.num.min(across, down)), 24.0)
-    Layout { side, key, gap: key * GAP }
+fn layout(m: blooddeck.devices.Model, room: ui.Size) -> Layout {
+    let side = std.num.clamp(std.f32.floor(room.w * 0.29), 340.0, 440.0)
+    let wide = room.w - side - EDGE * 2.0
+    let start = ABOVE + TALL + BETWEEN
+    let high = room.h - start - BETWEEN - card_size(m).h - BELOW
+    let across = m.columns.to_f32() * (1.0 + GAP) - GAP + RIM * 2.0
+    let down = m.rows.to_f32() * (1.0 + GAP) - GAP + RIM * 2.0
+    let key = std.num.max(std.f32.floor(std.num.min(wide / across, (high - FOOT) / down)), 24.0)
+    Layout {
+        side, key, gap: key * GAP, ring: std.num.min(6.0, key * GAP / 2.0), room
+        left: EDGE + (wide - key * across) / 2.0 + key * RIM
+        top: start + key * RIM
+    }
+}
+
+/// The key of the deck at a place in the window. Gaps belong to the nearest key.
+fn key_at(m: blooddeck.devices.Model, at: Layout, x: f32, y: f32) -> Option<u64> {
+    let step = at.key + at.gap
+    let across = std.f32.floor((x - at.left + at.gap / 2.0) / step)
+    let down = std.f32.floor((y - at.top + at.gap / 2.0) / step)
+    if across < 0.0 || down < 0.0 || across >= m.columns.to_f32() || down >= m.rows.to_f32() { return .None }
+    .Some(down.to_u64() * m.columns + across.to_u64())
 }
 
 pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
-    let at = layout(s.model, v.width(), v.height())
-    let room = ui.Size.new(v.width(), v.height())
+    let at = layout(s.model, ui.Size.new(v.width(), v.height()))
+    // While a macro is recorded these are steps of it.
+    if s.recorder.is_none() {
+        if s.panel != .Library || s.chosen.is_some() { v.key(.Escape, ui.Mods {}, .Done) }
+        if !s.history.is_empty() { v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo) }
+    }
     let root = v.style(ui.Style { bg: .Some(desk()) })
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
-            v.col("deck", ui.Box { h: .Fill, gap: EDGE, pad: ui.Insets.all(EDGE) }) { mut v =>
+            v.col("deck", ui.Box { h: .Fill, gap: BETWEEN, pad: ui.Insets { left: EDGE, top: ABOVE, right: EDGE, bottom: BELOW } }) { mut v =>
                 draw_top(s, mut v)
-                v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => draw_keys(s, mut v, at, room) }
-                let notice = v.style(ui.Style { color: .Some(quiet()), font: ui.Font { size_pt: 13.0 } })
-                v.col("bottom", ui.Box { h: .Fixed(BOTTOM), justify: .End }) { mut v =>
-                    let text = s.notice()
-                    if !text.is_empty() { v.text("notice", text, notice) }
-                }
+                v.col("middle", ui.Box { h: .Hug, align: .Center }) { mut v => draw_keys(s, mut v, at) }
+                draw_strip(s, mut v, at)
             }
-            let edge = v.style(ui.Style { bg: .Some(rule()) })
-            v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
             let paper = v.style(ui.Style { bg: .Some(sheet()) })
-            v.col("side", ui.Box { w: .Fixed(at.side - 1.0), h: .Fill, style: paper }) { mut v =>
+            v.col("side", ui.Box { w: .Fixed(at.side), h: .Fill, style: paper }) { mut v =>
                 match s.panel {
-                    .Plugins => draw_plugins(s, mut v, at, room)
-                    .EditKey => draw_form(s, mut v, at, room)
+                    .Library => draw_library(s, mut v, at)
+                    .EditKey => draw_form(s, mut v, at.side - PAD * 2.0)
                     .PickIcon => draw_browser(s, mut v)
                     .EditProfile => draw_profile_form(s, mut v)
-                    .Settings => draw_settings(s, mut v, at.side - 1.0 - EDGE * 2.0)
+                    .Settings => draw_settings(s, mut v, at.side - PAD * 2.0)
                 }
             }
         }
@@ -150,63 +265,94 @@ pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_top(s: blooddeck.state.State, mut v: ui.View<Msg>) {
-    v.row("top", ui.Box { h: .Fixed(TOP), gap: 8.0, align: .Center }) { mut v =>
-        let name = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 20.0, face: ui.FACE_MEDIUM } })
-        v.text_box("profile", s.profile_name(), .Fill, .Hug, name)
-        if s.config.profiles.len() > 1 {
-            ui.kit.button(mut v, "previous", "Previous", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Turn { by: -1 })
-            ui.kit.button(mut v, "next", "Next", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Turn { by: 1 })
+/// Text of that size and weight.
+fn write(mut v: ui.View<Msg>, key: str, text: str, face: u8, size: f32, color: ui.Color) {
+    let style = v.style(ui.Style { color: .Some(color), font: ui.Font { size_pt: size, face } })
+    v.text(key, text, style)
+}
+
+/// The size that makes text fit a width on one line, `size` at most.
+fn fitting(mut v: ui.View<Msg>, text: str, face: u8, size: f32, widest: f32) -> f32 {
+    let wide = v.measure_text(text, ui.Font { size_pt: size, face })
+    if wide > widest { size * widest / wide } else { size }
+}
+
+@derive(Copy, Eq)
+enum Kind {
+    /// Just words, until the mouse is on them.
+    Bare
+    Outlined
+    Solid
+    Danger
+}
+
+fn button(mut v: ui.View<Msg>, key: str, label: str, kind: Kind, w: ui.Sizing, h: f32, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let style = v.style(ui.Style {
+        radius: 8.0, pad: ui.Insets.xy(if kind == .Solid { 22.0 } else { 14.0 }, (h - 22.0) / 2.0), focus_for: id
+        bg: match kind {
+            .Solid => .Some(ink())
+            _ => .Some(ui.Color.clear())
         }
-        ui.kit.button(mut v, "manage", "Edit profile", ui.kit.ButtonStyle { size: .Sm }, .Dark, .ManageProfile)
-        ui.kit.button(mut v, "settings", "Settings", ui.kit.ButtonStyle { size: .Sm }, .Dark, .OpenSettings)
+        hover_bg: .Some(match kind {
+            .Solid => white()
+            .Danger => hue(0x7d1f30)
+            _ => lit()
+        })
+        border_w: if kind == .Outlined || kind == .Danger { 1.0 } else { 0.0 }, border: .Some(if kind == .Danger { hue(0xb0475a) } else { outline() })
+        color: .Some(if kind == .Solid { desk() } else { ink() })
+        font: ui.Font.aligned(16.0, if kind == .Solid { blooddeck.fonts.BOLD } else { blooddeck.fonts.STRONG }, .Center)
+    })
+    v.button_box(key, label, w, .Fixed(h), style, move msg)
+}
+
+fn draw_top(s: blooddeck.state.State, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { h: .Fixed(TALL), gap: 14.0, align: .Center }) { mut v =>
+        draw_own(s, mut v, "@drop", 20.0, 26.0)
+        write(mut v, "profile", s.profile_name(), blooddeck.fonts.BOLD, 26.0, ink())
+        let notice = s.notice()
+        let status = v.style(ui.Style { color: .Some(if notice.is_empty() { quiet() } else { ink() }), font: ui.Font { size_pt: 15.0, face: blooddeck.fonts.REGULAR } })
+        v.text_box("status", if notice.is_empty() { "Changes go to the deck as you make them" } else { notice }, .Fill, .Hug, status)
+        let faint = v.style(ui.Style { opacity: if s.history.is_empty() { 0.45 } else { 1.0 } })
+        v.col("undo-cell", ui.Box { w: .Hug, style: faint }) { mut v => button(mut v, "undo", "Undo", .Bare, .Hug, TALL, .Undo) }
+        button(mut v, "settings", "Settings", .Bare, .Hug, TALL, .OpenSettings)
     }
 }
 
-fn draw_keys(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout, room: ui.Size) {
-    let black = v.style(ui.Style { bg: .Some(plate()), radius: at.gap * 1.6 })
-    v.col("grid", ui.Box { w: .Hug, gap: at.gap, pad: ui.Insets.all(at.gap), style: black }) { mut v =>
-        for row in 0..s.model.rows {
-            v.row("row$row", ui.Box { w: .Hug, gap: at.gap }) { mut v =>
-                for col in 0..s.model.columns {
-                    draw_key(s, mut v, row * s.model.columns + col, at, room)
+/// One of the app's own pictures, or as much space until it is there.
+fn draw_own(s: blooddeck.state.State, mut v: ui.View<Msg>, name: str, w: f32, h: f32) {
+    if s.list_icon(name) is .Some(id) { return v.image("own", ui.Size.new(w, h), id) }
+    v.rect("own", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+}
+
+fn draw_keys(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
+    let foot = v.style(ui.Style { bg: .Some(hue(0x171219)), radius: at.key * 0.23, pad: ui.Insets { bottom: FOOT } })
+    let black = v.style(ui.Style { bg: .Some(plate()), radius: at.key * 0.23 })
+    v.col("plate", ui.Box { w: .Hug, style: foot }) { mut v =>
+        // The space that belongs to the rings comes out of the gaps and the rim.
+        v.col("grid", ui.Box { w: .Hug, gap: at.gap - at.ring * 2.0, pad: ui.Insets.all(at.key * RIM - at.ring), style: black }) { mut v =>
+            for row in 0..s.model.rows {
+                v.row("row$row", ui.Box { w: .Hug, gap: at.gap - at.ring * 2.0 }) { mut v =>
+                    for col in 0..s.model.columns {
+                        draw_key(s, mut v, row * s.model.columns + col, at)
+                    }
                 }
             }
         }
     }
 }
 
-/// The key of the deck at a place in the window. Gaps belong to the nearest key.
-fn key_at(m: blooddeck.devices.Model, at: Layout, room: ui.Size, x: f32, y: f32) -> Option<u64> {
-    let step = at.key + at.gap
-    let left = (room.w - at.side) / 2.0 - step * m.columns.to_f32() / 2.0
-    let top = TOP + EDGE * 2.0 + (room.h - TOP - BOTTOM - EDGE * 4.0) / 2.0 - step * m.rows.to_f32() / 2.0
-    let across = std.f32.floor((x - left) / step)
-    let down = std.f32.floor((y - top) / step)
-    if across < 0.0 || down < 0.0 || across >= m.columns.to_f32() || down >= m.rows.to_f32() { return .None }
-    .Some(down.to_u64() * m.columns + across.to_u64())
-}
-
-/// What is being dragged, under the pointer.
-fn draw_drag(s: blooddeck.state.State, d: blooddeck.state.Drag, mut v: ui.View<Msg>, side: f32) {
-    let place = v.style(ui.Style { pad: ui.Insets { left: std.num.max(d.x - side / 2.0, 0.0), top: std.num.max(d.y - side / 2.0, 0.0), right: 0.0, bottom: 0.0, specified: true }, opacity: 0.9 })
-    v.col("drag", ui.Box { style: place }) { mut v =>
-        let color = if d.from is .Some(key) { s.color_on(key) } else { "" }
-        let whole = if d.from is .Some(key) { s.is_whole(key) } else { false }
-        let tile = v.style(ui.Style {
-            radius: side * 0.14, pad: ui.Insets.all(if whole { 0.0 } else { side * 0.045 }), clip_children: true
-            bg: .Some(blooddeck.render.face(.Idle, color)), border_w: 2.0, border: .Some(blooddeck.render.ink())
-        })
-        v.col("tile", ui.Box { w: .Fixed(side), h: .Fixed(side), gap: 6.0, align: .Center, justify: .Center, style: tile }) { mut v =>
-            if d.from is .Some(key) { return draw_face(s, mut v, key, side) }
-            draw_glyph(s, mut v, d.plugin)
-            let small = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 12.0 }, text_align: .Some(.Center) })
-            v.text("name", if blooddeck.catalog.find(d.plugin) is .Some(e) { e.title.clone() } else { d.plugin.clone() }, small)
-        }
+/// Whether the panel is about that key.
+fn is_chosen(s: blooddeck.state.State, key: u64) -> bool {
+    if s.chosen != .Some(key) { return false }
+    match s.panel {
+        .Library => true
+        .EditKey | .PickIcon => s.editor.profile == s.profile_name()
+        _ => false
     }
 }
 
-fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, at: Layout, room: ui.Size) {
+fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, at: Layout) {
     let side = at.key
     let target = false
     let lifted = false
@@ -214,285 +360,529 @@ fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, at: Layout,
         target = d.over == .Some(key) && d.from != .Some(key)
         lifted = d.from == .Some(key)
     }
-    let chosen = (s.panel == .EditKey || s.panel == .PickIcon) && s.editor.key == key && s.editor.profile == s.config.profiles[s.profile].name
-    let tile = v.style(ui.Style {
-        opacity: if lifted { 0.35 } else { 1.0 }
-        radius: side * 0.14, pad: ui.Insets.all(if s.is_whole(key) { 0.0 } else { side * 0.045 }), clip_children: true
-        bg: .Some(blooddeck.render.face(s.look(key), s.color_on(key)))
-        border_w: if target { 3.0 } else if chosen { 2.0 } else { 1.0 }
-        border: .Some(if target { ui.Color.srgb(220, 38, 38, 1.0) } else if chosen { blooddeck.render.ink() } else { desk() })
-        hover_border: .Some(if chosen { blooddeck.render.ink() } else { quiet() })
+    let ring = v.style(ui.Style {
+        radius: side * ROUND + at.ring, pad: ui.Insets.all(at.ring), border_w: at.ring / 2.0
+        border: .Some(if target || is_chosen(s, key) { white() } else { plate() })
     })
-    v.col("key$key", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: tile }) { mut v =>
-        v.on_click(.Select { key })
-        v.on_drag { ev => .Some(.Drag { from: .Some(key), plugin: "", moment: ev, over: key_at(s.model, at, room, ev.x, ev.y) }) }
-        v.describe_click_label("Key $key ${s.labels[key]}")
-        draw_face(s, mut v, key, side)
+    let empty = s.look(key) == .Empty && s.color_on(key).is_empty()
+    let back = v.style(ui.Style {
+        opacity: if lifted { 0.35 } else { 1.0 }
+        radius: side * ROUND, clip_children: true
+        bg: .Some(blooddeck.render.face(s.look(key), s.color_on(key)))
+    })
+    v.col("cell$key", ui.Box { w: .Hug, style: ring }) { mut v =>
+        v.col("key$key", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, style: back }) { mut v =>
+            v.on_click(.Select { key })
+            v.on_drag { ev => .Some(.Drag { from: .Some(key), item: "", moment: ev, over: key_at(s.model, at, ev.x, ev.y) }) }
+            v.describe_click_label("Row ${key / s.model.columns + 1}, key ${key % s.model.columns + 1} ${s.labels[key]}")
+            if empty { draw_own(s, mut v, "@empty", side, side) } else { draw_face(s, mut v, key, side) }
+        }
     }
 }
 
-/// The icon and label on a key.
+/// The icon and label on a key, placed as `render` does on the deck.
 fn draw_face(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, side: f32) {
     let label = s.labels[key].clone()
     let picture: Option<ui.ImageId> = if s.icon_on(key) is .Some(i) { s.icons[i].uploaded } else { .None }
     let shown = false
-    if s.is_whole(key) && picture is .Some(id) && id.raw != 0 {
-        v.image("icon", ui.Size.new(side, side), id)
-        return
-    }
     if picture is .Some(id) && id.raw != 0 {
-        let size = side * if label.is_empty() { 0.82 } else { 0.59 }
+        // Its picture has the key's colour in it, which would hide that the key is down.
+        if s.is_whole(key) { return v.image_styled("icon", ui.Size.new(side, side), id, v.style(ui.Style { opacity: if s.held[key] { 0.6 } else { 1.0 } })) }
+        let size = side * if label.is_empty() { 0.82 } else { 0.486 }
+        v.rect("above", ui.Box { h: .Fixed(if label.is_empty() { (side - size) / 2.0 } else { side * 0.12 }) })
         v.image("icon", ui.Size.new(size, size), id)
         shown = true
     }
-    if !label.is_empty() {
-        let size = side * if shown { 0.15 } else { 0.18 }
-        let text = v.style(ui.Style { color: .Some(blooddeck.render.ink_on(s.color_on(key))), font: ui.Font { size_pt: size }, text_align: .Some(.Center) })
-        v.text("label", label, text)
+    if label.is_empty() { return }
+    let size = side * if shown { 0.19 } else { 0.21 }
+    let fits = fitting(mut v, label, blooddeck.fonts.KEY, size, side * 0.89)
+    let top = if shown { side * 0.04 } else { (side - size * 1.3) / 2.0 }
+    v.rect("over", ui.Box { h: .Fixed(top + (size - fits) * 0.65) })
+    write(mut v, "label", label, blooddeck.fonts.KEY, fits, blooddeck.render.ink_on(s.color_on(key)))
+}
+
+/// What is being dragged, under the pointer.
+fn draw_drag(s: blooddeck.state.State, d: blooddeck.state.Drag, mut v: ui.View<Msg>, side: f32) {
+    let place = v.style(ui.Style { pad: ui.Insets { left: std.num.max(d.x - side / 2.0, 0.0), top: std.num.max(d.y - side / 2.0, 0.0) }, opacity: 0.9 })
+    v.col("drag", ui.Box { style: place }) { mut v =>
+        let color = if d.from is .Some(key) { s.color_on(key) } else { "" }
+        let back = v.style(ui.Style { radius: side * ROUND, clip_children: true, bg: .Some(blooddeck.render.face(.Idle, color)), border_w: 3.0, border: .Some(white()) })
+        v.col("tile", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, style: back }) { mut v =>
+            if d.from is .Some(key) { return draw_face(s, mut v, key, side) }
+            let .Some(item) = blooddeck.catalog.item(s.config, d.item) else { return }
+            v.rect("above", ui.Box { h: .Fixed(side * 0.16) })
+            draw_own(s, mut v, item.icon, side * 0.44, side * 0.44)
+            v.rect("over", ui.Box { h: .Fixed(side * 0.04) })
+            let size = fitting(mut v, item.title, blooddeck.fonts.KEY, side * 0.17, side * 0.86)
+            write(mut v, "name", item.title, blooddeck.fonts.KEY, size, white())
+        }
     }
 }
 
-/// The sheet's heading, with a way back to the plugin list.
-fn draw_heading(title: str, back: bool, mut v: ui.View<Msg>) {
-    v.row("heading", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: EDGE, top: EDGE, right: EDGE, bottom: 12.0, specified: true } }) { mut v =>
-        let large = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 17.0, face: ui.FACE_MEDIUM } })
-        v.text_box("title", title, .Fill, .Hug, large)
-        if back { ui.kit.button(mut v, "close", "Close", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .CloseForm) }
+/// The profiles as little decks, as many as fit around the one that is showing.
+fn draw_strip(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
+    let card = card_size(s.model)
+    let count = s.config.profiles.len()
+    let wide = at.room.w - at.side - EDGE * 2.0 + CARD_GAP
+    let step = card.w + CARD_GAP
+    let all = step * (count + 1).to_f32() <= wide
+    let most = if all { count } else { std.num.max(std.f32.floor((wide - (TALL + CARD_GAP) * 2.0) / step), 2.0).to_u64() - 1 }
+    let first = std.num.min(if s.profile > most / 2 { s.profile - most / 2 } else { 0 }, count - most)
+    v.row("strip", ui.Box { h: .Fixed(card.h), gap: CARD_GAP, align: .Center, justify: .Center }) { mut v =>
+        if !all { draw_turn(s, mut v, "previous", "Previous profile", "@left", -1) }
+        for i in first..first + most {
+            draw_card(s, mut v, i, card)
+        }
+        if !all { draw_turn(s, mut v, "next", "Next profile", "@right", 1) }
+        let hover = v.style(ui.Style { radius: 12.0, hover_bg: .Some(sheet()) })
+        v.stack("new", ui.Box { w: .Fixed(card.w), h: .Fixed(card.h), style: hover }) { mut v =>
+            v.on_click(.NewProfile)
+            v.describe_click_label("New profile")
+            draw_own(s, mut v, "@new", card.w, card.h)
+            v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => write(mut v, "name", "New profile", blooddeck.fonts.STRONG, 16.0, soft()) }
+        }
     }
 }
 
-/// The part of the sheet that scrolls when the window is short.
-fn body() -> ui.Box {
-    ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets { left: EDGE, top: 0.0, right: EDGE, bottom: EDGE, specified: true } }
-}
-
-fn draw_caption(mut v: ui.View<Msg>, key: str, text: str) {
-    let small = v.style(ui.Style { color: .Some(quiet()), font: ui.Font { size_pt: 13.0 } })
-    v.text(key, text, small)
-}
-
-fn draw_plugins(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout, room: ui.Size) {
-    draw_heading("Plugins", false, mut v)
-    v.scroll("form", body()) { mut v =>
-        draw_caption(mut v, "tip", "Click a key to change it, or drag it.")
-        draw_error(s.plugin_error, mut v)
-        draw_list(s, mut v, false, at, room)
+fn draw_turn(s: blooddeck.state.State, mut v: ui.View<Msg>, key: str, label: str, symbol: str, by: i64) {
+    let style = v.style(ui.Style { radius: 8.0, hover_bg: .Some(lit()) })
+    v.col(key, ui.Box { w: .Fixed(TALL), h: .Fixed(TALL), align: .Center, justify: .Center, style }) { mut v =>
+        v.on_click(.Turn { by })
+        v.describe_click_label(label)
+        draw_own(s, mut v, symbol, 18.0, 18.0)
     }
 }
 
-/// A bundled plugin's icon, or as much space if it has none.
-fn draw_glyph(s: blooddeck.state.State, mut v: ui.View<Msg>, name: str) {
-    if s.list_icon(name) is .Some(id) { return v.image("glyph", ui.Size.new(GLYPH, GLYPH), id) }
-    v.rect("glyph", ui.Box { w: .Fixed(GLYPH), h: .Fixed(GLYPH) })
-}
-
-/// A text field. Like the kit's, but without a text colour, which would also colour the hint.
-fn well(mut v: ui.View<Msg>, key: str) -> ui.StyleId {
-    v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, focus_for: v.scope_id().child(key)
-        bg: .Some(ui.Theme.dark().bg), border_w: 1.0, border: .Some(rule())
+fn draw_card(s: blooddeck.state.State, mut v: ui.View<Msg>, index: u64, card: ui.Size) {
+    let p = s.config.profiles[index]
+    let now = index == s.profile
+    let deck = mini(s.model)
+    let style = v.style(ui.Style {
+        radius: 12.0, bg: .Some(sheet()), hover_bg: .Some(tile()), border_w: 2.0, border: .Some(if now { white() } else { sheet() })
+        pad: ui.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 8.0 }
     })
-}
-
-fn draw_search(s: blooddeck.state.State, mut v: ui.View<Msg>, hint: str) {
-    let style = well(mut v, "search")
-    v.text_field("search", hint, s.search, .{ style }, |move change| .Search { change: move change })
-}
-
-/// The search field and the plugins it finds: to give to the edited key, or to install and remove.
-fn draw_list(s: blooddeck.state.State, mut v: ui.View<Msg>, for_key: bool, at: Layout, room: ui.Size) {
-    draw_search(s, mut v, "Search plugins")
-    let title = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0, face: ui.FACE_MEDIUM } })
-    let line = v.style(ui.Style { bg: .Some(rule()) })
-    let found = blooddeck.catalog.search(s.config, s.search.value.trim())
-    if found.is_empty() { draw_caption(mut v, "nothing", "No plugin matches. Try another word.") }
-    for i in 0..found.len() {
-        let p = found[i]
-        if i > 0 { v.rect("line$i", ui.Box { h: .Fixed(1.0), style: line }) }
-        v.row("plugin-${p.name}", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 5.0) }) { mut v =>
-            let name = p.name.clone()
-            v.on_drag { ev => .Some(.Drag { from: .None, plugin: name, moment: ev, over: key_at(s.model, at, room, ev.x, ev.y) }) }
-            draw_glyph(s, mut v, if p.own { "" } else { p.name })
-            v.col("about", ui.Box { gap: 1.0 }) { mut v =>
-                v.text("title", p.title, title)
-                draw_caption(mut v, "text", p.about)
-            }
-            if for_key { ui.kit.button(mut v, "use", "Use", ui.kit.ButtonStyle { size: .Sm }, .Dark, .UsePlugin { name: p.name.clone() }) } else if !p.installed {
-                ui.kit.button(mut v, "install", "Install", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Install { name: p.name.clone() })
-            } else if !p.own {
-                ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .Remove { name: p.name.clone() })
-            }
-        }
-    }
-}
-
-fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout, room: ui.Size) {
-    let width = at.side - 1.0 - EDGE * 2.0
-    let e = s.editor
-    draw_heading("Key ${e.key} on ${e.profile}", true, mut v)
-    let choosing = e.kind == 0 || (e.kind == 4 && e.value.value.is_empty())
-    v.scroll("form", body()) { mut v =>
-        draw_field(mut v, "label", "Label", e.label, .Label)
-        draw_caption(mut v, "icon-caption", "Icon")
-        v.row("icon-row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.col("cell", ui.Box {}) { mut v => draw_input(mut v, "icon", "None", e.icon, .Icon) }
-            ui.kit.button(mut v, "browse", "Browse", ui.kit.ButtonStyle {}, .Dark, .Browse)
-        }
-        draw_colors(e, mut v)
-        draw_caption(mut v, "action", "Action")
-        ui.kit.segments(mut v, "kind", blooddeck.editor.KINDS, e.kind, width, .Dark, |i| .Kind { index: i })
-        if choosing { draw_list(s, mut v, true, at, room) } else if e.kind == 4 {
-            draw_chosen(s, mut v, width)
-        } else if e.kind != 0 { draw_field(mut v, "value", e.hint(), e.value, .Value) }
-    }
-    let line = v.style(ui.Style { bg: .Some(rule()) })
-    v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
-    v.col("actions", ui.Box { gap: 10.0, pad: ui.Insets.xy(EDGE, 14.0) }) { mut v =>
-        draw_error(e.error, mut v)
-        if s.moving { draw_caption(mut v, "move-tip", "Click the key to trade places with.") }
-        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-            ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Save)
-            ui.kit.button(mut v, "try", "Try", ui.kit.ButtonStyle {}, .Dark, .Try)
-            ui.kit.button(mut v, "move", if s.moving { "Don't move" } else { "Move" }, ui.kit.ButtonStyle {}, .Dark, .Move)
-            ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .Clear)
-        }
-    }
-}
-
-/// Colours to click, and a field for any other.
-fn draw_colors(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
-    draw_caption(mut v, "color-caption", "Background colour")
-    v.row("colors", ui.Box { gap: 5.0, align: .Center }) { mut v =>
-        let now = std.text.lower(e.color.value.trim())
-        for i in 0..blooddeck.colors.PALETTE.len() {
-            let color = blooddeck.colors.PALETTE[i]
-            let look = v.style(ui.Style {
-                bg: .Some(blooddeck.render.face(.Idle, color)), radius: 5.0
-                border_w: if now == color { 2.0 } else { 1.0 }
-                border: .Some(if now == color { blooddeck.render.ink() } else { rule() })
-                hover_border: .Some(blooddeck.render.ink())
-            })
-            v.col("color$i", ui.Box { w: .Fixed(SWATCH), h: .Fixed(SWATCH), style: look }) { mut v =>
-                v.on_click(.Color { value: color.clone() })
-                v.describe_click_label(if color.is_empty() { "Usual colour" } else { color })
-            }
-        }
-        v.col("cell", ui.Box {}) { mut v => draw_input(mut v, "color", "#rrggbb", e.color, .Color) }
-    }
-}
-
-/// Icons to pick for the edited key.
-fn draw_browser(s: blooddeck.state.State, mut v: ui.View<Msg>) {
-    draw_heading("Icon for key ${s.editor.key}", true, mut v)
-    let space = body()
-    // Room for the search field's focus ring.
-    space.pad.top = 4.0
-    v.scroll("form", space) { mut v =>
-        draw_search(s, mut v, "Search icons and apps")
-        let found = blooddeck.browse.found(s.choices, s.search.value.trim())
-        if found.is_empty() { draw_caption(mut v, "nothing", "No icon matches. Try another word.") }
-        for group in [blooddeck.browse.Group.Pictures, .Own, .Apps] {
-            let some = [i for i in found if s.choices[i].group == group]
-            if some.is_empty() { continue }
-            let name = match group {
-                .Pictures => "Your pictures"
-                .Own => "Icons"
-                .Apps => "Apps"
-            }
-            draw_caption(mut v, "group-$name", name)
-            for row in 0..(some.len() + BROWSE_COLUMNS - 1) / BROWSE_COLUMNS {
-                v.row("$name$row", ui.Box { gap: 4.0 }) { mut v =>
-                    for at in row * BROWSE_COLUMNS..(row + 1) * BROWSE_COLUMNS {
-                        if at < some.len() { draw_choice(s.choices[some[at]], mut v, at) } else { v.col("tile$at", ui.Box {}) { mut _ => } }
+    v.col("profile$index", ui.Box { w: .Fixed(card.w), h: .Fixed(card.h), gap: 6.0, align: .Center, style }) { mut v =>
+        v.on_click(.ShowProfile { index })
+        v.describe_click_label(if now { "Change the profile ${p.name}" } else { "Show the profile ${p.name}" })
+        let black = v.style(ui.Style { bg: .Some(plate()), radius: 6.0 })
+        v.col("mini", ui.Box { w: .Fixed(deck.w), h: .Fixed(deck.h), gap: 3.0, pad: ui.Insets.all(5.0), style: black }) { mut v =>
+            for row in 0..s.model.rows {
+                v.row("row$row", ui.Box { gap: 3.0 }) { mut v =>
+                    for col in 0..s.model.columns {
+                        let color = hue(0x1d171f)
+                        for k in p.keys {
+                            if k.key == row * s.model.columns + col { color = if k.color.is_empty() { hue(0x54475a) } else { blooddeck.render.face(.Idle, k.color) } }
+                        }
+                        v.rect("cell$col", ui.Box { w: .Fixed(deck.cell), h: .Fixed(deck.cell), style: v.style(ui.Style { bg: .Some(color), radius: 3.0 }) })
                     }
                 }
             }
         }
-        draw_caption(mut v, "own-tip", "To add pictures, put them in a folder called icons in the config folder, which Settings opens.")
+        let size = std.num.max(fitting(mut v, p.name, blooddeck.fonts.STRONG, 16.0, card.w - 24.0), 11.0)
+        write(mut v, "name", p.name, blooddeck.fonts.STRONG, size, ink())
     }
 }
 
-fn draw_choice(c: blooddeck.browse.Choice, mut v: ui.View<Msg>, at: u64) {
-    let tile = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(2.0, 7.0), border_w: 1.0, border: .Some(sheet()), hover_border: .Some(quiet()), clip_children: true })
-    let small = v.style(ui.Style { color: .Some(quiet()), font: ui.Font { size_pt: 11.0 }, text_align: .Some(.Center) })
-    v.col("tile$at", ui.Box { h: .Fixed(78.0), gap: 4.0, align: .Center, style: tile }) { mut v =>
-        v.on_click(.PickIcon { icon: c.icon.clone() })
-        v.describe_click_label(c.title)
-        let size = ui.Size.new(BROWSE_ICON, BROWSE_ICON)
-        if c.picture is .Some(id) && id.raw != 0 { v.image("picture", size, id) } else { v.rect("picture", ui.Box { w: .Fixed(BROWSE_ICON), h: .Fixed(BROWSE_ICON) }) }
-        v.text("title", short(c.title), small)
+/// The top of the panel, which doesn't scroll.
+fn head() -> ui.Box { ui.Box { gap: 14.0, pad: ui.Insets { left: PAD, top: PAD, right: PAD, bottom: 14.0 } } }
+
+/// The part of the panel that scrolls. Its top has room for the ring around a field.
+fn body() -> ui.Box { ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets { left: PAD, top: 4.0, right: PAD, bottom: PAD } } }
+
+/// The key of the part that scrolls. A different one starts at its top.
+fn form_key(s: blooddeck.state.State) -> str {
+    match s.panel {
+        .Library => if s.adding { "form-adding" } else { "form" }
+        .EditKey => "form-${s.editor.profile}-${s.editor.key}-${s.editor.plugin}"
+        .PickIcon => "form-icons"
+        .EditProfile => "form-profile"
+        .Settings => "form-settings"
     }
 }
 
-/// A title cut to fit under an icon.
-fn short(title: str) -> str {
-    if title.len() <= 10 { return title.clone() }
-    // A break in the name could start a second line.
-    "${title[0..title.floor_char_boundary(8)].trim()}…".replace(" ", " ")
+/// Things in the panel that belong together.
+fn group() -> ui.Box { ui.Box { gap: 8.0 } }
+
+fn draw_title(mut v: ui.View<Msg>, text: str) {
+    let style = v.style(ui.Style { color: .Some(ink()), font: ui.Font { size_pt: 22.0, face: blooddeck.fonts.BOLD } })
+    v.text_box("title", text, .Fill, .Hug, style)
 }
 
-/// The plugin the edited key belongs to, and what can be set up about it.
-fn draw_chosen(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
+fn draw_caption(mut v: ui.View<Msg>, key: str, text: str) { write(mut v, key, text, blooddeck.fonts.STRONG, 16.0, soft()) }
+
+fn draw_tip(mut v: ui.View<Msg>, key: str, text: str) { write(mut v, key, text, blooddeck.fonts.REGULAR, 15.0, quiet()) }
+
+fn draw_error(error: str, mut v: ui.View<Msg>) {
+    if !error.is_empty() { write(mut v, "error", error, blooddeck.fonts.MEDIUM, 15.0, alarm()) }
+}
+
+/// How a text field looks. It has no text colour, which would also colour the hint.
+fn field_style(mut v: ui.View<Msg>, key: str) -> ui.StyleId {
+    v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 6.0), radius: 8.0, focus_for: v.scope_id().child(key)
+        bg: .Some(well()), border_w: 1.0, border: .Some(rule()), font: ui.Font { size_pt: 16.0, face: blooddeck.fonts.REGULAR }
+    })
+}
+
+fn draw_search(s: blooddeck.state.State, mut v: ui.View<Msg>, hint: str) {
+    let style = field_style(mut v, "search")
+    v.text_field("search", hint, s.search, .{ h: .Fixed(TALL), style }, |move change| .Search { change: move change })
+}
+
+fn draw_input(mut v: ui.View<Msg>, key: str, hint: str, f: ui.TextField, field: blooddeck.editor.Field) {
+    let style = field_style(mut v, key)
+    v.text_field(key, hint, f, .{ h: .Fixed(TALL), style }, |move change| .Edit { field, change: move change })
+    v.on_key(.Enter, ui.Mods {}, .SaveNow)
+}
+
+/// Everything that can go on a key.
+fn draw_library(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
+    let wide = (at.side - PAD * 2.0 - TILE_GAP) / 2.0
+    v.col("head", head()) { mut v =>
+        let title = "Library"
+        let hint = "Drag anything onto a key, or click a key to change it."
+        if s.chosen is .Some(key) {
+            title = if s.is_free(key) { "Fill this key" } else { "Change this key" }
+            hint = "Row ${key / s.model.columns + 1}, key ${key % s.model.columns + 1}. Choose what goes here."
+        }
+        v.col("about", ui.Box { gap: 4.0 }) { mut v =>
+            draw_title(mut v, title)
+            write(mut v, "hint", hint, blooddeck.fonts.REGULAR, 16.0, quiet())
+        }
+        draw_search(s, mut v, "Search the library")
+        draw_error(s.library_error, mut v)
+    }
+    let query = s.search.value.trim()
+    let found = [i.clone() for i in blooddeck.catalog.items(s.config) if i.matches(query)]
+    let any = false
+    v.scroll(form_key(s), body()) { mut v =>
+        // The list starts where it can be seen.
+        if s.adding { draw_plugins(s, mut v, found) }
+        for g in 0..blooddeck.catalog.GROUPS.len() {
+            let some = [i.clone() for i in found if i.group == g && i.installed]
+            if some.is_empty() { continue }
+            any = true
+            v.col("group$g", group()) { mut v =>
+                draw_caption(mut v, "caption", blooddeck.catalog.GROUPS[g])
+                for row in 0..(some.len() + 1) / 2 {
+                    v.row("row$row", ui.Box { gap: TILE_GAP }) { mut v =>
+                        draw_item(s, mut v, some[row * 2], at, wide)
+                        if row * 2 + 1 < some.len() { draw_item(s, mut v, some[row * 2 + 1], at, wide) }
+                    }
+                }
+            }
+        }
+        if !any { draw_tip(mut v, "nothing", "Nothing here matches that. Try a shorter word, or look in the plugins you can add.") }
+        if !s.adding { draw_plugins(s, mut v, found) }
+    }
+}
+
+/// The way to the plugins that can be added, and those.
+fn draw_plugins(s: blooddeck.state.State, mut v: ui.View<Msg>, found: Vec<blooddeck.catalog.Item>) {
+    button(mut v, "more", if s.adding { "Hide plugins" } else { "Add more plugins" }, .Outlined, .Fill, TALL, .MorePlugins)
+    // A search looks in all of them.
+    let missing = [i.clone() for i in found if i.extra && !i.installed]
+    let listed: Vec<blooddeck.catalog.Item> = if s.adding { [i.clone() for i in found if i.extra] } else if s.search.value.trim().is_empty() { [] } else { missing.clone() }
+    for i in listed {
+        v.row("plugin-${i.plugin}", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.col("about", ui.Box { gap: 2.0 }) { mut v =>
+                write(mut v, "name", i.title, blooddeck.fonts.STRONG, 16.0, ink())
+                draw_tip(mut v, "text", if blooddeck.catalog.find(i.plugin) is .Some(e) { e.about.clone() } else { "" })
+            }
+            if i.installed { button(mut v, "remove", "Remove", .Outlined, .Fixed(92.0), 40.0, .Remove { name: i.plugin.clone() }) } else {
+                button(mut v, "install", "Install", .Outlined, .Fixed(92.0), 40.0, .Install { name: i.plugin.clone() })
+            }
+        }
+    }
+}
+
+fn draw_item(s: blooddeck.state.State, mut v: ui.View<Msg>, i: blooddeck.catalog.Item, at: Layout, wide: f32) {
+    let style = v.style(ui.Style { radius: 8.0, bg: .Some(tile()), hover_bg: .Some(lit()), pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("item-${i.id}", ui.Box { w: .Fixed(wide), h: .Fixed(46.0), gap: 8.0, align: .Center, style }) { mut v =>
+        let id = i.id.clone()
+        v.on_click(.Take { id: i.id.clone() })
+        v.on_drag { ev => .Some(.Drag { from: .None, item: id, moment: ev, over: key_at(s.model, at, ev.x, ev.y) }) }
+        v.describe_click_label(i.title)
+        draw_own(s, mut v, i.icon, 22.0, 22.0)
+        let size = fitting(mut v, i.title, blooddeck.fonts.MEDIUM, 16.0, wide - 55.0)
+        write(mut v, "name", i.title, blooddeck.fonts.MEDIUM, size, ink())
+    }
+}
+
+/// The form for the key that is chosen.
+fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     let e = s.editor
-    let entry = blooddeck.catalog.meant(s.config, e.value.value)
-    let name = if entry is .Some(found) { found.title.clone() } else { e.value.value.clone() }
-    v.row("chosen", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 5.0) }) { mut v =>
-        let title = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0, face: ui.FACE_MEDIUM } })
-        if entry is .Some(found) { draw_glyph(s, mut v, found.name) }
-        v.text_box("title", name, .Fill, .Hug, title)
-        ui.kit.button(mut v, "other", "Change", ui.kit.ButtonStyle { size: .Sm }, .Dark, .OtherPlugin)
+    v.col("head", head()) { mut v =>
+        v.row("heading", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.col("about", ui.Box { gap: 2.0 }) { mut v =>
+                draw_title(mut v, e.title)
+                let place = "Row ${e.key / s.model.columns + 1}, key ${e.key % s.model.columns + 1}"
+                draw_tip(mut v, "place", if e.profile == s.profile_name() { place } else { "$place on ${e.profile}" })
+            }
+            button(mut v, "change", "Change", .Outlined, .Hug, 40.0, .Change)
+        }
+        // A click on a step further down selects it here, so this has to stay in sight.
+        for i in 0..e.options.len() {
+            if e.options[i].setting.words { draw_input(mut v, "option$i", "Steps, such as ctrl+c, enter", e.options[i].number, .Option { index: i }) }
+        }
     }
-    if entry is .Some(found) {
-        if found.name == "monitor" && s.locked { draw_access(s, mut v) }
+    let looks = e.looks()
+    v.scroll(form_key(s), body()) { mut v =>
+        if e.plugin == "monitor" && s.locked { draw_access(s, mut v) }
+        if e.wants_app() && e.saved_app.is_empty() { draw_app(e, mut v) }
+        // What it is about comes before how it looks.
+        for i in 0..e.options.len() {
+            if leads(e, i) { draw_option(s, mut v, i, width) }
+        }
+        if looks is .Some(option) { draw_looks(s, mut v, option, width) }
+        if e.has_icon() { draw_icons(s, mut v, width) }
+        if e.has_label {
+            v.col("name", group()) { mut v =>
+                draw_caption(mut v, "caption", "Label")
+                draw_input(mut v, "label", e.usual_label, e.label, .Label)
+            }
+        }
+        draw_colors(e, mut v)
+        if e.presses { draw_press(s, mut v, width) }
+        for i in 0..e.options.len() {
+            if !leads(e, i) && looks != .Some(i) { draw_option(s, mut v, i, width) }
+        }
+        if e.wants_app() && !e.saved_app.is_empty() { draw_app(e, mut v) }
+        if e.options.is_empty() && !e.plugin.is_empty() && blooddeck.catalog.meant(s.config, e.plugin).is_none() {
+            draw_caption(mut v, "settings-caption", "Settings, such as {\"step\": 5}")
+            draw_input(mut v, "settings", "", e.settings, .Settings)
+        }
     }
-    for i in 0..e.options.len() {
-        let o = e.options[i]
-        if !e.matters(i) { continue }
+    v.col("actions", ui.Box { gap: 10.0, pad: ui.Insets { left: PAD, top: 14.0, right: PAD, bottom: 20.0 } }) { mut v =>
+        draw_error(e.error, mut v)
+        v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
+            button(mut v, "done", "Done", .Solid, .Hug, TALL, .Done)
+            button(mut v, "clear", "Clear key", .Bare, .Hug, TALL, .Clear)
+        }
+    }
+}
+
+/// Whether an option comes before the looks: it is declared before them, or it is a macro's steps.
+fn leads(e: blooddeck.editor.Editor, option: u64) -> bool {
+    if e.options[option].setting.words { return true }
+    for i in option + 1..e.options.len() {
+        if e.options[i].setting.drawn { return true }
+    }
+    false
+}
+
+/// Rows of things that are all as wide.
+fn draw_rows(mut v: ui.View<Msg>, count: u64, across: u64, gap: f32, one: |mut ui.View<Msg>, u64| -> ()) {
+    for row in 0..(count + across - 1) / across {
+        v.row("row$row", ui.Box { gap }) { mut v =>
+            for i in row * across..(row + 1) * across {
+                if i < count { one(mut v, i) } else { v.col("none$i", ui.Box {}) { mut _ => } }
+            }
+        }
+    }
+}
+
+/// The looks to pick from, as the key would have them now.
+fn draw_looks(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width: f32) {
+    let o = s.editor.options[option]
+    let side = std.num.min(LOOK, (width - 24.0) / 3.0 - 10.0)
+    let back = blooddeck.render.face(.Idle, s.editor.color)
+    v.col("looks", ui.Box { gap: 10.0 }) { mut v =>
+        draw_rows(mut v, o.setting.picks.len(), 3, 12.0) { mut v, i =>
+            let chosen = i == o.pick
+            v.col("look$i", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                v.on_click(.Choice { option, index: i })
+                v.describe_click_label("Look: ${o.setting.picks[i].title}")
+                let ring = v.style(ui.Style { radius: 17.0, border_w: 3.0, border: .Some(if chosen { white() } else { sheet() }), pad: ui.Insets.all(5.0) })
+                v.col("ring", ui.Box { w: .Hug, style: ring }) { mut v =>
+                    let face = v.style(ui.Style { radius: 12.0, clip_children: true, bg: .Some(back) })
+                    v.col("face", ui.Box { w: .Fixed(side), h: .Fixed(side), style: face }) { mut v =>
+                        if i < s.looks.len() && s.looks[i].picture is .Some(id) && id.raw != 0 { v.image("picture", ui.Size.new(side, side), id) }
+                    }
+                }
+                write(mut v, "name", o.setting.picks[i].title, blooddeck.fonts.STRONG, 14.0, if chosen { ink() } else { soft() })
+            }
+        }
+    }
+}
+
+/// A few icons, and the way to all others.
+fn draw_icons(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
+    let e = s.editor
+    let now = if e.icon.is_empty() { "${blooddeck.glyphs.PREFIX}${e.usual_icon}" } else { e.icon.clone() }
+    let icons: Vec<str> = ["${blooddeck.glyphs.PREFIX}$i" for i in ICONS]
+    if !icons.contains(now) { icons[icons.len() - 1] = now.clone() }
+    let side = std.num.min(46.0, std.f32.floor((width - 40.0) / 6.0))
+    v.col("icons", group()) { mut v =>
+        draw_caption(mut v, "caption", "Icon")
+        draw_rows(mut v, icons.len(), 6, 8.0) { mut v, i =>
+            let icon = icons[i].clone()
+            let chosen = icon == now
+            let style = v.style(ui.Style { radius: 8.0, bg: .Some(tile()), hover_bg: .Some(lit()), border_w: if chosen { 3.0 } else { 0.0 }, border: .Some(white()) })
+            v.col("icon$i", ui.Box { h: .Fixed(side), align: .Center, justify: .Center, style }) { mut v =>
+                // The usual one stays the plugin's to change.
+                v.on_click(.PickIcon { icon: if icon == "${blooddeck.glyphs.PREFIX}${e.usual_icon}" && !e.plugin.is_empty() { "" } else { icon.clone() } })
+                v.describe_click_label("Icon ${icon.replace(blooddeck.glyphs.PREFIX, "")}")
+                if blooddeck.glyphs.find(icon).is_some() { return draw_own(s, mut v, icon.replace(blooddeck.glyphs.PREFIX, ""), 24.0, 24.0) }
+                for loaded in s.icons {
+                    if loaded.name == icon && loaded.uploaded is .Some(id) && id.raw != 0 { return v.image("picture", ui.Size.new(28.0, 28.0), id) }
+                }
+            }
+        }
+        button(mut v, "browse", "More icons", .Outlined, .Fill, 40.0, .Browse)
+    }
+}
+
+fn draw_colors(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
+    let now = blooddeck.colors.swatch(e.color)
+    v.col("colors", group()) { mut v =>
+        draw_caption(mut v, "caption", "Key colour")
+        v.row("swatches", ui.Box { gap: 8.0 }) { mut v =>
+            for i in 0..blooddeck.colors.PALETTE.len() {
+                let (color, name) = blooddeck.colors.PALETTE[i]
+                let chosen = now == .Some(i)
+                let style = v.style(ui.Style {
+                    bg: .Some(blooddeck.render.face(.Idle, color)), radius: 8.0
+                    border_w: if chosen { 3.0 } else { 1.0 }, border: .Some(if chosen { white() } else { rule() }), hover_border: .Some(white())
+                })
+                v.col("color$i", ui.Box { h: .Fixed(TALL), style }) { mut v =>
+                    v.on_click(.Color { value: color.clone() })
+                    v.describe_click_label(name)
+                }
+            }
+        }
+    }
+}
+
+/// A button that shows what is picked and opens the list of what else there is.
+fn draw_select(s: blooddeck.state.State, mut v: ui.View<Msg>, list: str, label: str, widest: f32) {
+    let open = s.open_list == list
+    let style = v.style(ui.Style { radius: 8.0, bg: .Some(well()), border_w: 1.0, border: .Some(if open { white() } else { rule() }), hover_border: .Some(white()), pad: ui.Insets { left: 12.0, right: 10.0 } })
+    v.row(list, ui.Box { h: .Fixed(TALL), gap: 6.0, align: .Center, style }) { mut v =>
+        v.on_click(.Toggle { list: list.clone() })
+        v.describe_click_label(label)
+        let size = std.num.max(fitting(mut v, label, blooddeck.fonts.REGULAR, 16.0, widest - 42.0), 12.0)
+        let words = v.style(ui.Style { color: .Some(ink()), font: ui.Font { size_pt: size, face: blooddeck.fonts.REGULAR } })
+        v.text_box("label", label, .Fill, .Hug, words)
+        draw_own(s, mut v, if open { "@up" } else { "@down" }, 16.0, 16.0)
+    }
+}
+
+/// What an open list offers.
+fn draw_list(mut v: ui.View<Msg>, key: str, titles: Vec<str>, now: Option<u64>, pick: |u64| -> Msg) {
+    let style = v.style(ui.Style { radius: 8.0, bg: .Some(well()), border_w: 1.0, border: .Some(outline()), pad: ui.Insets.all(4.0) })
+    v.col(key, ui.Box { style }) { mut v =>
+        for i in 0..titles.len() {
+            let row = v.style(ui.Style { radius: 6.0, hover_bg: .Some(lit()), bg: if now == .Some(i) { .Some(tile()) } else { .None }, pad: ui.Insets.xy(10.0, 7.0) })
+            v.col("pick$i", ui.Box { style: row }) { mut v =>
+                v.on_click(pick(i))
+                v.describe_click_label(titles[i])
+                write(mut v, "title", titles[i], if now == .Some(i) { blooddeck.fonts.STRONG } else { blooddeck.fonts.REGULAR }, 16.0, ink())
+            }
+        }
+    }
+}
+
+/// What pressing the key does.
+fn draw_press(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
+    let e = s.editor
+    let half = (width - 8.0) / 2.0
+    v.col("press", group()) { mut v =>
+        draw_caption(mut v, "caption", "When pressed")
+        // A command needs all the room there is.
+        let long = e.press == blooddeck.editor.COMMAND
+        v.row("line", ui.Box { gap: 8.0 }) { mut v =>
+            draw_select(s, mut v, "does", blooddeck.catalog.PRESSES[e.press], if e.press == blooddeck.editor.NOTHING || long { width } else { half })
+            if e.press == blooddeck.editor.PROFILE { draw_select(s, mut v, "target", if e.target.value.is_empty() { "Profile name" } else { e.target.value }, half) } else if e.press != blooddeck.editor.NOTHING && !long {
+                draw_input(mut v, "target", if e.press == blooddeck.editor.APP { "App name" } else { "Ctrl+Shift+M" }, e.target, .Target)
+            }
+        }
+        if s.open_list == "does" { draw_list(mut v, "presses", [p.clone() for p in blooddeck.catalog.PRESSES], .Some(e.press), |i| .Press { index: i }) }
+        if long { draw_input(mut v, "command", "Command", e.target, .Target) }
+        if e.press == blooddeck.editor.PROFILE && s.open_list == "target" {
+            let names = [p.name.clone() for p in s.config.profiles]
+            let now: Option<u64> = .None
+            for i in 0..names.len() {
+                if names[i] == e.target.value { now = .Some(i) }
+            }
+            draw_list(mut v, "profiles", names, now, |i| .Aim { target: names[i].clone() })
+        }
+        if e.press == blooddeck.editor.APP && e.app().is_none() {
+            let some = blooddeck.browse.apps_like(e.apps, e.target.value.trim(), 5)
+            if some.is_empty() { draw_tip(mut v, "nothing", "No app is called that.") } else { draw_list(mut v, "apps", [e.apps[i].title.clone() for i in some], .None, |i| .Aim { target: e.apps[some[i]].title.clone() }) }
+        }
+    }
+}
+
+/// One thing to set up about a bundled plugin.
+fn draw_option(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width: f32) {
+    let e = s.editor
+    if !e.matters(option) { return }
+    let o = e.options[option]
+    // Fields and the record pad stay where the focus finds them.
+    if o.setting.picks.is_empty() {
         if o.setting.words {
-            draw_field(mut v, "option$i", o.setting.caption, o.number, .Option { index: i })
             draw_pad(s, mut v)
-            draw_steps(s, mut v, i, width)
-            continue
+            return draw_steps(s, mut v, option, width)
         }
-        if o.setting.picks.is_empty() {
-            draw_field(mut v, "option$i", o.setting.caption, o.number, .Option { index: i })
-            continue
-        }
-        if !o.setting.caption.is_empty() { draw_caption(mut v, "option$i-caption", o.setting.caption) }
-        if o.setting.picks.len() <= 3 && o.setting.source.is_empty() && o.setting.picks[0].picture.is_empty() {
-            ui.kit.segments(mut v, "option$i", [p.title.clone() for p in o.setting.picks], o.pick, width, .Dark, |to| .Choice { option: i, index: to })
-        } else { draw_picks(s, mut v, i, e.value.value) }
+        draw_caption(mut v, "option$option-caption", o.setting.caption)
+        return draw_input(mut v, "option$option", "", o.number, .Option { index: option })
     }
-    if e.wants_app() { draw_app(e, mut v) }
-    if entry.is_none() { draw_field(mut v, "settings", "Settings, such as {\"step\": 5}", e.settings, .Settings) }
+    let titles = [p.title.clone() for p in o.setting.picks]
+    v.col("option$option", group()) { mut v =>
+        draw_caption(mut v, "caption", o.setting.caption)
+        if titles.len() <= 3 && o.setting.source.is_empty() { return draw_segments(mut v, titles, o.pick, width, |i| .Choice { option, index: i }) }
+        let list = "list$option"
+        draw_select(s, mut v, list, titles[o.pick], width)
+        if s.open_list == list { draw_list(mut v, "picks", titles, .Some(o.pick), |i| .Choice { option, index: i }) }
+    }
+}
+
+/// Two or three things to pick from, side by side.
+fn draw_segments(mut v: ui.View<Msg>, titles: Vec<str>, now: u64, width: f32, pick: |u64| -> Msg) {
+    let widest = (width - 8.0 * (titles.len() - 1).to_f32()) / titles.len().to_f32() - 16.0
+    // All in one size, so that none looks more important.
+    let size: f32 = 16.0
+    for t in titles {
+        size = std.num.min(size, fitting(mut v, t, blooddeck.fonts.STRONG, 16.0, widest))
+    }
+    v.row("segments", ui.Box { gap: 8.0 }) { mut v =>
+        for i in 0..titles.len() {
+            let chosen = i == now
+            let style = v.style(ui.Style { radius: 8.0, bg: .Some(tile()), hover_bg: .Some(lit()), border_w: if chosen { 3.0 } else { 0.0 }, border: .Some(white()) })
+            v.col("pick$i", ui.Box { h: .Fixed(TALL), align: .Center, justify: .Center, style }) { mut v =>
+                v.on_click(pick(i))
+                v.describe_click_label(titles[i])
+                write(mut v, "title", titles[i], if chosen { blooddeck.fonts.STRONG } else { blooddeck.fonts.MEDIUM }, size, ink())
+            }
+        }
+    }
 }
 
 /// What access to monitors means, before Linux asks for a password.
 fn draw_access(s: blooddeck.state.State, mut v: ui.View<Msg>) {
-    let box = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg), radius: 8.0, border_w: 1.0, border: .Some(rule()), pad: ui.Insets.all(12.0) })
-    let title = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0, face: ui.FACE_MEDIUM } })
-    v.col("access", ui.Box { gap: 8.0, style: box }) { mut v =>
-        v.text("title", "Allow access to your monitor?", title)
-        draw_caption(mut v, "why", "Linux lets only administrators change a monitor's settings. This adds one system rule, so that programs you run can do it too while you are signed in at this computer.")
-        draw_caption(mut v, "what", "It covers all your monitors. To undo it, delete this file and restart:")
-        v.text("file", blooddeck.access.FILE, v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 11.0 } }))
-        draw_caption(mut v, "how", "Linux asks for an administrator's password in its own window and shows the command. blooddeck never sees the password.")
+    let box = v.style(ui.Style { bg: .Some(well()), radius: 12.0, border_w: 1.0, border: .Some(rule()), pad: ui.Insets.all(14.0) })
+    v.col("access", ui.Box { gap: 10.0, style: box }) { mut v =>
+        write(mut v, "title", "Allow access to your monitor?", blooddeck.fonts.BOLD, 17.0, ink())
+        draw_tip(mut v, "why", "Linux lets only administrators change a monitor's settings. This adds one system rule, so that programs you run can do it too while you are signed in at this computer.")
+        draw_tip(mut v, "what", "It covers all your monitors. To undo it, delete this file and restart:")
+        write(mut v, "file", blooddeck.access.FILE, blooddeck.fonts.MEDIUM, 13.0, ink())
+        draw_tip(mut v, "how", "Linux asks for an administrator's password in its own window and shows the command. blooddeck never sees the password.")
         draw_error(s.refused, mut v)
-        if s.asking != 0 { draw_caption(mut v, "asking", "Waiting for the password...") } else { ui.kit.button(mut v, "allow", "Allow access", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .AllowMonitor) }
+        if s.asking != 0 { draw_tip(mut v, "asking", "Waiting for the password...") } else { button(mut v, "allow", "Allow access", .Solid, .Fill, TALL, .AllowMonitor) }
     }
 }
 
 /// Where a macro is recorded. It takes every key and click it gets, so it is only there meanwhile.
 fn draw_pad(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     let on = s.recorder.is_some()
-    ui.kit.button(mut v, "record", if on { "Stop recording" } else { "Record" }, ui.kit.ButtonStyle { kind: if on { .Primary } else { .Secondary }, size: .Sm }, .Dark, .Record)
+    button(mut v, "record", if on { "Stop recording" } else { "Record" }, if on { .Solid } else { .Outlined }, .Fill, TALL, .Record)
     if !on {
-        draw_caption(mut v, "how", "Or write them: ctrl+c, 300ms, \"text\", enter, click, rightclick, scrollup. They are kept as plain text, so leave out passwords.")
+        draw_tip(mut v, "how", "Or write them: ctrl+c, 300ms, \"text\", enter, click, rightclick, scrollup. They are kept as plain text, so leave out passwords.")
         return
     }
-    let red = ui.Color.srgb(220, 38, 38, 1.0)
-    let pad = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg), radius: 8.0, border_w: 2.0, border: .Some(red), pad: ui.Insets.all(12.0) })
-    let small = v.style(ui.Style { color: .Some(quiet()), font: ui.Font { size_pt: 13.0 }, text_align: .Some(.Center) })
+    let pad = v.style(ui.Style { bg: .Some(well()), radius: 12.0, border_w: 2.0, border: .Some(hue(0xd7263d)), pad: ui.Insets.all(12.0) })
+    let small = v.style(ui.Style { color: .Some(quiet()), font: ui.Font { size_pt: 15.0, face: blooddeck.fonts.REGULAR }, text_align: .Some(.Center) })
     v.col("pad", ui.Box { h: .Fixed(110.0), align: .Center, justify: .Center, style: pad }) { mut v =>
         v.text("tip", "Type, click and scroll in here. Nothing outside this box is recorded.", small)
     }
@@ -508,7 +898,7 @@ fn draw_steps(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width:
     if skips { spans.retain { p => !blooddeck.macros.is_wait(steps[p.0..p.1]) } }
     if spans.is_empty() { return }
     let recording = s.recorder.is_some()
-    draw_caption(mut v, "steps-caption", if recording { "Steps so far: ${spans.len()}" } else { if skips { "Steps without waits: ${spans.len()}. Click one to change it." } else { "Steps: ${spans.len()}. Click one to change or delete it above." } })
+    draw_tip(mut v, "steps-caption", if recording { "Steps so far: ${spans.len()}" } else { if skips { "Steps without waits: ${spans.len()}. Click one to change it." } else { "Steps: ${spans.len()}. Click one to change or delete it above." } })
     v.col("steps", ui.Box { gap: 6.0 }) { mut v =>
         let at: u64 = 0
         while at < spans.len() {
@@ -525,17 +915,13 @@ fn draw_steps(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width:
                     let (from, to) = spans[i]
                     let step = steps[from..to].clone()
                     let wrong = (try blooddeck.macros.parse(step, false)).is_err()
-                    let tile = v.style(ui.Style {
-                        radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Theme.dark().bg), border_w: 1.0
-                        border: .Some(if wrong { ui.Color.srgb(220, 38, 38, 1.0) } else { rule() }), hover_border: .Some(quiet())
-                    })
-                    let small = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 12.0 } })
-                    v.col("step$i", ui.Box { w: if step_width(spans[i]) > width { .Fill } else { .Hug }, style: tile }) { mut v =>
+                    let style = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(8.0, 5.0), bg: .Some(tile()), hover_bg: .Some(lit()), border_w: if wrong { 2.0 } else { 0.0 }, border: .Some(alarm()) })
+                    v.col("step$i", ui.Box { w: if step_width(spans[i]) > width { .Fill } else { .Hug }, style }) { mut v =>
                         if !recording {
                             v.on_click(.Step { option, from, to })
                             v.describe_click_label("Step ${i + 1}: $step")
                         }
-                        v.text("text", step, small)
+                        write(mut v, "text", step, blooddeck.fonts.MEDIUM, 14.0, ink())
                     }
                 }
             }
@@ -564,136 +950,119 @@ fn recorded(e: ui.InputEvent) -> ui.Reply<Msg> {
     }
 }
 
-/// Picks in rows, each with its example if it has one.
-fn draw_picks(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, plugin: str) {
-    let o = s.editor.options[option]
-    let longest: u64 = 0
-    for p in o.setting.picks {
-        longest = std.num.max(longest, p.title.len())
-    }
-    let across: u64 = if !o.setting.picks[0].picture.is_empty() { 3 } else if longest > 14 { 2 } else if longest > 10 { 3 } else { 4 }
-    v.col("option$option", ui.Box { gap: 6.0 }) { mut v =>
-        for row in 0..(o.setting.picks.len() + across - 1) / across {
-            v.row("row$row", ui.Box { gap: 6.0 }) { mut v =>
-                for at in row * across..(row + 1) * across {
-                    if at >= o.setting.picks.len() {
-                        v.col("pick$at", ui.Box {}) { mut _ => }
-                        continue
-                    }
-                    let p = o.setting.picks[at]
-                    let chosen = at == o.pick
-                    let tile = v.style(ui.Style {
-                        radius: 6.0, pad: ui.Insets.xy(2.0, 6.0), clip_children: true
-                        bg: .Some(ui.Theme.dark().bg)
-                        border_w: if chosen { 2.0 } else { 1.0 }
-                        border: .Some(if chosen { blooddeck.render.ink() } else { rule() })
-                        hover_border: .Some(if chosen { blooddeck.render.ink() } else { quiet() })
-                    })
-                    let small = v.style(ui.Style { color: .Some(if chosen { blooddeck.render.ink() } else { quiet() }), font: ui.Font { size_pt: 12.0 }, text_align: .Some(.Center) })
-                    v.col("pick$at", ui.Box { gap: 4.0, align: .Center, style: tile }) { mut v =>
-                        v.on_click(.Choice { option, index: at })
-                        v.describe_click_label("${o.setting.caption}: ${p.title}")
-                        if !p.picture.is_empty() {
-                            let size = ui.Size.new(EXAMPLE, EXAMPLE)
-                            if s.list_icon(blooddeck.state.example_name(plugin, p.value)) is .Some(id) { v.image("picture", size, id) } else { v.rect("picture", ui.Box { w: .Fixed(EXAMPLE), h: .Fixed(EXAMPLE) }) }
-                        }
-                        v.text("title", p.title, small)
-                    }
-                }
-            }
+/// The user's Discord app, and how to get one.
+fn draw_app(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
+    v.col("app", group()) { mut v =>
+        if e.saved_app.is_empty() {
+            draw_tip(mut v, "how", "Discord only answers registered apps, so make one, once. On its OAuth2 page, add the redirect ${blooddeck.discord.REDIRECT} and copy the ID.")
+            button(mut v, "portal", "Make a Discord app", .Outlined, .Fill, TALL, .Open { what: blooddeck.discord.PORTAL })
         }
+        draw_caption(mut v, "id-caption", "Application ID")
+        draw_input(mut v, "app-id", "", e.app_id, .AppId)
+        draw_caption(mut v, "secret-caption", "Client secret")
+        draw_input(mut v, "secret", if e.saved_app.is_empty() { "Not needed for a Public Client" } else { "Type to replace it" }, e.secret, .Secret)
+        button(mut v, "use", "Use this app", .Outlined, .Fill, TALL, .SaveNow)
+        draw_tip(mut v, "then", "If the key says Sign in, press it and approve in Discord.")
     }
 }
 
-/// The user's Discord app, and how to get one.
-fn draw_app(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
-    if e.saved_app.is_empty() {
-        draw_caption(mut v, "how", "Discord only answers registered apps, so make one, once. On its OAuth2 page, add the redirect ${blooddeck.discord.REDIRECT} and copy the ID.")
-        ui.kit.button(mut v, "portal", "Make a Discord app", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Open { what: blooddeck.discord.PORTAL })
+/// Icons to pick for the key that is chosen.
+fn draw_browser(s: blooddeck.state.State, mut v: ui.View<Msg>) {
+    v.col("head", head()) { mut v =>
+        draw_heading(mut v, "Icons", "Back")
+        draw_search(s, mut v, "Search icons and apps")
     }
-    draw_field(mut v, "app-id", "Application ID", e.app_id, .AppId)
-    draw_field(mut v, "secret", if e.saved_app.is_empty() { "Client secret, unless it is a Public Client" } else { "Client secret (type to replace)" }, e.secret, .Secret)
-    draw_caption(mut v, "then", "If the key says Sign in, press it and approve in Discord.")
+    let space = body()
+    space.gap = 8.0
+    v.scroll(form_key(s), space) { mut v =>
+        let found = blooddeck.browse.found(s.choices, s.search.value.trim())
+        if found.is_empty() { draw_tip(mut v, "nothing", "No icon matches that. Try a shorter word.") }
+        for kind in [blooddeck.browse.Group.Pictures, .Own, .Apps] {
+            let some = [i for i in found if s.choices[i].group == kind]
+            if some.is_empty() { continue }
+            let name = match kind {
+                .Pictures => "Your pictures"
+                .Own => "Icons"
+                .Apps => "Apps"
+            }
+            draw_caption(mut v, "group-$name", name)
+            v.col("$name", ui.Box { gap: 4.0 }) { mut v => draw_rows(mut v, some.len(), BROWSE_COLUMNS, 4.0) { mut v, i => draw_choice(s.choices[some[i]], mut v, i) } }
+        }
+        draw_tip(mut v, "own-tip", "To add pictures, put them in a folder called icons in the config folder, which Settings opens.")
+    }
+}
+
+/// A panel's title and the way out of it.
+fn draw_heading(mut v: ui.View<Msg>, title: str, back: str) {
+    v.row("heading", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        draw_title(mut v, title)
+        button(mut v, "back", back, .Outlined, .Hug, 40.0, .Done)
+    }
+}
+
+fn draw_choice(c: blooddeck.browse.Choice, mut v: ui.View<Msg>, at: u64) {
+    let style = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(2.0, 8.0), hover_bg: .Some(lit()), clip_children: true })
+    let small = v.style(ui.Style { color: .Some(soft()), font: ui.Font { size_pt: 13.0, face: blooddeck.fonts.REGULAR }, text_align: .Some(.Center) })
+    v.col("tile$at", ui.Box { h: .Fixed(80.0), gap: 4.0, align: .Center, style }) { mut v =>
+        v.on_click(.PickIcon { icon: c.icon.clone() })
+        v.describe_click_label(c.title)
+        let size = ui.Size.new(BROWSE_ICON, BROWSE_ICON)
+        if c.picture is .Some(id) && id.raw != 0 { v.image("picture", size, id) } else { v.rect("picture", ui.Box { w: .Fixed(BROWSE_ICON), h: .Fixed(BROWSE_ICON) }) }
+        v.text("title", short(c.title), small)
+    }
+}
+
+/// A title cut to fit under an icon.
+fn short(title: str) -> str {
+    if title.len() <= 10 { return title.clone() }
+    // A break in the name could start a second line.
+    "${title[0..title.floor_char_boundary(8)].trim()}…".replace(" ", " ")
 }
 
 fn draw_profile_form(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     let f = s.profile_form
-    draw_heading("Profile ${f.profile}", true, mut v)
-    v.scroll("form", body()) { mut v =>
+    v.col("head", head()) { mut v => draw_heading(mut v, "Profile", "Done") }
+    v.scroll(form_key(s), body()) { mut v =>
         draw_caption(mut v, "name-caption", "Name")
-        ui.kit.field(mut v, "name", "", f.name, .Dark, |move change| .ProfileName { change: move change })
+        let style = field_style(mut v, "name")
+        v.text_field("name", "", f.name, .{ h: .Fixed(TALL), style }, |move change| .ProfileName { change: move change })
         v.on_key(.Enter, ui.Mods {}, .ChangeProfile { change: .Rename })
-        v.on_key(.Escape, ui.Mods {}, .CloseForm)
-        v.row("buttons", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
-            ui.kit.button(mut v, "rename", "Rename", ui.kit.ButtonStyle { size: .Sm }, .Dark, .ChangeProfile { change: .Rename })
-            ui.kit.button(mut v, "add", "Add new", ui.kit.ButtonStyle { size: .Sm }, .Dark, .ChangeProfile { change: .Add })
-            ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Danger, size: .Sm }, .Dark, .ChangeProfile { change: .Delete })
+        v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
+            button(mut v, "rename", "Rename", .Outlined, .Fill, TALL, .ChangeProfile { change: .Rename })
+            button(mut v, "delete", "Delete profile", .Danger, .Fill, TALL, .ChangeProfile { change: .Delete })
         }
         draw_error(f.error, mut v)
-        if s.config.profiles.len() < 2 { return }
-        draw_caption(mut v, "all", "All profiles")
-        for i in 0..s.config.profiles.len() {
-            let shown = i == s.profile
-            let row = v.style(ui.Style {
-                radius: 6.0, pad: ui.Insets.xy(10.0, 8.0), border_w: 1.0
-                bg: .Some(if shown { desk() } else { sheet() })
-                border: .Some(if shown { rule() } else { sheet() }), hover_border: .Some(quiet())
-            })
-            let ink = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0 } })
-            v.col("profile$i", ui.Box { style: row }) { mut v =>
-                v.on_click(.ShowProfile { index: i })
-                v.describe_click_label("Show ${s.config.profiles[i].name}")
-                v.text("title", s.config.profiles[i].name, ink)
-            }
-        }
+        draw_tip(mut v, "tip", "A key can show another profile: put Profile from the library on it.")
     }
 }
 
 fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
-    let ink = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0 } })
-    let title = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0, face: ui.FACE_MEDIUM } })
-    let line = v.style(ui.Style { bg: .Some(rule()) })
-    draw_heading("Settings", true, mut v)
-    let space = body()
-    space.gap = 10.0
-    v.scroll("form", space) { mut v =>
-        v.text("deck", if s.deck < 0 { "No deck connected" } else { s.model.name }, title)
-        if s.deck >= 0 && !s.firmware.is_empty() { draw_caption(mut v, "firmware", "Firmware ${s.firmware}") }
-        let now = s.config.brightness ?? 100
-        draw_caption(mut v, "brightness-caption", if s.config.brightness.is_none() { "Brightness: as the deck has it" } else { "Brightness: $now%" })
-        ui.kit.slider(mut v, "brightness", "Brightness", now.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width }, .Dark, |to| .Brightness { percent: to.to_u64() })
-        v.rect("line1", ui.Box { h: .Fixed(1.0), style: line })
-        if s.sandboxed {
-            draw_caption(mut v, "login-tip", "To start blooddeck when you log in, add it to your desktop's startup apps.")
-        } else { ui.kit.switch_compact(mut v, "login", "Start at login, in the tray", s.at_login, .StartAtLogin { on: !s.at_login }, .Dark) }
-        ui.kit.button(mut v, "folder", "Open the config folder", ui.kit.ButtonStyle { size: .Sm }, .Dark, .OpenConfigFolder)
+    v.col("head", head()) { mut v => draw_heading(mut v, "Settings", "Done") }
+    v.scroll(form_key(s), body()) { mut v =>
+        v.col("model", group()) { mut v =>
+            draw_caption(mut v, "deck", if s.deck < 0 { "No deck connected" } else { s.model.name })
+            if s.deck >= 0 && !s.firmware.is_empty() { draw_tip(mut v, "firmware", "Firmware ${s.firmware}") }
+            let now = s.config.brightness ?? 100
+            draw_tip(mut v, "brightness-caption", if s.config.brightness.is_none() { "Brightness: as the deck has it" } else { "Brightness: $now%" })
+            ui.kit.slider(mut v, "brightness", "Brightness", now.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width }, .Dark, |to| .Brightness { percent: to.to_u64() })
+        }
+        v.col("login", group()) { mut v =>
+            draw_caption(mut v, "caption", "Start at login, in the tray")
+            if s.sandboxed { draw_tip(mut v, "tip", "To start blooddeck when you log in, add it to your desktop's startup apps.") } else {
+                draw_segments(mut v, ["Off", "On"], if s.at_login { 1 } else { 0 }, width, |i| .StartAtLogin { on: i == 1 })
+            }
+        }
+        button(mut v, "folder", "Open the config folder", .Outlined, .Fill, TALL, .OpenConfigFolder)
         // Below what can cause it, so that nothing moves away under the mouse.
         draw_error(s.settings_error, mut v)
-        v.rect("line2", ui.Box { h: .Fixed(1.0), style: line })
-        v.text("name", "blooddeck ${blooddeck.about.VERSION}", title)
-        v.text("what", "Runs your Stream Deck. Written in Blood.", ink)
-        v.row("links", ui.Box { gap: 8.0 }) { mut v =>
-            ui.kit.button(mut v, "source", "Source code", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Open { what: blooddeck.about.SOURCE })
-            ui.kit.button(mut v, "problems", "Report a problem", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Open { what: blooddeck.about.PROBLEMS })
+        v.col("about", group()) { mut v =>
+            draw_caption(mut v, "name", "blooddeck ${blooddeck.about.VERSION}")
+            draw_tip(mut v, "what", "Runs your Stream Deck. Written in Blood.")
+            v.row("links", ui.Box { gap: 10.0 }) { mut v =>
+                button(mut v, "source", "Source code", .Outlined, .Fill, TALL, .Open { what: blooddeck.about.SOURCE })
+                button(mut v, "problems", "Report a problem", .Outlined, .Fill, TALL, .Open { what: blooddeck.about.PROBLEMS })
+            }
+            draw_tip(mut v, "licence", "Free software under the GNU GPL, version 3 or later, with no warranty. Not affiliated with Elgato. The font is Sofia Sans, under the SIL Open Font License.")
         }
-        draw_caption(mut v, "licence", "Free software under the GNU GPL, version 3 or later, with no warranty. Not affiliated with Elgato.")
     }
-}
-
-fn draw_error(error: str, mut v: ui.View<Msg>) {
-    if error.is_empty() { return }
-    let red = v.style(ui.Style { color: .Some(ui.Color.srgb(255, 140, 140, 1.0)), font: ui.Font { size_pt: 13.0 } })
-    v.text("error", error, red)
-}
-
-fn draw_field(mut v: ui.View<Msg>, key: str, caption: str, f: ui.TextField, field: blooddeck.editor.Field) {
-    draw_caption(mut v, "$key-caption", caption)
-    draw_input(mut v, key, "", f, field)
-}
-
-fn draw_input(mut v: ui.View<Msg>, key: str, example: str, f: ui.TextField, field: blooddeck.editor.Field) {
-    let style = well(mut v, key)
-    v.text_field(key, example, f, .{ style }, |move change| .Edit { field, change: move change })
-    v.on_key(.Enter, ui.Mods {}, .Save)
-    v.on_key(.Escape, ui.Mods {}, .CloseForm)
 }

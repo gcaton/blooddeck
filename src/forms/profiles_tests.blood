@@ -19,11 +19,14 @@ fn reason(f: Form, change: Change) -> str {
     }
 }
 
-test "a new profile is empty and goes after the current one" {
-    let c = blooddeck.config.parse(form("a", " new ").apply(.Add, TEXT)?)?
-    assert names(c) == ["a", "new", "b", "c"]
-    assert c.profiles[1].keys.is_empty()
-    assert c.plugins.len() == 1
+test "a new profile is empty and has a name of its own" {
+    let c = blooddeck.config.parse(TEXT)?
+    assert c.free_name() == "profile 4"
+    c.add_profile("profile 4", "c")?
+    assert c.free_name() == "profile 5"
+    c.profiles[0].name = "profile 5"
+    assert c.free_name() == "profile 6"
+    assert c.profiles[3].name == "profile 4" && c.profiles[3].keys.is_empty() && c.plugins.len() == 1
 }
 
 test "renaming keeps keys that switch to the profile working" {
@@ -35,7 +38,7 @@ test "renaming keeps keys that switch to the profile working" {
 }
 
 test "only a profile nothing switches to can be deleted" {
-    assert reason(form("b", "b"), .Delete) == "key 1 on a switches to b, change it first"
+    assert reason(form("b", "b"), .Delete) == "A key on a switches to b. Change that key first."
     let c = blooddeck.config.parse(form("c", "c").apply(.Delete, TEXT)?)?
     assert names(c) == ["a", "b"]
     let own = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]},{\"name\":\"b\",\"keys\":[{\"key\":2,\"profile\":\"b\"}]}]}"
@@ -43,10 +46,9 @@ test "only a profile nothing switches to can be deleted" {
 }
 
 test "names must be new and not blank" {
-    assert reason(form("a", " "), .Add) == "fill in: Name"
-    assert reason(form("a", "b"), .Add) == "there is already a profile called b"
-    assert reason(form("a", "b"), .Rename) == "there is already a profile called b"
-    assert reason(form("a", "a"), .Rename) == "type a new name first"
+    assert reason(form("a", " "), .Rename) == "Type a name."
+    assert reason(form("a", "b"), .Rename) == "There is already a profile called b."
+    assert reason(form("a", "a"), .Rename) == "Type a new name first."
     assert reason(form("gone", "x"), .Rename) == "the profile gone no longer exists"
 }
 
@@ -58,5 +60,5 @@ test "the last profile stays" {
     } catch {
         blooddeck.config.Invalid { reason } => reason
     }
-    assert refused == "the last profile can't be deleted"
+    assert refused == "The last profile can't be deleted."
 }

@@ -49,7 +49,7 @@ test "a new config keeps the profile by name" {
 test "the notice names every problem" {
     let s = State.new(blooddeck.config.parse(TEXT)?)
     s.config_error = "bad"
-    assert s.notice() == "No deck connected. Plug it in and it shows up here.\nbad"
+    assert s.notice() == "No deck connected. Plug it in and it shows up here. bad"
     s.deck = 3
     s.config_error = ""
     assert s.notice() == ""
@@ -75,4 +75,35 @@ test "a plugin can only save objects, for its own keys" {
     assert !s.plugin_settings("", 0, good)
     assert !s.plugin_settings("p", 2, std.json.Value.parse("[1]")?)
     assert s.unsaved.is_empty()
+}
+
+test "typing one word is one change to undo, and old changes are let go" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    s.remember("0", "label")
+    s.remember("1", "label")
+    s.remember("2", "target")
+    s.remember("3", "")
+    s.remember("4", "")
+    assert s.history == ["0", "2", "3", "4"]
+    for i in 0..100u64 {
+        s.remember("$i", "")
+    }
+    assert s.history.len() == HISTORY && s.history[HISTORY - 1] == "99"
+}
+
+test "what a bundled plugin drew stays through a change of the config" {
+    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":2,\"plugin\":\"cpu\"}]}],\"plugins\":[{\"name\":\"cpu\"}]}"
+    let s = State.new(blooddeck.config.parse(text)?)
+    s.peers.push(blooddeck.plugins.Peer { fd: 9, name: "cpu" })
+    s.labels[2] = "5%"
+    s.put_reading("cpu", 2, blooddeck.meters.Reading { name: "CPU", value: "5%", percent: 5 })
+    s.set_config(blooddeck.config.parse(text)?, "a")
+    assert s.labels[2] == "5%" && s.reading(2).is_some()
+    s.set_config(blooddeck.config.parse(text.replace(":2", ":3"))?, "a")
+    assert s.labels[2] == "" && s.labels[3] == "" && s.reading(2).is_none()
+}
+
+test "places and free keys" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    assert s.place(7) == "row 2, key 3" && !s.is_free(2) && s.first_free() == .Some(1)
 }

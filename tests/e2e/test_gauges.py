@@ -38,10 +38,9 @@ with Session() as s:
     time.sleep(0.5)
     s.check("the example in Python runs", s.processes("dice.py") and max(deck.middle(14)) > 200 and app.alive(), deck.middle(14))
 
-    w.resize(1000, 1000)
     w.click_key(1)
     time.sleep(0.4)
-    w.in_side(68, 515)
+    w.look(6)
     s.check("one click picks a look", until(lambda: s.entry(1)["settings"].get("style") == "chart"), s.entry(1))
     time.sleep(0.3)
     w.shot("memory.png")

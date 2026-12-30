@@ -5,9 +5,10 @@ namespace blooddeck.render
 const BASE: f32 = 72.0
 const MAX_TEXT_WIDTH: f32 = 64.0
 const TEXT_PT: f32 = 15.0
-/// Label size and position when an icon sits above it.
-const SMALL_TEXT_PT: f32 = 12.0
-const SMALL_TEXT_TOP: f32 = 51.0
+/// Label size and position when an icon sits above it, and where the icon starts.
+const SMALL_TEXT_PT: f32 = 13.7
+const SMALL_TEXT_TOP: f32 = 46.5
+const ICON_TOP: f32 = 8.6
 
 @derive(Copy, Eq)
 pub enum Look {
@@ -17,16 +18,21 @@ pub enum Look {
 }
 
 /// A key's background. `color` is its own, or empty.
-pub fn face(look: Look, color: str) -> ui.Color {
+pub fn shade(look: Look, color: str) -> (u8, u8, u8) {
     if blooddeck.colors.parse(color) is .Some(own) {
         let c = if look == .Held { own.held() } else { own }
-        return ui.Color.srgb(c.r, c.g, c.b, 1.0)
+        return (c.r, c.g, c.b)
     }
     match look {
-        .Held => ui.Color.srgb(170, 10, 10, 1.0)
-        .Empty => ui.Color.srgb(12, 12, 14, 1.0)
-        .Idle => ui.Color.srgb(38, 38, 44, 1.0)
+        .Held => (170, 10, 10)
+        .Empty => (19, 15, 21)
+        .Idle => (44, 37, 48)
     }
+}
+
+pub fn face(look: Look, color: str) -> ui.Color {
+    let (r, g, b) = shade(look, color)
+    ui.Color.srgb(r, g, b, 1.0)
 }
 
 pub fn ink() -> ui.Color {
@@ -55,22 +61,27 @@ struct Tile {
 pub struct Renderer {
     window: ui.Window
     side: u32
+    fonts: Vec<blooddeck.fonts.File>
 }
 
-fn open_window(side: u32) -> ui.Window needs { ui.WindowHost } {
-    ui.Window.open(side.to_f32(), side.to_f32(), "key", .Dark, .Headless { scale: .Scale1x })
+fn open_window(side: u32, fonts: Vec<blooddeck.fonts.File>) -> ui.Window needs { ui.WindowHost } {
+    let w = ui.Window.open(side.to_f32(), side.to_f32(), "key", .Dark, .Headless { scale: .Scale1x })
+    for f in fonts {
+        let _ = w.font(f.face, f.path, f.weight)
+    }
+    w
 }
 
 /// Opens the offscreen surface for keys `side` pixels wide; check `is_open` after.
-pub fn Renderer.open(side: u32) -> Renderer needs { ui.WindowHost } {
-    Renderer { window: open_window(side), side }
+pub fn Renderer.open(side: u32, fonts: Vec<blooddeck.fonts.File>) -> Renderer needs { ui.WindowHost } {
+    Renderer { window: open_window(side, fonts), side, fonts: fonts.clone() }
 }
 
 /// Changes over to keys of another size.
 pub fn Renderer.fit(mut r: Renderer, side: u32) needs { ui.WindowHost } {
     if side == r.side { return }
     r.window.close()
-    r.window = open_window(side)
+    r.window = open_window(side, r.fonts)
     r.side = side
 }
 
@@ -90,7 +101,7 @@ pub fn Renderer.icon_pixels(mut r: Renderer, label: str, paint: Paint, icon: blo
     let usual = if label.is_empty() { blooddeck.icons.LARGE } else { blooddeck.icons.SMALL }
     let size = (usual.to_f32() * grow).to_u32()
     let left = (r.side - size) / 2
-    let top = if label.is_empty() { left } else { (6.0 * grow).to_u32() }
+    let top = if label.is_empty() { left } else { (ICON_TOP * grow).to_u32() }
     if size == blooddeck.icons.LARGE { blooddeck.icons.paint(mut bytes, r.side, icon.large, left, top) } else if size == blooddeck.icons.SMALL {
         blooddeck.icons.paint(mut bytes, r.side, icon.small, left, top)
     } else { blooddeck.icons.paint(mut bytes, r.side, image.resample(icon.window, size, size, .Lanczos)?, left, top) }
@@ -108,10 +119,10 @@ fn Renderer.pixels_at(mut r: Renderer, label: str, paint: Paint, size: f32, top:
     let side = r.side.to_f32()
     let widest = MAX_TEXT_WIDTH * side / BASE
     let pt = size
-    let width = r.window.measure_text(label, pt, 0, "")
+    let width = r.window.measure_text(label, pt, blooddeck.fonts.KEY, "")
     if width > widest {
         pt = pt * widest / width
-        width = r.window.measure_text(label, pt, 0, "")
+        width = r.window.measure_text(label, pt, blooddeck.fonts.KEY, "")
     }
     let tile = Tile { label: label.clone(), paint: Paint { look: paint.look, color: paint.color.clone() }, pt, left: (side - width) / 2.0, top: top + (size - pt) * 0.65 }
     let scene = ui.Scene.open<()>(16, side, side)
@@ -136,7 +147,7 @@ fn draw(t: Tile, mut v: ui.View<()>) {
         bg: .Some(face(t.paint.look, t.paint.color))
         pad: ui.Insets { left: t.left, top: t.top, right: 0.0, bottom: 0.0, specified: true }
     })
-    let text = v.style(ui.Style { color: .Some(ink_on(t.paint.color)), font: ui.Font { size_pt: t.pt } })
+    let text = v.style(ui.Style { color: .Some(ink_on(t.paint.color)), font: ui.Font { size_pt: t.pt, face: blooddeck.fonts.KEY } })
     v.col("tile", ui.Box { h: .Fill, style: back }) { mut v =>
         if !t.label.is_empty() { v.text("label", t.label, text) }
     }

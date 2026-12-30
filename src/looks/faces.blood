@@ -19,7 +19,6 @@ pub struct Shown {
 
 /// Every look: what it's called in the settings, and in the window.
 pub const STYLES: [(str, str); 9] = [
-    ("icon", "Icon"),
     ("digital", "Digital"),
     ("stacked", "Stacked"),
     ("segments", "LCD"),
@@ -28,13 +27,14 @@ pub const STYLES: [(str, str); 9] = [
     ("ring", "Ring"),
     ("words", "Words"),
     ("binary", "Binary"),
+    ("icon", "Icon"),
 ]
 
 /// The picture for a look, or `.None` if there is no such look.
 pub fn draw(style: str, at: Shown) -> Option<str> {
     let inside = match style {
         "icon" => with_icon(at)
-        "digital" => blooddeck.lettering.rows([blooddeck.lettering.Row { text: at.time(), height: if at.seconds { 16.0 } else { 23.0 } }, blooddeck.lettering.Row { text: at.extra(false), height: 9.0 }])
+        "digital" => digital(at)
         "stacked" => stacked(at)
         "segments" => segments(at)
         "analog" => dial(at, false)
@@ -74,6 +74,18 @@ fn Shown.extra(at: Shown, seconds: bool) -> str {
 pub fn Shown.label(at: Shown) -> str {
     let half = if !at.twelve { "" } else if at.hour < 12 { " am" } else { " pm" }
     "${at.time()}$half"
+}
+
+/// The time large, over the date.
+fn digital(at: Shown) -> str {
+    let small = at.extra(false)
+    let time = blooddeck.lettering.text(at.time(), 50.0, if small.is_empty() { 65.0 } else { 54.0 }, if small.is_empty() { 44.0 } else { 42.0 }, 90.0, .Bold)
+    "<g transform='scale(0.72)'>$time${blooddeck.lettering.text(small, 50.0, 78.0, 18.0, 90.0, .Semibold)}</g>"
+}
+
+/// The weekday over the day of the month.
+pub fn day(weekday: str, number: str) -> str {
+    blooddeck.lettering.wide_sheet("${blooddeck.lettering.text(weekday, 50.0, 32.0, 19.0, 88.0, .Semibold)}${blooddeck.lettering.text(number, 50.0, 78.0, 50.0, 88.0, .Bold)}")
 }
 
 fn stacked(at: Shown) -> str {
@@ -240,6 +252,6 @@ fn binary(at: Shown) -> str {
 
 /// A page of a tear-off calendar.
 pub fn page(month: str, day: str, weekday: str) -> str {
-    let text = blooddeck.lettering.line(month, 36.0, 10.5, 8.0, 50.0)
-    blooddeck.lettering.sheet("<rect x='7' y='5' width='58' height='62' rx='7' stroke-width='2'/><path stroke='none' fill='$RED' d='M8 24V12a6 6 0 0 1 6-6H58a6 6 0 0 1 6 6V24z'/><g stroke='#ffffff'>$text</g>${blooddeck.lettering.line(day, 36.0, 30.0, 18.0, 48.0)}${blooddeck.lettering.line(weekday, 36.0, 54.0, 6.5, 48.0)}")
+    let text = blooddeck.lettering.line_in("#ffffff", month, 36.0, 10.5, 8.0, 50.0)
+    blooddeck.lettering.sheet("<rect x='7' y='5' width='58' height='62' rx='7' stroke-width='2'/><path stroke='none' fill='$RED' d='M8 24V12a6 6 0 0 1 6-6H58a6 6 0 0 1 6 6V24z'/>$text${blooddeck.lettering.line(day, 36.0, 30.0, 18.0, 48.0)}${blooddeck.lettering.line(weekday, 36.0, 54.0, 6.5, 48.0)}")
 }

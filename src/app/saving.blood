@@ -41,150 +41,248 @@ fn use_config(mut s: blooddeck.state.State, text: str, show: str, at: Places) ne
 /// as it was. `text` is what the app last read, and `config_error` why it isn't in use, if it isn't.
 fn save(config_error: str, text: str, config_path: str, edit: |str| -> str fails E) -> str needs { std.sys.Fs } fails { blooddeck.config.Invalid, E } {
     // Never write over an edit made elsewhere that isn't in use yet.
-    if !config_error.is_empty() { fail blooddeck.config.Invalid { reason: "fix config.json first" } }
+    if !config_error.is_empty() { fail blooddeck.config.Invalid { reason: "Fix config.json first." } }
     let now = std.sys.Fs.read_text(config_path) catch {
-        std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "can't read config.json: $kind" }
-        std.Malformed { .. } => fail blooddeck.config.Invalid { reason: "config.json is not valid text" }
+        std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "Can't read config.json: $kind." }
+        std.Malformed { .. } => fail blooddeck.config.Invalid { reason: "config.json is not valid text." }
     }
-    if now != text { fail blooddeck.config.Invalid { reason: "config.json just changed, try again" } }
+    if now != text { fail blooddeck.config.Invalid { reason: "config.json just changed. Try again." } }
     let next = edit(text)?
     if next == text { return next }
     blooddeck.config.write(config_path, next) catch {
-        std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "can't save config.json: $kind" }
+        std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "Can't save config.json: $kind." }
     }
     next
 }
 
-/// Saves the form that edits a key. On a mistake the form says why.
-fn save_key(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+/// Puts a change the user made to use. `field` is what was typed in, or empty.
+fn commit(mut s: blooddeck.state.State, mut text: str, next: str, field: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    if next == text { return }
+    s.remember(text, field)
+    text = next.clone()
+    use_config(mut s, text, s.profile_name(), at)
+}
+
+/// Changes the config with `edit`, or says why not.
+fn change(s: blooddeck.state.State, text: str, config_path: str, edit: |mut blooddeck.config.Config| -> () fails E) -> str needs { std.sys.Fs } fails { blooddeck.config.Invalid, E } {
+    save(s.config_error, text, config_path) { now =>
+        let c = blooddeck.config.parse_explained(now)?
+        edit(mut c)?
+        blooddeck.config.format(c)?
+    }?
+}
+
+/// Saves the form that edits a key. On a mistake the form says why. `field` is what is still being typed
+/// in, or empty when that is over.
+fn save_form(mut s: blooddeck.state.State, mut text: str, field: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     s.editor.error = ""
-    try {
-        if s.editor.new_app()? is .Some(app) {
+    s.typed = 0
+    let next = try {
+        // A half typed app is no use to anybody.
+        if field.is_empty() && s.editor.new_app()? is .Some(app) {
             blooddeck.discord.save_app(app) catch {
-                std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "can't save the Discord app: $kind" }
+                std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "Can't save the Discord app: $kind." }
             }
             s.editor.show_app(app.id)
         }
-        let next = save(s.config_error, text, config_path) { text => s.editor.apply(text)? }?
-        s.editor.keep_all()
-        .Some(next)
+        save(s.config_error, text, at.config) { now => s.editor.apply(now)? }?
     } catch {
-        blooddeck.config.Invalid { reason } => { s.editor.error = reason
-            .None }
+        blooddeck.config.Invalid { reason } => {
+            s.editor.error = reason
+            return false
+        }
     }
-}
-
-/// Saves what was typed in the key form before something else takes its place. Returns whether that
-/// went well; if not, the form stays and says why.
-fn leave_key(mut s: blooddeck.state.State, mut text: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
-    s.moving = false
-    s.recorder = .None
-    if (s.panel != .EditKey && s.panel != .PickIcon) || !s.editor.is_changed() { return true }
-    if save_key(mut s, text, at.config) is .Some(next) {
-        text = next
-        use_config(mut s, text, s.profile_name(), at)
-        return true
-    }
-    s.panel = .EditKey
-    s.editor.error = "Not saved: ${s.editor.error}. Close drops the changes."
-    false
-}
-
-/// Makes key `from` of a profile trade places with key `to`, or clears it.
-fn rearrange(mut s: blooddeck.state.State, profile: str, from: u64, to: Option<u64>, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
-    try {
-        .Some(save(s.config_error, text, config_path) { text =>
-            let c = blooddeck.config.parse_explained(text)?
-            if to is .Some(other) { c.swap_keys(profile, from, other)? } else { c.clear_key(profile, from)? }
-            blooddeck.config.format(c)?
-        }?)
-    } catch {
-        blooddeck.config.Invalid { reason } => { s.editor.error = reason
-            .None }
-    }
-}
-
-/// Opens the form of a key that was clicked, or puts there the key that is being moved.
-fn select_key(mut s: blooddeck.state.State, key: u64, mut text: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
-    let moving = s.moving && s.panel == .EditKey && s.editor.profile == s.profile_name() && s.editor.key != key
-    if !leave_key(mut s, mut text, at) { return false }
-    if moving {
-        let .Some(next) = rearrange(mut s, s.editor.profile, s.editor.key, .Some(key), text, at.config) else { return false }
-        text = next
-        use_config(mut s, text, s.profile_name(), at)
-    }
-    edit_key(mut s, key)
+    if field.is_empty() { s.editor.keep_all() }
+    commit(mut s, mut text, next, field, at)
     true
 }
 
-/// Lets go of what was dragged. A key trades places with the one it lands on; a plugin only lands on
-/// a key that does nothing yet.
-fn drop(mut s: blooddeck.state.State, move drag: blooddeck.state.Drag, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
-    let .Some(to) = drag.over else { return }
-    if drag.from == .Some(to) || !leave_key(mut s, mut text, at) { return }
-    let editing = s.panel == .EditKey
-    if drag.from is .Some(from) {
-        let .Some(next) = rearrange(mut s, s.profile_name(), from, .Some(to), text, at.config) else {
-            s.status = "Not moved: ${s.editor.error}"
-            return
-        }
-        text = next
-        use_config(mut s, text, s.profile_name(), at)
-        if editing { edit_key(mut s, to) }
-        return
+/// Saves what was typed in the key form before something else takes its place. Returns whether that
+/// went well. If not, the form stays and says why, and asking again drops the change.
+fn leave_key(mut s: blooddeck.state.State, mut text: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    s.recorder = .None
+    s.open_list = ""
+    s.typed = 0
+    if (s.panel != .EditKey && s.panel != .PickIcon) || !s.editor.is_changed() { return true }
+    if save_form(mut s, mut text, "", at) || s.refused_leave {
+        s.refused_leave = false
+        return true
     }
-    for k in s.config.profiles[s.profile].keys {
-        if k.key == to && !(k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty()) {
-            s.status = "Key $to already does something. Clear it first, or drop the plugin on another key."
-            return
-        }
-    }
-    edit_key(mut s, to)
-    s.editor.use_plugin(s.config, drag.plugin)
-    if save_key(mut s, text, at.config) is .Some(next) {
-        text = next
-        use_config(mut s, text, s.profile_name(), at)
-    }
+    s.refused_leave = true
+    s.panel = .EditKey
+    s.editor.error = "Not saved: ${s.editor.error} Do that again to drop the change."
+    false
 }
 
-/// Opens the form for a key of the profile that is showing.
-fn edit_key(mut s: blooddeck.state.State, key: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
-    s.locked = blooddeck.access.is_locked()
-    s.refused = ""
-    s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key, blooddeck.catalog.look_around())
-    if blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
+/// Shows what fits the key that is chosen: its form, or the library to fill it from.
+fn show_key(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
     s.search = ui.TextField {}
+    s.library_error = ""
+    s.refused = ""
+    s.refused_leave = false
+    s.open_list = ""
     s.drop_choices()
+    s.panel = .Library
+    let .Some(key) = s.chosen else { return }
+    let around = blooddeck.editor.Around { found: blooddeck.catalog.look_around(), apps: blooddeck.browse.apps(blooddeck.icons.data_dirs()) }
+    let .Some(form) = blooddeck.editor.Editor.open(s.config, s.profile, key, around) else { return }
+    s.editor = form.clone()
+    s.locked = s.editor.plugin == "monitor" && blooddeck.access.is_locked()
+    if s.editor.wants_app() && blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
     s.panel = .EditKey
 }
 
-/// Saves only the icon and colour in the form, so that picking one shows at once.
-fn save_look(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
-    s.editor.error = ""
-    try {
-        let next = save(s.config_error, text, config_path) { text => s.editor.apply_look(text)? }?
-        s.editor.keep_look()
-        .Some(next)
-    } catch {
-        blooddeck.config.Invalid { reason } => { s.editor.error = reason
-            .None }
+/// Chooses a key that was clicked, or no key if it was chosen already.
+fn choose_key(mut s: blooddeck.state.State, key: u64, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let again = s.chosen == .Some(key) && (s.panel == .Library || (s.panel == .EditKey && s.editor.profile == s.profile_name()))
+    if !leave_key(mut s, mut text, at) { return }
+    s.chosen = if again { .None } else { .Some(key) }
+    show_key(mut s)
+}
+
+/// Puts something from the library on `key`, or else on the key that is chosen or the first free one.
+fn put_item(mut s: blooddeck.state.State, id: str, key: Option<u64>, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    s.library_error = ""
+    let .Some(item) = blooddeck.catalog.item(s.config, id) else { return }
+    let place = if key.is_some() { key } else if s.chosen.is_some() { s.chosen } else { s.first_free() }
+    let .Some(to) = place else {
+        s.library_error = "Every key is in use. Click the key you want to replace."
+        return
+    }
+    let profile = s.profile_name()
+    let next = change(s, text, at.config) { mut c => c.put_item(profile, to, item)? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.library_error = reason
+            return
+        }
+    }
+    commit(mut s, mut text, next, "", at)
+    s.chosen = .Some(to)
+    show_key(mut s)
+    // Whoever takes a hotkey wants to say which.
+    if item.plugin.is_empty() && s.panel == .EditKey { s.editor.press = item.press }
+}
+
+/// Lets go of what was dragged. A key trades places with the one it lands on.
+fn drop(mut s: blooddeck.state.State, move drag: blooddeck.state.Drag, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let .Some(to) = drag.over else { return }
+    if drag.from == .Some(to) || !leave_key(mut s, mut text, at) { return }
+    let .Some(from) = drag.from else { return put_item(mut s, drag.item, .Some(to), mut text, at) }
+    let profile = s.profile_name()
+    let next = change(s, text, at.config) { mut c => c.swap_keys(profile, from, to)? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.status = "Not moved: $reason"
+            return
+        }
+    }
+    commit(mut s, mut text, next, "", at)
+    // What was chosen stays chosen, wherever it went.
+    if s.chosen == .Some(from) { s.chosen = .Some(to) } else if s.chosen == .Some(to) { s.chosen = .Some(from) }
+    show_key(mut s)
+}
+
+/// Leaves the key in the form with nothing on it.
+fn clear_key(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    s.recorder = .None
+    s.typed = 0
+    let next = change(s, text, at.config) { mut c => c.clear_key(s.editor.profile, s.editor.key)? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.editor.error = reason
+            return
+        }
+    }
+    commit(mut s, mut text, next, "", at)
+    show_key(mut s)
+}
+
+/// Installs or removes a plugin from the library.
+fn change_plugin(mut s: blooddeck.state.State, name: str, way: Way, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    s.library_error = ""
+    let next = change(s, text, at.config) { mut c => if way == .Install { c.add_plugin(name) } else { c.delete_plugin(name)? } } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.library_error = reason
+            return
+        }
+    }
+    commit(mut s, mut text, next, "", at)
+}
+
+@derive(Copy, Eq)
+enum Way {
+    Install
+    Remove
+}
+
+/// Takes back the last change the user made in the window.
+fn undo(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    // What was just typed counts too, unless it can't be used.
+    if (s.panel == .EditKey || s.panel == .PickIcon) && s.editor.is_changed() { let _ = save_form(mut s, mut text, "", at) }
+    s.recorder = .None
+    s.typed = 0
+    let before = s.history.pop() catch { NotFound { .. } => return }
+    s.history_field = ""
+    let next = save(s.config_error, text, at.config) { _ => before.clone() } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.status = "Not undone: $reason"
+            s.history.push(move before)
+            return
+        }
+    }
+    text = next
+    use_config(mut s, text, s.profile_name(), at)
+    refresh(mut s)
+}
+
+/// Fills in the open form again after the config changed under it.
+fn refresh(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
+    match s.panel {
+        .EditKey | .PickIcon => {
+            if s.editor.profile != s.profile_name() { s.chosen = .None }
+            show_key(mut s)
+        }
+        .EditProfile => { s.profile_form = blooddeck.profiles.Form.open(s.profile_name()) }
+        _ => {}
     }
 }
 
-/// Installs or removes a bundled plugin. On a mistake the plugin list says why.
-fn save_plugin(mut s: blooddeck.state.State, name: str, install: bool, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
-    s.plugin_error = ""
-    try { .Some(save(s.config_error, text, config_path) { text => with_plugin(text, name, install)? }?) } catch {
-        blooddeck.config.Invalid { reason } => { s.plugin_error = reason
-            .None }
-    }
+/// Shows another profile, with no key chosen.
+fn turn_to(mut s: blooddeck.state.State, index: u64, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    if index >= s.config.profiles.len() || !leave_key(mut s, mut text, at) { return }
+    s.show_profile(index)
+    announce(mut s)
+    s.chosen = .None
+    if s.panel == .EditProfile { s.profile_form = blooddeck.profiles.Form.open(s.profile_name()) } else if s.panel != .Settings { show_key(mut s) }
 }
 
-/// Config text with a bundled plugin added or removed.
-fn with_plugin(text: str, name: str, install: bool) -> str fails { blooddeck.config.Invalid } {
-    let c = blooddeck.config.parse_explained(text)?
-    if install { c.add_plugin(name) } else { c.delete_plugin(name)? }
-    blooddeck.config.format(c)?
+/// Adds an empty profile and shows it.
+fn add_profile(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    if !leave_key(mut s, mut text, at) { return }
+    let name = s.config.free_name()
+    let last = s.config.profiles[s.config.profiles.len() - 1].name.clone()
+    let next = change(s, text, at.config) { mut c => c.add_profile(name, last)? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.status = "Not added: $reason"
+            return
+        }
+    }
+    commit(mut s, mut text, next, "", at)
+    turn_to(mut s, s.config.profiles.len() - 1, mut text, at)
+}
+
+/// Renames or deletes a profile. On a mistake the form says why.
+fn change_profile(mut s: blooddeck.state.State, how: blooddeck.profiles.Change, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    s.profile_form.error = ""
+    let next = save(s.config_error, text, at.config) { now => s.profile_form.apply(how, now)? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.profile_form.error = reason
+            return
+        }
+    }
+    let show = if how == .Rename && s.profile_name() == s.profile_form.profile { s.profile_form.name.value.trim().clone() } else { s.profile_name() }
+    s.remember(text, "")
+    text = next
+    use_config(mut s, text, show, at)
+    if how == .Delete { s.panel = .Library } else { s.profile_form = blooddeck.profiles.Form.open(s.profile_name()) }
 }
 
 /// Writes settings that plugins saved. What can't be written now stays for the next time.
@@ -196,6 +294,8 @@ fn save_settings(mut s: blooddeck.state.State, text: str, config_path: str) -> O
             return .None
         }
     }
+    // Undoing something else must not bring back an old count.
+    s.history = [with_settings(old, s.unsaved) ?? old.clone() for old in s.history]
     s.unsaved.clear()
     if s.status.starts_with("Plugin settings ") { s.status = "" }
     .Some(next)
@@ -210,6 +310,7 @@ fn save_brightness(mut s: blooddeck.state.State, text: str, config_path: str) ->
             return .None
         }
     }
+    s.history = [with_brightness(old, s.config.brightness) ?? old.clone() for old in s.history]
     s.brightness_unsaved = false
     .Some(next)
 }
@@ -227,34 +328,4 @@ fn with_settings(text: str, list: Vec<blooddeck.config.KeySettings>) -> str fail
         c.put_settings(new)
     }
     blooddeck.config.format(c)?
-}
-
-/// Config text that was just saved, and the profile to show now.
-struct SavedProfile {
-    text: str
-    show: str
-}
-
-/// Makes a change from the profile form. Deleting takes a second press. On a mistake the form says
-/// why.
-fn save_profile(mut s: blooddeck.state.State, change: blooddeck.profiles.Change, text: str, config_path: str) -> Option<SavedProfile> needs { std.sys.Fs } {
-    s.profile_form.error = ""
-    let sure = s.profile_form.sure
-    s.profile_form.sure = false
-    let name = s.profile_form.profile.clone()
-    try {
-        if change == .Delete && !sure {
-            // Finds out now if it can't be deleted at all.
-            let _ = s.profile_form.apply(change, text)?
-            s.profile_form.sure = true
-            s.profile_form.error = "Press Delete again to delete $name and its keys."
-            return .None
-        }
-        let next = save(s.config_error, text, config_path) { text => s.profile_form.apply(change, text)? }?
-        let moves = change == .Add || (change == .Rename && s.profile_name() == name)
-        .Some(SavedProfile { text: next, show: if moves { s.profile_form.name.value.trim().clone() } else { s.profile_name() } })
-    } catch {
-        blooddeck.config.Invalid { reason } => { s.profile_form.error = reason
-            .None }
-    }
 }

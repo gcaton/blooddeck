@@ -1,8 +1,23 @@
 /// Background colours of keys, written as `#rrggbb`.
 namespace blooddeck.colors
 
-/// The colours offered in the window. The empty one is the usual grey.
-pub const PALETTE: [str; 8] = ["", "#7a2230", "#8a4b16", "#6b6414", "#1f6b3a", "#14606b", "#234a9c", "#5b2f91"]
+/// The colours offered in the window, and what to call them. The empty one is the usual grey.
+pub const PALETTE: [(str, str); 8] = [
+    ("", "Plain"), ("#7d1f30", "Crimson"), ("#8a4310", "Rust"), ("#655a12", "Olive")
+    ("#1f6136", "Green"), ("#12606b", "Teal"), ("#27458f", "Blue"), ("#5a2e86", "Purple")
+]
+
+/// The same colours as earlier versions had them.
+const EARLIER: [str; 8] = ["", "#7a2230", "#8a4b16", "#6b6414", "#1f6b3a", "#14606b", "#234a9c", "#5b2f91"]
+
+/// Which of the palette a colour is, or `.None` for one from the config file.
+pub fn swatch(color: str) -> Option<u64> {
+    let wanted = std.text.lower(color)
+    for i in 0..PALETTE.len() {
+        if PALETTE[i].0 == wanted || EARLIER[i] == wanted { return .Some(i) }
+    }
+    .None
+}
 
 @derive(Copy, Eq, Show)
 pub struct Rgb {

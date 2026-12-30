@@ -39,9 +39,13 @@ test "the key fills up as far as the amount says" {
 
 test "more is worse, except where it is scarce" {
     let r = some(90)
-    assert r.ink("", 90) == level(99) && r.ink("levels", 10) == level(0) && r.ink("blue", 90) == "#2f7de1"
+    assert r.tone_at("levels", 95) == level(99) && r.tone_at("levels", 80) == level(75) && r.tone_at("levels", 10) == level(0)
+    assert r.tone_at("blue", 95) == level(0) && r.tone_at("plain", 95).ink == "currentColor"
     r.scarce = true
-    assert r.ink("", 90) == level(0) && r.ink("", 5) == level(99)
+    assert r.tone_at("levels", 90) == level(0) && r.tone_at("levels", 5) == level(99)
+    r.scarce = false
+    r.calm = true
+    assert r.tone_at("levels", 100) == level(0)
 }
 
 test "without a history or parts there is still something to see" {
@@ -49,5 +53,5 @@ test "without a history or parts there is still something to see" {
     for look in ["chart", "bars", "cores"] {
         assert draw(look, r, "").is_some()
     }
-    assert list([]).contains("<path") && list([some(40), some(90)]).contains(level(99))
+    assert list([]).contains("<path") && list([some(40), some(90)]).contains(level(99).ink)
 }

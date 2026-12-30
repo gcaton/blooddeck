@@ -7,6 +7,9 @@ const PAUSE: u64 = 1500000000
 /// After this long without one, the old ones say little.
 const STALE: u64 = 10000000000
 
+/// The sensor setting that means the first drive that has one.
+const DRIVE: str = "drive"
+
 /// What one plugin with one set of settings measured so far.
 pub struct Meter {
     plugin: str
@@ -102,11 +105,11 @@ fn share(before: (u64, u64), after: (u64, u64)) -> u64 {
 
 fn Meter.processor(mut m: Meter) needs { std.sys.Fs } {
     let times = [cpu_times(line) for line in (std.sys.Fs.read_text("/proc/stat") ?? "").lines() if line.starts_with("cpu")]
-    if times.is_empty() { return m.miss("CPU", "CPU") }
+    if times.is_empty() { return m.miss("CPU", "No data") }
     if m.before.len() == times.len() {
         m.reading.parts = [share(m.before[i], times[i]) for i in 1..times.len()]
         let busy = share(m.before[0], times[0])
-        m.put("CPU", "$busy%", "CPU $busy%", busy, 100)
+        m.put("CPU", "$busy%", "$busy%", busy, 100)
     } else {
         m.reading.name = "CPU"
         m.label = "CPU"
@@ -136,7 +139,7 @@ fn Meter.memory(mut m: Meter, shows: str) needs { std.sys.Fs } {
         "free" => size(free, 1024)
         _ => "$used%"
     }
-    m.put("RAM", value, "RAM $value", used, 100)
+    m.put("RAM", value, value, used, 100)
 }
 
 /// All memory and what is available, in bytes, from `/proc/meminfo`.
@@ -176,10 +179,10 @@ fn Meter.graphics(mut m: Meter, past: u64) needs { std.sys.Process, std.sys.Fs }
     m.graphics_at(std.num.parse_u64(lines[0].trim()) ?? 0)
 }
 
-fn Meter.graphics_at(mut m: Meter, busy: u64) { m.put("GPU", "$busy%", "GPU $busy%", busy, 100) }
+fn Meter.graphics_at(mut m: Meter, busy: u64) { m.put("GPU", "$busy%", "$busy%", busy, 100) }
 
 /// Degrees in the unit asked for, as text.
-fn degrees(celsius: u64, unit: str) -> str { if unit == "f" { "${celsius * 9 / 5 + 32}°F" } else { "$celsius°C" } }
+fn degrees(celsius: u64, unit: str) -> str { if unit == "f" { "${celsius * 9 / 5 + 32}°" } else { "$celsius°" } }
 
 /// Where a temperature lies between a cool room and as hot as chips may get, in percent.
 fn heat(celsius: u64) -> u64 { std.num.min((std.num.max(celsius, 20) - 20) * 100 / 80, 100) }
@@ -191,12 +194,11 @@ fn Meter.temperature(mut m: Meter, wanted: str, unit: str) needs { std.sys.Fs } 
         if wanted == "hottest" {
             if best is .Some(b) && list[b].now >= list[i].now { continue }
             best = .Some(i)
-        } else if best.is_none() && (list[i].id == wanted || wanted.is_empty()) { best = .Some(i) }
+        } else if best.is_none() && (list[i].id == wanted || wanted.is_empty() || (wanted == DRIVE && list[i].short == "SSD")) { best = .Some(i) }
     }
-    let .Some(i) = best else { return m.miss("Temp", "No sensor") }
-    let short = std.text.upper(list[i].short)
+    let .Some(i) = best else { return m.miss(if wanted == DRIVE { "SSD" } else { "Heat" }, "No sensor") }
     let value = degrees(list[i].now, unit)
-    m.put(short, value, "$short $value", heat(list[i].now), 100)
+    m.put(list[i].short, value, value, heat(list[i].now), 100)
 }
 
 /// One temperature of each kind of part, for the key that lists them.
@@ -206,8 +208,7 @@ pub fn overview(unit: str) -> Vec<blooddeck.meters.Reading> needs { std.sys.Fs }
         for s in blooddeck.sensors.temperatures() {
             if s.short != wanted { continue }
             let value = degrees(s.now, unit)
-            // Without the letter, which there is no room for.
-            out.push(blooddeck.meters.Reading { name: wanted.clone(), value: value.replace("C", "").replace("F", ""), percent: heat(s.now) })
+            out.push(blooddeck.meters.Reading { name: wanted.clone(), value, percent: heat(s.now) })
             break
         }
     }
@@ -225,17 +226,17 @@ fn chosen(list: Vec<blooddeck.sensors.Sensor>, wanted: str) -> Option<blooddeck.
 fn Meter.fan(mut m: Meter, wanted: str) needs { std.sys.Fs } {
     let .Some(s) = chosen(blooddeck.sensors.fans(), wanted) else { return m.miss("Fan", "No fan") }
     // Few fans go faster than this, and one that does sets a new top.
-    let most: u64 = 5000
+    let most: u64 = 4000
     for x in m.raw {
         most = std.num.max(most, x)
     }
-    m.put(std.text.upper(s.short), "${s.now}", "${s.now} rpm", s.now, std.num.max(most, s.now))
+    m.put(if wanted.is_empty() { "Fan rpm" } else { s.short.clone() }, "${s.now}", "${s.now} rpm", s.now, std.num.max(most, s.now))
 }
 
 fn Meter.battery(mut m: Meter, wanted: str) needs { std.sys.Fs } {
     m.reading.scarce = true
     let .Some(s) = chosen(blooddeck.sensors.batteries(), wanted) else { return m.miss("Battery", "No battery") }
-    m.put(std.text.upper(s.short), "${s.now}%", if s.short == "Battery" { "${s.now}%" } else { "${s.short} ${s.now}%" }, s.now, 100)
+    m.put(s.short, "${s.now}%", "${s.now}%", s.now, 100)
 }
 
 fn Meter.disk(mut m: Meter, wanted: str, shows: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {

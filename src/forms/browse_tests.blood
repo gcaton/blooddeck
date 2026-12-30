@@ -3,7 +3,8 @@ namespace blooddeck.browse
 test "desktop files" {
     assert read_entry("[Desktop Entry]\nName=Files\nName[de]=Dateien\nIcon=org.gnome.Nautilus\n[Desktop Action new]\nName=New\n") == .Some(("Files", "org.gnome.Nautilus"))
     assert read_entry("[Desktop Entry]\nName=X\nIcon=x\nNoDisplay=true\n").is_none()
-    assert read_entry("[Desktop Entry]\nName=X\n").is_none()
+    assert read_entry("[Desktop Entry]\nName=X\n") == .Some(("X", ""))
+    assert read_entry("[Desktop Entry]\nIcon=x\n").is_none()
 }
 
 test "pictures, own icons and apps are listed and searched" {

@@ -1,9 +1,7 @@
-"""Dragging keys and plugins onto keys."""
+"""Dragging keys, and things from the library, onto keys."""
 import time
 
 from harness import Session, Window, until
-
-SEARCH, FIRST = (100, 97), (150, 145)
 
 with Session() as s:
     labels = lambda: {k["key"]: k.get("label") for k in s.load()["profiles"][0]["keys"]}
@@ -20,35 +18,27 @@ with Session() as s:
     s.check("and the deck shows it", until(lambda: deck.middle(12) != deck.middle(13)), deck.middle(13))
     w.drag(place(0), place(13))
     s.check("two keys trade places", until(lambda: labels() == {13: "a", 0: "b"}), labels())
+    s.check("with their colours", s.entry(0).get("color") == "#ff0000", s.load())
     w.drag(place(0), (300, 5))
     w.drag(place(0), (w.width - 50, 300))
     time.sleep(0.3)
     s.check("dropped beside the keys, nothing happens", labels() == {13: "a", 0: "b"}, labels())
 
     w.click_key(0)
-    w.type("c")
-    w.press("Return")
-    s.check("a click still opens the form", until(lambda: labels()[0] in ("bc", "cb", "c")), labels())
-    old = labels()[0]
-    w.type("typed")
+    s.check("a click opens the form", w.place("side/form/name/label") is not None)
+    w.fill("side/form/name/label", "typed")
     w.drag(place(0), place(5))
-    s.check("what was typed is saved before the key moves", until(lambda: "typed" in (labels().get(5) or "")), labels())
+    s.check("what was typed is saved before the key moves", until(lambda: labels().get(5) == "typed"), labels())
     w.press("Escape")
     time.sleep(0.3)
 
-    w.in_side(*SEARCH)
-    w.type("counter")
+    w.drag(w.middle(w.item("clock")), place(7), "item.png")
+    s.check("something from the library can be dropped on a key", until(lambda: (s.entry(7) or {}).get("plugin") == "clock"), s.load())
+    s.check("and nowhere else", len(labels()) == 3, labels())
+    w.press("Escape")
     time.sleep(0.3)
-    row = round(w.width - w.side() + FIRST[0]), FIRST[1]
-    w.drag(row, place(7), "plugin.png")
-    s.check("a plugin can be dropped on a key", until(lambda: (s.entry(7) or {}).get("plugin") == "counter"), s.load())
-    s.check("which installs it", s.load()["plugins"] == [{"name": "counter"}], s.load())
-    w.in_side(-43, 34)  # Close
-    w.in_side(*SEARCH)
-    w.type("clock")
-    time.sleep(0.3)
-    w.drag(row, place(13))
-    time.sleep(0.4)
-    w.shot("refused.png")
-    s.check("but not on one that does something", s.entry(13) == {"key": 13, "label": "a", "run": ["true"]}, s.entry(13))
+    w.drag(w.middle(w.item("date")), place(13))
+    s.check("on a key in use it takes its place", until(lambda: s.entry(13).get("plugin") == "date" and "run" not in s.entry(13)), s.entry(13))
+    w.press("z", w.CONTROL)
+    s.check("which can be undone", until(lambda: s.entry(13) == {"key": 13, "label": "a", "run": ["true"]}), s.entry(13))
     s.check("still running", app.alive())

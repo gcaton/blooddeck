@@ -11,8 +11,11 @@ const PLAYER: str = "org.mpris.MediaPlayer2."
 struct Shown {
     key: u64
     settings: std.json.Value
+    /// What the user calls it, or empty.
+    name: str
     label: str = ""
     icon: str = ""
+    reading: Option<blooddeck.meters.Reading> = .None
 }
 
 struct Plugin {
@@ -33,6 +36,8 @@ struct Plugin {
 struct Face {
     label: str
     icon: str
+    /// The amount it shows, if it is one.
+    reading: Option<blooddeck.meters.Reading> = .None
 }
 
 /// Runs the plugin until the app closes the connection.
@@ -67,7 +72,7 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
             if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
             for m in peer.receive(chunk.view_of()) {
                 if m.event == "appear" {
-                    p.keys = [Shown { key: k.key, settings: k.settings.clone() } for k in m.keys]
+                    p.keys = [Shown { key: k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys]
                 }
                 if m.event == "key_down" {
                     p.down[m.key] = std.sys.Clock.now()
@@ -95,6 +100,13 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
                 std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(p.keys[i].key, icon)))?
                 p.keys[i].icon = move icon
             }
+            if face.reading is .Some(r) {
+                let old = if p.keys[i].reading is .Some(was) { was == r } else { false }
+                if !old {
+                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_reading(p.keys[i].key, r)))?
+                    p.keys[i].reading = .Some(r.clone())
+                }
+            }
             if label == p.keys[i].label { continue }
             std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(p.keys[i].key, label)))?
             p.keys[i].label = move label
@@ -119,7 +131,7 @@ fn Plugin.wait(p: Plugin) -> i32 needs { std.sys.Clock } {
 
 /// The icon to go with a label.
 fn icon_for(name: str, label: str) -> str {
-    let shape = if name == "mute" && label == "Muted" { "mute-on" } else if name == "microphone" && label == "Muted" { "mic-off" } else if name == "play-pause" && label == "Pause" { "pause" } else { name }
+    let shape = if name == "mute" && label == "Muted" { "mute-on" } else if name == "microphone" && label == "Muted" { "mic-off" } else if name == "play-pause" && label == "Pause" { "pause" } else if name == "play-pause" && label == "No player" { "play-idle" } else { name }
     "${blooddeck.glyphs.PREFIX}$shape"
 }
 
@@ -129,16 +141,20 @@ fn number(settings: std.json.Value, name: str, otherwise: u64) -> u64 {
 
 fn text(settings: std.json.Value, name: str) -> str { blooddeck.measuring.text(settings, name) }
 
-/// The label over the plugin's icon, or the look that the key's settings ask for.
-fn look(settings: std.json.Value, move plain: Face, r: blooddeck.meters.Reading) -> Face {
+/// The label under the plugin's icon, or the look that the key's settings ask for. `name` is the user's own.
+fn look(settings: std.json.Value, name: str, move plain: Face, move r: blooddeck.meters.Reading) -> Face {
     let style = text(settings, "style")
-    if style.is_empty() || style == "icon" { return plain }
+    if !name.is_empty() { r.name = name.clone() }
+    if style.is_empty() || style == "icon" {
+        let label = if name.is_empty() { plain.label.clone() } else { "$name ${plain.label}" }
+        return Face { label: move label, icon: plain.icon.clone(), reading: .Some(move r) }
+    }
     let .Some(drawn) = blooddeck.meters.draw(style, r, text(settings, "color")) else { return plain }
-    Face { label: plain.label.clone(), icon: move drawn }
+    Face { label: plain.label.clone(), icon: move drawn, reading: .Some(move r) }
 }
 
 /// The time now, with what the key's settings ask for.
-fn moment(settings: std.json.Value) -> Option<blooddeck.faces.Shown> needs { std.sys.Clock } {
+pub fn moment(settings: std.json.Value) -> Option<blooddeck.faces.Shown> needs { std.sys.Clock } {
     let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return .None }
     let how = text(settings, "date")
     .Some(blooddeck.faces.Shown {
@@ -242,6 +258,9 @@ fn Plugin.release(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std
 /// A label under the plugin's own icon.
 fn usual(name: str, label: str) -> Face { Face { label: label.clone(), icon: icon_for(name, label) } }
 
+/// The user's own label, or the usual one, under the plugin's own icon.
+fn titled(name: str, own: str, label: str) -> Face { Face { label: if own.is_empty() { label.clone() } else { own.clone() }, icon: icon_for(name, "") } }
+
 fn counted(count: u64, step: u64, down: bool) -> u64 {
     if down { count - std.num.min(step, count) } else { count + step }
 }
@@ -268,6 +287,7 @@ fn Plugin.face(mut p: Plugin, i: u64, heard: str, now: u64) -> Face needs { std.
     let settings = p.keys[i].settings.clone()
     let key = p.keys[i].key
     let name = p.name.clone()
+    let own = p.keys[i].name.clone()
     if blooddeck.measuring.measures(name) {
         let source = blooddeck.measuring.source(settings)
         let at: Option<u64> = .None
@@ -282,7 +302,7 @@ fn Plugin.face(mut p: Plugin, i: u64, heard: str, now: u64) -> Face needs { std.
         }
         let index = at ?? p.meters.len() - 1
         p.meters[index].update(settings, now)
-        return look(settings, usual(name, p.meters[index].label), p.meters[index].reading)
+        return look(settings, own, usual(name, p.meters[index].label), p.meters[index].reading.clone())
     }
     match name {
         "clock" => Face { label: if moment(settings) is .Some(time) { time.label() } else { "No time" }, icon: clock_icon(settings) }
@@ -291,43 +311,44 @@ fn Plugin.face(mut p: Plugin, i: u64, heard: str, now: u64) -> Face needs { std.
             let list = blooddeck.measuring.overview(text(settings, "unit"))
             Face { label: std.text.join(["${r.name} ${r.value}" for r in list], ", "), icon: blooddeck.meters.list(list) }
         }
-        "timer" => p.timer_face(key, settings, now)
+        "timer" => p.timer_face(key, settings, own, now)
         "stopwatch" => {
             let shown = if p.since[key] != 0 { now - p.since[key] } else { p.lap[key] }
             let tenths = if text(settings, "shows") == "tenths" { ".${shown / 100000000 % 10}" } else { "" }
             let value = "${countdown(shown / SECOND)}$tenths"
-            look(settings, usual(name, value), blooddeck.meters.Reading { name: if p.since[key] != 0 { "Running" } else if shown == 0 { "Ready" } else { "Stopped" }, value: value.clone(), percent: shown / SECOND % 60 * 100 / 60 })
+            look(settings, own, usual(name, value), blooddeck.meters.Reading { name: if p.since[key] != 0 { "Running" } else if shown == 0 { "Ready" } else { "Stopped" }, value: value.clone(), percent: shown / SECOND % 60 * 100 / 60, calm: true, icon: "stopwatch" })
         }
         "counter" => {
             let count = number(settings, "count", 0)
             let goal = number(settings, "goal", 0)
-            look(settings, usual(name, "$count"), blooddeck.meters.Reading { name: if goal == 0 { "Count" } else { "of $goal" }, value: "$count", percent: if goal == 0 { 0 } else { std.num.min(count * 100 / goal, 100) }, scarce: true })
+            look(settings, own, usual(name, "$count"), blooddeck.meters.Reading { name: if goal == 0 { "Count" } else { "of $goal" }, value: "$count", percent: if goal == 0 { 0 } else { std.num.min(count * 100 / goal, 100) }, calm: true, icon: "counter" })
         }
         "mute" | "volume-up" | "volume-down" => {
-            let sign = match name {
-                "volume-up" => "+ "
-                "volume-down" => "- "
-                _ => ""
-            }
-            let value = volume_label(heard, "")
+            let value = volume_label(heard)
             let percent = std.num.parse_u64(value.replace("%", "")) ?? 0
-            look(settings, usual(name, volume_label(heard, sign)), blooddeck.meters.Reading { name: "Volume", value: move value, percent: std.num.min(percent, 100) })
+            let r = blooddeck.meters.Reading { name: "Volume", value: value.clone(), percent: std.num.min(percent, 100), calm: true, icon: name.clone() }
+            if name == "mute" { return look(settings, own, usual(name, value), move r) }
+            // Under an icon, these say what they do.
+            let face = look(settings, "", titled(name, own, if name == "volume-up" { "Louder" } else { "Quieter" }), r.clone())
+            if !own.is_empty() && !face.icon.starts_with(blooddeck.glyphs.PREFIX) { return look(settings, own, move face, move r) }
+            face
         }
         "microphone" => usual(name, microphone_label(heard))
         "play-pause" => {
             let lines = heard.split("\n")
             let face = usual(name, lines[0])
-            if lines.len() > 1 && text(settings, "shows") == "title" && !lines[1].is_empty() { face.label = lines[1].clone() }
+            if lines[0] == "No player" { face.label = "Play" }
+            if lines.len() > 1 && text(settings, "shows") == "title" && !lines[1].is_empty() { face.label = lines[1].clone() } else if !own.is_empty() { face.label = move own }
             face
         }
-        "next-track" => usual(name, "Next")
-        "previous-track" => usual(name, "Previous")
-        "lock" => usual(name, if text(settings, "does") == "sleep" { "Sleep" } else { "Lock" })
+        "next-track" => titled(name, own, "Next")
+        "previous-track" => titled(name, own, "Previous")
+        "lock" => titled(name, own, if text(settings, "does") == "sleep" { "Sleep" } else { "Lock" })
         _ => usual(name, "")
     }
 }
 
-fn Plugin.timer_face(mut p: Plugin, key: u64, settings: std.json.Value, now: u64) -> Face {
+fn Plugin.timer_face(mut p: Plugin, key: u64, settings: std.json.Value, own: str, now: u64) -> Face {
     let length = std.num.min(number(settings, "minutes", 5), 1440) * 60 * SECOND
     let then = text(settings, "then")
     if then == "again" && p.ends[key] != 0 && now >= p.ends[key] && length != 0 { p.ends[key] = now + length - (now - p.ends[key]) % length }
@@ -340,8 +361,21 @@ fn Plugin.timer_face(mut p: Plugin, key: u64, settings: std.json.Value, now: u64
         return Face { label: move label, icon: blooddeck.meters.draw("fill", lit, "red") ?? icon }
     }
     let left = if end == 0 { length } else if now >= end { 0 } else { std.num.min(end - now, length) }
-    let r = blooddeck.meters.Reading { name: "Timer", value: label.clone(), percent: if length == 0 { 0 } else { (left / 1000000) * 100 / (length / 1000000) }, scarce: true }
-    look(settings, Face { label: move label, icon: move icon }, r)
+    let r = blooddeck.meters.Reading { name: "Timer", value: label.clone(), percent: if length == 0 { 0 } else { (left / 1000000) * 100 / (length / 1000000) }, scarce: true, icon: "timer" }
+    look(settings, own, Face { label: move label, icon: move icon }, move r)
+}
+
+/// A look of the date that fills the key, or its icon with the date.
+pub fn date_drawing(settings: std.json.Value, style: str) -> str needs { std.sys.Clock } {
+    let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return "" }
+    let how = text(settings, "date")
+    let label = std.time.format_civil(t, if how.is_empty() { "%a %d" } else { how })
+    match style {
+        "day" => blooddeck.faces.day(std.time.format_civil(t, "%a"), std.time.format_civil(t, "%e").trim())
+        "page" => blooddeck.faces.page(std.time.format_civil(t, "%b"), std.time.format_civil(t, "%e").trim(), std.time.format_civil(t, "%A"))
+        "number" => blooddeck.lettering.sheet(blooddeck.lettering.rows([blooddeck.lettering.Row { text: label, height: 17.0 }]))
+        _ => blooddeck.meters.draw("icon", blooddeck.meters.Reading { name: "", value: label, percent: 0, icon: "date" }, "") ?? ""
+    }
 }
 
 fn date_face(settings: std.json.Value) -> Face needs { std.sys.Clock } {
@@ -349,8 +383,8 @@ fn date_face(settings: std.json.Value) -> Face needs { std.sys.Clock } {
     let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return Face { label: "No time", icon: move icon } }
     let how = text(settings, "date")
     let label = std.time.format_civil(t, if how.is_empty() { "%a %d" } else { how })
-    if text(settings, "style") == "page" { icon = blooddeck.faces.page(std.time.format_civil(t, "%b"), std.time.format_civil(t, "%e").trim(), std.time.format_civil(t, "%A")) }
-    if text(settings, "style") == "number" { icon = blooddeck.lettering.sheet(blooddeck.lettering.rows([blooddeck.lettering.Row { text: label.clone(), height: 17.0 }])) }
+    let style = text(settings, "style")
+    if !style.is_empty() && style != "icon" { icon = date_drawing(settings, style) }
     Face { label: move label, icon: move icon }
 }
 
@@ -372,12 +406,12 @@ fn countdown(seconds: u64) -> str {
 }
 
 /// The label for what `wpctl get-volume` prints, such as `Volume: 0.58 [MUTED]`.
-fn volume_label(printed: str, sign: str) -> str {
+fn volume_label(printed: str) -> str {
     if printed.contains("MUTED") { return "Muted" }
     let words = printed.trim().split(" ")
     if words.len() < 2 { return "No sound" }
     let level = std.num.parse_f64(words[1]) catch { std.Malformed { .. } => return "No sound" }
-    "$sign${(level * 100.0 + 0.5).to_u64()}%"
+    "${(level * 100.0 + 0.5).to_u64()}%"
 }
 
 fn microphone_label(printed: str) -> str {

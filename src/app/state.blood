@@ -4,23 +4,38 @@ namespace blooddeck.state
 /// What the window shows beside the keys.
 @derive(Copy, Eq, Show)
 pub enum Panel {
-    Plugins
+    Library
     EditKey
     PickIcon
     EditProfile
     Settings
 }
 
-/// A bundled plugin's icon in the window, or an example of how it can look.
+/// A picture in the window that isn't on a key.
 pub struct ListIcon {
     name: str
     id: ui.ImageId
 }
 
-/// A key, or a plugin from the list, on its way to another key.
+/// How a key would look with one of the picks of its style.
+pub struct Look {
+    drawing: str
+    picture: Option<ui.ImageId> = .None
+}
+
+/// The amount a plugin last drew on a key.
+pub struct Measured {
+    key: u64
+    reading: blooddeck.meters.Reading
+}
+
+/// The most changes that can be undone.
+const HISTORY: u64 = 40
+
+/// A key, or something from the library, on its way to another key.
 pub struct Drag {
     from: Option<u64>
-    plugin: str = ""
+    item: str = ""
     x: f32
     y: f32
     over: Option<u64>
@@ -35,7 +50,7 @@ pub struct State {
     icon_names: Vec<str> = []
     /// Every icon the config uses that could be loaded.
     icons: Vec<blooddeck.icons.Icon> = []
-    /// The bundled plugins' icons for the list, once the window has them.
+    /// The app's own icons and frames, once the window has them.
     list_icons: Vec<ListIcon> = []
     /// What the icon browser offers, while it is open.
     choices: Vec<blooddeck.browse.Choice> = []
@@ -53,8 +68,27 @@ pub struct State {
     at_login: bool = false
     sandboxed: bool = false
     settings_error: str = ""
-    /// Whether the next key clicked trades places with the one in the form.
-    moving: bool = false
+    /// The key that was clicked, on the profile that is showing.
+    chosen: Option<u64> = .None
+    /// The looks to pick from for the key in the form, and the amounts to draw them with.
+    looks: Vec<Look> = []
+    /// Whether something happened that they may depend on.
+    looks_due: bool = false
+    readings: Vec<Measured> = []
+    /// The list that is open in the form, by its key there, or empty.
+    open_list: str = ""
+    /// Whether the plugins that can be added are listed.
+    adding: bool = false
+    /// How soon to save what was typed: after two quiet moments, one, or nothing to save.
+    typed: u64 = 0
+    /// Which field that is.
+    typed_field: str = ""
+    /// Whether the last way to leave the form was refused, so that the next one drops the changes.
+    refused_leave: bool = false
+    /// The config before each change the user made, oldest first.
+    history: Vec<str> = []
+    /// Which field the last of them was typed in, as one change is enough for all its letters.
+    history_field: str = ""
     /// What is being dragged, once it moved.
     drag: Option<Drag> = .None
     /// Whether a monitor is out of reach, for the form.
@@ -73,13 +107,13 @@ pub struct State {
     /// What each deck key shows; empty means unknown.
     drawn: Vec<str> = []
     status: str = ""
-    panel: Panel = .Plugins
+    panel: Panel = .Library
     editor: blooddeck.editor.Editor = blooddeck.editor.Editor {}
     profile_form: blooddeck.profiles.Form = blooddeck.profiles.Form {}
-    /// What the plugin list is searched for.
+    /// What the library or the icons are searched for.
     search: ui.TextField = ui.TextField {}
-    /// Why the last plugin could not be installed or removed.
-    plugin_error: str = ""
+    /// Why something from the library could not be used, installed or removed.
+    library_error: str = ""
     /// Why the config file on disk is not in use, if it isn't.
     config_error: str = ""
     peers: Vec<blooddeck.plugins.Peer> = []
@@ -107,6 +141,7 @@ pub fn State.new(move config: blooddeck.config.Config) -> State {
 /// Switches profile and resets every label to the one in the config.
 pub fn State.show_profile(mut s: State, index: u64) {
     s.profile = index
+    s.readings = []
     s.labels = Vec.filled(blooddeck.devices.MOST_KEYS, "")
     s.icon_names = Vec.filled(blooddeck.devices.MOST_KEYS, "")
     for k in s.config.profiles[index].keys {
@@ -120,10 +155,56 @@ pub fn tinted(icon: str, color: str) -> str {
     if blooddeck.glyphs.find(icon).is_some() && blooddeck.colors.is_light(color) { "$icon${blooddeck.glyphs.DARK}" } else { icon.clone() }
 }
 
-/// What `list_icons` calls the example of a plugin's pick.
-pub fn example_name(plugin: str, value: str) -> str { "$plugin $value" }
+/// Where a key is, for messages and headings.
+pub fn State.place(s: State, key: u64) -> str { "row ${key / s.model.columns + 1}, key ${key % s.model.columns + 1}" }
 
-/// The window's copy of a bundled plugin's icon or example.
+/// Whether there is nothing on a key.
+pub fn State.is_free(s: State, key: u64) -> bool {
+    for k in s.config.profiles[s.profile].keys {
+        if k.key == key { return false }
+    }
+    true
+}
+
+pub fn State.first_free(s: State) -> Option<u64> {
+    for key in 0..s.model.keys() {
+        if s.is_free(key) { return .Some(key) }
+    }
+    .None
+}
+
+/// Notes the config from before a change, so that it can be undone. `field` is what was typed in, or
+/// empty.
+pub fn State.remember(mut s: State, text: str, field: str) {
+    if !field.is_empty() && field == s.history_field { return }
+    s.history_field = field.clone()
+    s.history.push(text.clone())
+    if s.history.len() > HISTORY { s.history = s.history.slice(1, s.history.len()) }
+}
+
+/// Notes the amount that plugin `name` drew on one of its keys.
+pub fn State.put_reading(mut s: State, name: str, key: u64, reading: blooddeck.meters.Reading) {
+    if !s.plugin_keys(name).contains(key) { return }
+    s.readings.retain { m => m.key != key }
+    s.readings.push(Measured { key, reading: reading.clone() })
+}
+
+pub fn State.reading(s: State, key: u64) -> Option<blooddeck.meters.Reading> {
+    for m in s.readings {
+        if m.key == key { return .Some(m.reading.clone()) }
+    }
+    .None
+}
+
+/// Forgets the pictures of looks.
+pub fn State.drop_looks(mut s: State) {
+    for l in s.looks {
+        if l.picture is .Some(id) { s.old_pictures.push(id) }
+    }
+    s.looks = []
+}
+
+/// The window's copy of one of the app's own pictures.
 pub fn State.list_icon(s: State, name: str) -> Option<ui.ImageId> {
     for icon in s.list_icons {
         if icon.name == name && icon.id.raw != 0 { return .Some(icon.id) }
@@ -175,8 +256,32 @@ pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show
     for i in 0..config.profiles.len() {
         if config.profiles[i].name == show { index = i }
     }
+    // What a bundled plugin drew stays until it draws again, so that keys don't flash.
+    let stay: Vec<Shown> = []
+    if s.profile_name() == show {
+        for k in config.profiles[index].keys {
+            if blooddeck.catalog.meant(config, k.plugin).is_none() || !s.plugin_keys(k.plugin).contains(k.key) || !s.has_peer(k.plugin) { continue }
+            let own = s.icon_names[k.key] == plugin_icon_name(k.key)
+            stay.push(Shown { key: k.key, label: s.labels[k.key].clone(), icon: if own { s.icon_names[k.key].clone() } else { tinted(k.icon, k.color) } })
+        }
+    }
+    let readings = std.mem.take(mut s.readings)
     s.config = move config
     s.show_profile(index)
+    for k in stay {
+        s.labels[k.key] = k.label.clone()
+        s.icon_names[k.key] = k.icon.clone()
+        for m in readings {
+            if m.key == k.key { s.readings.push(Measured { key: m.key, reading: m.reading.clone() }) }
+        }
+    }
+}
+
+/// What a key showed before the config changed.
+struct Shown {
+    key: u64
+    label: str
+    icon: str
 }
 
 /// The index in `icons` of the icon on `key`.
@@ -194,6 +299,9 @@ pub fn State.pictures_stale(s: State) -> bool {
     for icon in s.icons {
         if icon.uploaded.is_none() { return true }
     }
+    for l in s.looks {
+        if l.picture.is_none() { return true }
+    }
     !s.old_pictures.is_empty()
 }
 
@@ -208,13 +316,13 @@ pub fn State.forget_drawn(mut s: State) {
     s.drawn = Vec.filled(blooddeck.devices.MOST_KEYS, "")
 }
 
-/// The line under the keys: whatever needs attention.
+/// Whatever needs attention, or empty.
 pub fn State.notice(s: State) -> str {
     let parts: Vec<str> = []
     if s.deck < 0 { parts.push("No deck connected. Plug it in and it shows up here.") }
     if !s.config_error.is_empty() { parts.push(s.config_error.clone()) }
     if !s.status.is_empty() { parts.push(s.status.clone()) }
-    std.text.join(parts, "\n")
+    std.text.join(parts, " ")
 }
 
 /// Stores the new key states and returns the keys that changed.
@@ -238,6 +346,14 @@ pub fn State.action(s: State, key: u64) -> blooddeck.config.Action {
     .None
 }
 
+/// The plugin a key of the current profile belongs to, or empty.
+pub fn State.plugin_on(s: State, key: u64) -> str {
+    for k in s.config.profiles[s.profile].keys {
+        if k.key == key { return k.plugin.clone() }
+    }
+    ""
+}
+
 /// The keys on the current profile that belong to plugin `name`.
 pub fn State.plugin_keys(s: State, name: str) -> Vec<u64> {
     [k.key for k in s.config.profiles[s.profile].keys if !name.is_empty() && k.plugin == name]
@@ -249,7 +365,7 @@ pub fn State.plugin_view(s: State, name: str) -> Vec<blooddeck.plugins.PluginKey
     for k in s.config.profiles[s.profile].keys {
         if name.is_empty() || k.plugin != name { continue }
         let none = std.json.Value.parse("{}") ?? .Null
-        out.push(blooddeck.plugins.PluginKey { key: k.key, settings: if k.settings is .Some(v) { v.clone() } else { move none } })
+        out.push(blooddeck.plugins.PluginKey { key: k.key, label: k.label.clone(), settings: if k.settings is .Some(v) { v.clone() } else { move none } })
     }
     out
 }

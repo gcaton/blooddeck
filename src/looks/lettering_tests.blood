@@ -1,15 +1,21 @@
 namespace blooddeck.lettering
 
-test "every letter that dates and words need exists" {
-    for c in std.bytes.of_str("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/-'%.") {
-        assert !letter(c).0.is_empty()
+test "every letter that keys need exists" {
+    for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:/-'%.,°äöüßéñ".chars() {
+        assert !outline(c, .Bold).0.is_empty() && !outline(c, .Semibold).0.is_empty()
     }
 }
 
-test "a degree sign is one letter, and unknown ones leave a gap" {
-    assert !letter(0xB0).0.is_empty() && letter('!').0.is_empty()
+test "text has a path for each letter and a gap for others" {
     assert line("5°", 36.0, 0.0, 6.0, WIDEST).split("<path").len() == 3
+    assert text("5 5", 50.0, 50.0, 20.0, 90.0, .Semibold).split("<path").len() == 3
     assert line("", 36.0, 0.0, 6.0, WIDEST).is_empty()
+}
+
+test "text shrinks to fit" {
+    assert width("Processor", 20.0, .Bold) > width("CPU", 20.0, .Bold)
+    assert text("CPU", 50.0, 50.0, 20.0, 90.0, .Bold).contains("scale(0.02000)")
+    assert !text("Processor heat", 50.0, 50.0, 20.0, 60.0, .Bold).contains("scale(0.02000)")
 }
 
 test "arcs know the long way round" {

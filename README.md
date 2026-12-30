@@ -32,7 +32,8 @@ The window app reads `~/.config/blooddeck/config.json` at start and writes an ex
 none. Saved changes apply within about a second; a file with mistakes is ignored and the window says
 why. Keys are numbered from 0, left to right, top to bottom. Keys that the
 connected deck lacks, up to 35, are kept. Each key can have a
-`label`, an `icon`, a background `color` such as `"#234a9c"` and at most one action:
+`label`, an `icon`, a background `color` such as `"#27458f"` and at most one of these, except that
+a plugin that only shows something can have one of the others too:
 
 | Field | Example | Does |
 |---|---|---|
@@ -42,13 +43,11 @@ connected deck lacks, up to 35, are kept. Each key can have a
 | `plugin` | `"counter"` | Hands the key to a plugin |
 
 `icon` is a picture file (PNG, JPEG, WebP or SVG; `~/` works, other paths are relative to the config
-folder) or the name of an installed app's icon, such as `"firefox"`. **Browse** in the window lists the app's own icons, those of installed apps,
+folder) or the name of an installed app's icon, such as `"firefox"`. **More icons** in the window lists the app's own icons, those of installed apps,
 and pictures in the config folder and its `icons` folder.
 
-Or edit keys in the window: click one, fill in the form, press Enter or Save. Saving rewrites
-`config.json` in a standard layout. Commands take quotes, but `~`, `$VAR` and pipes need
-`sh -c '...'`. Unknown fields in the file are
-refused, so a misspelt one is never dropped.
+The window does all of this too, see below, and rewrites `config.json` in a standard layout. Commands take quotes, but
+`~`, `$VAR` and pipes need `sh -c '...'`. Unknown fields in the file are refused, so a misspelt one is never dropped.
 
 `"brightness": 60` at the top level sets the deck's brightness; without it the deck keeps its own.
 
@@ -59,23 +58,31 @@ Closing the window hides it in the tray when the desktop has one; otherwise it q
 
 The deck can be unplugged and plugged back in at any time, or be missing at start.
 
-Drag a key onto another to trade places. **Move** in the form does the same with the next key you click, and **Clear** empties it.
-Clicking another key saves what you typed; **Close** drops it.
+## The window
 
-**Settings** has the brightness, start at login, the config folder, and the version. The tray menu
-opens it too.
+The deck is on the left, with the profiles under it. The **Library** on the right has all that can go on a key, in groups.
 
-**Edit profile** in the window renames the profile showing, adds a new one after it, or deletes it.
-Keys that switch to a renamed profile follow. A profile that keys elsewhere switch to can't be
-deleted until those keys are changed. It also lists all profiles, to pick one.
+- Drag something from the library onto a key, or click it to fill the first empty key. Or click a key first, to choose what
+  goes there.
+- Click a key in use to change it: its look or icon, label, colour, and what happens **when pressed**. **Change** puts
+  something else on it, **Clear key** empties it.
+- Drag a key onto another to trade places.
+- Every change is saved and on the deck at once. **Undo**, or Ctrl+Z, takes back the last ones. If something can't be
+  used, such as an unknown hotkey, the form says so and stays until it is right or you leave it twice.
+- **Done**, Escape or a second click on the key goes back to the library.
+
+Click a profile to show it, and again to rename or delete it. **New profile** adds one. Keys that switch to a renamed
+profile follow. A profile that keys elsewhere switch to can't be deleted until those keys are changed.
+
+**Settings** has the brightness, start at login, the config folder, and the version. The tray menu opens it too.
 
 The keys grow and shrink with the window.
 
 ## Plugins
 
-The list beside the keys searches the plugins that come with the app. **Install** adds one and
-**Remove** takes it away. Or click a key and press **Use** next to a plugin, which installs it too if
-need be. Or drag one from the list onto an empty key.
+Everyday ones are in the library from the start. **Add more plugins** below it lists the others to **Install** or
+**Remove**: battery, all temperatures, monitor, previous track, microphone, Discord, timer, stopwatch, counter and macro.
+A search finds those too.
 
 | Plugin | Shows or does | Options |
 |---|---|---|
@@ -99,9 +106,9 @@ need be. Or drag one from the list onto an empty key.
 | Macro | Plays keystrokes and clicks | See below |
 | Discord | Mutes or deafens you | See below |
 
-Looks for an amount are the icon, a key that **fills** up, a drop of blood, chart, bars, ring, dial, blocks, one bar
-per processor core, thermometer, battery cell, and just the number. All but the icon and number can turn from green to amber to
-red, or keep one colour. A click in the form shows one at once.
+Looks for an amount are Fill, Blood, Blocks, Ring, Gauge, Number, Chart, Bars and Icon, and for some also one bar per
+processor core, a thermometer or a battery. All but the icon and number can change colour with the amount, or keep one. The form
+shows each as the key would have it now.
 
 Temperature lists every sensor that Linux knows, with its reading now: the processor as a whole and each core, SSDs,
 memory, graphics and the mainboard, as far as the computer has them. Linux names some only by number.
@@ -140,7 +147,7 @@ have no standard number; the two in the list are Dell's. Picture-by-picture and 
 ### Macro
 
 Press **Record** in the form, then type, click and scroll in the red box, and press **Stop recording**. Or
-write the steps, separated by commas. The form lists them all under the field; click one to change or delete it,
+write the steps, separated by commas. The form lists them all; click one to change or delete it,
 and one with a red edge has a mistake. Waits that are skipped are not listed:
 
 | Step | Does |
@@ -189,7 +196,7 @@ step by step, with `examples/dice.py` as the example, and says how to add one to
 ## Limits
 
 On GNOME the window runs through XWayland, so it can look soft on fractional display scaling.
-Labels use one font, so
+Labels use one font, Sofia Sans, so
 scripts it lacks show as boxes. SVG icons that rely on radial gradients, masks or filters draw
 incompletely; use a PNG for those. A changed picture file shows after the next config change.
 
@@ -218,13 +225,13 @@ Unit tests sit beside what they test, as `NAME_tests.blood`.
 | `src/app/` | The app: `window` is the main loop, `views` what it draws, `host` runs plugins, `saving` changes the config file, `deck` handles the connected deck; `config`, `state`, starting programs, settings, the command line (`main`) |
 | `src/deck/` | `devices` has one row per known deck; wire formats, Linux hidraw access, drawing and encoding key pictures |
 | `src/forms/` | What the forms for keys and profiles and the icon browser know, without drawing |
-| `src/looks/` | Icons, colours, and the drawings that plugins put on keys |
+| `src/looks/` | Icons, colours, the font, and the drawings that plugins put on keys |
 | `src/plugins/` | Plugin messages and restarts; `catalog` lists the bundled plugins and their options; `bundled`, `macros`, `monitor` and `discord` are them, `measuring` and `sensors` read the computer |
 | `src/desktop/` | D-Bus, tray icon, title bar, virtual keyboard, monitors |
 | `docs/` | How to write a plugin |
 | `examples/` | Example plugins, in Python and Blood |
 | `tests/e2e/` | End-to-end tests |
-| `packaging/` | Flatpak, desktop entry, app icon, udev rules |
+| `packaging/` | Flatpak, desktop entry, app icon, font licence, udev rules |
 | `build/` | Where `just` puts programs; not in git |
 
 ## Licence
@@ -232,5 +239,8 @@ Unit tests sit beside what they test, as `NAME_tests.blood`.
 GPL-3.0-or-later, see `LICENSE.md`. Informed by [OpenDeck](https://github.com/nekename/OpenDeck)
 (GPL-3.0-or-later). `protocol.blood` and `devices.blood` are derived from
 [elgato-streamdeck](https://github.com/OpenActionAPI/rust-elgato-streamdeck) (MPL-2.0).
+
+`src/looks/typeface.blood` and `outlines.blood` hold the font [Sofia Sans](https://github.com/lettersoup/Sofia-Sans), under the
+SIL Open Font License in `packaging/fonts/OFL.txt`. `make.py` beside it made them.
 
 Not affiliated with Elgato.

@@ -117,22 +117,15 @@ with Session() as s:
         time.sleep(0.4)  # the icon and the label may not change in one go
         return changed
 
-    w.resize(1000, 760)  # tall enough for the whole form
     w.click_key(0)
-    w.in_side(100, 327)
-    w.type("discord")
-    time.sleep(0.3)
-    w.in_side(-37, 375)
+    w.take("discord")
     s.check("a key can be given the Discord plugin", until(lambda: (s.entry(0) or {}).get("plugin") == "discord"), s.load())
     time.sleep(0.4)
     w.shot("form.png")
-    # Where the form has the two fields.
-    w.in_side(80, 461)
+    w.click_on("side/form/app/portal")
     s.check("a button opens Discord's page for making an app", until(lambda: (tools / "opened").exists() and "discord.com/developers" in (tools / "opened").read_text()))
-    w.in_side(100, 521)
-    w.type("4242")
-    w.in_side(100, 585)
-    w.type("hush")
+    w.fill("side/form/app/app-id", "4242")
+    w.fill("side/form/app/secret", "hush")
     w.shot("typed.png")
     off = shows(0, lambda: w.press("Return"))
     s.check("the app is saved for the user only", app_file.exists() and app_file.stat().st_mode & 0o777 == 0o600 and json.loads(app_file.read_text()) == {"id": "4242", "secret": "hush"})

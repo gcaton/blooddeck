@@ -72,7 +72,6 @@ with Session() as s:
     time.sleep(0.5)
     s.check("a setting it lacks is left alone", 0x62 not in m.values and m.bad == 0, m.values)
 
-    w.resize(1000, 1000)
     w.click_key(0)
     time.sleep(0.4)
     w.shot("brightness.png")
@@ -88,7 +87,7 @@ open(here + "/args", "a").write("\\0".join(sys.argv[1:]) + "\\n")
 if not os.path.exists(here + "/yes"): sys.exit(126)
 os.chmod(open(here + "/yes").read(), 0o600)
 """
-ALLOW = (62, 620)
+ALLOW = "side/form/access/allow"
 
 with Session() as s:
     m = Monitor(s.folder / "monitor")
@@ -105,12 +104,11 @@ with Session() as s:
     w = Window(s, app)
     until(lambda: len(deck.drawn) == 15)
     time.sleep(1)
-    w.resize(1000, 1000)
     w.click_key(0)
     time.sleep(0.4)
     w.shot("locked.png")
     s.check("nothing asks for a password by itself", not asked())
-    w.in_side(*ALLOW)
+    w.click_on(ALLOW)
     s.check("the button does", until(lambda: len(asked()) == 1), asked())
     time.sleep(1.5)
     w.shot("refused.png")
@@ -118,7 +116,7 @@ with Session() as s:
     rules = (pathlib.Path(__file__).parents[2] / "packaging/60-blooddeck.rules").read_text()
     s.check("it brings the rule from packaging along", program[4] in rules.splitlines() and program[5] == "/etc/udev/rules.d/60-blooddeck-monitor.rules", program)
     (tools / "yes").write_text(os.ttyname(m.theirs))
-    w.in_side(ALLOW[0], ALLOW[1] + 26)
+    w.click_on(ALLOW)
     s.check("one can try again", until(lambda: len(asked()) == 2), asked())
     time.sleep(4)
     w.shot("allowed.png")

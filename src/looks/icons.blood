@@ -2,7 +2,7 @@
 namespace blooddeck.icons
 
 /// Icon sides in pixels: above a label, alone on a key, and as uploaded to the window.
-pub const SMALL: u32 = 42
+pub const SMALL: u32 = 35
 pub const LARGE: u32 = 60
 pub const WINDOW: u32 = 256
 
@@ -128,11 +128,19 @@ pub fn picture(name: str, drawing: str, ink: str) -> Icon fails { image.Error } 
     icon
 }
 
-fn draw_svg(bytes: [u8], side: u32) -> image.Image fails { image.Error } {
-    let s = svg.render(bytes, side.to_u64(), side.to_u64()) catch {
+fn draw_svg(bytes: [u8], side: u32) -> image.Image fails { image.Error } { rendered(bytes, side, side)? }
+
+/// An SVG as a picture of that size.
+pub fn drawing(text: str, w: u32, h: u32) -> image.Image fails { image.Error } { rendered(std.bytes.of_str(text), w, h)? }
+
+/// A picture with nothing on it.
+pub fn blank(side: u32) -> image.Image { image.Image { w: side, h: side, pixels: Vec.filled(side.to_u64() * side.to_u64() * 4, 0u8) } }
+
+fn rendered(bytes: [u8], w: u32, h: u32) -> image.Image fails { image.Error } {
+    let s = svg.render(bytes, w.to_u64(), h.to_u64()) catch {
         svg.Error.InvalidDimension | svg.Error.LimitExceeded | svg.Error.CanvasTooLarge { .. } => fail image.Error.Malformed
     }
-    image.Image { w: side, h: side, pixels: move s.pixels }
+    image.Image { w, h, pixels: move s.pixels }
 }
 
 /// Scales `source` to fit a square, centred, keeping its shape.
@@ -151,6 +159,18 @@ pub fn fit(source: image.Image, side: u32) -> image.Image fails { image.Error } 
         }
     }
     image.Image { w: side, h: side, pixels: move pixels }
+}
+
+/// A square picture on a colour.
+pub fn over(color: (u8, u8, u8), top: image.Image) -> image.Image {
+    let pixels: Vec<u8> = Vec.filled(top.pixels.len(), 255u8)
+    for i in 0..pixels.len() / 4 {
+        pixels[i * 4] = color.0
+        pixels[i * 4 + 1] = color.1
+        pixels[i * 4 + 2] = color.2
+    }
+    paint(mut pixels, top.w, top, 0, 0)
+    image.Image { w: top.w, h: top.h, pixels: move pixels }
 }
 
 /// Paints `top` over an opaque square picture `side` pixels wide, at (`left`, `y`).
