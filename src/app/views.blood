@@ -623,7 +623,7 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         }
         // A click on a step further down selects it here, so this has to stay in sight.
         for i in 0..e.options.len() {
-            if e.options[i].setting.words { draw_input(mut v, "option$i", "Steps, such as ctrl+c, enter", e.options[i].number, .Option { index: i }) }
+            if e.options[i].setting.name == "steps" { draw_input(mut v, "option$i", "Steps, such as ctrl+c, enter", e.options[i].number, .Option { index: i }) }
         }
     }
     let looks = e.looks()
@@ -821,7 +821,7 @@ fn draw_option(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width
     let o = e.options[option]
     // Fields and the record pad stay where the focus finds them.
     if o.setting.picks.is_empty() {
-        if o.setting.words {
+        if o.setting.name == "steps" {
             draw_pad(s, mut v)
             return draw_steps(s, mut v, option, width)
         }
@@ -835,6 +835,9 @@ fn draw_option(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width
         let list = "list$option"
         draw_select(s, mut v, list, titles[o.pick], width)
         if s.open_list == list { draw_list(mut v, "picks", titles, .Some(o.pick), |i| .Choice { option, index: i }) }
+        if o.setting.source == e.plugin && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
+            draw_tip(mut v, "detail", r.detail)
+        }
     }
 }
 

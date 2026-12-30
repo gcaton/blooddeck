@@ -125,6 +125,9 @@ fn show_key(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs, std.s
     s.panel = .Library
     let .Some(key) = s.chosen else { return }
     let around = blooddeck.editor.Around { found: blooddeck.catalog.look_around(), apps: blooddeck.browse.apps(blooddeck.icons.data_dirs()) }
+    for f in s.discovered {
+        around.found.push(f.clone())
+    }
     let .Some(form) = blooddeck.editor.Editor.open(s.config, s.profile, key, around) else { return }
     s.editor = form.clone()
     s.locked = s.editor.plugin == "monitor" && blooddeck.access.is_locked()

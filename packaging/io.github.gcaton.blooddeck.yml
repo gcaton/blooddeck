@@ -16,7 +16,7 @@ finish-args:
   - --device=all
   # The tray icon.
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Keys start the user's programs, and plugins run wpctl and busctl. All of that is outside.
+  # Keys start the user's programs. Plugins use host tools including wpctl, busctl, curl and Avahi.
   - --talk-name=org.freedesktop.Flatpak
   # Icons of installed apps.
   - --filesystem=host-os:ro

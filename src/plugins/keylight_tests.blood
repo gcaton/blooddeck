@@ -1,0 +1,96 @@
+namespace blooddeck.keylight
+
+fn key(settings: str) -> std.json.Value fails { std.json.Bad } { std.json.Value.parse("{$settings}")? }
+
+fn lamp(on: u64, brightness: u64, temperature: u64) -> blooddeck.elgato.Light {
+    blooddeck.elgato.Light { on, brightness, temperature }
+}
+
+test "Key Light power toggles the group together and leaves other settings alone" {
+    let dark = lamp(0, 35, 200)
+    let lit = lamp(1, 60, 300)
+    assert change(key("")?, dark, false) == "\"on\":1"
+    assert change(key("")?, dark, true) == "\"on\":0"
+    assert change(key("")?, lit, true) == "\"on\":0"
+    assert change(key("\"action\":\"on\"")?, lit, true) == "\"on\":1"
+    assert change(key("\"action\":\"off\"")?, dark, false) == "\"on\":0"
+    assert reading(.Null, [dark, lit], 2).value == "1/2 on"
+    assert reading(.Null, [dark], 1).icon == "keylight-off"
+    assert reading(.Null, [lit, lamp(1, 40, 200)], 2).value == "50%"
+    assert reading(.Null, [lit], 2).value == "1 offline"
+    assert reading(.Null, [], 2).value == "Offline"
+}
+
+test "Key Light form shows live power, brightness and temperature separately from a preset" {
+    let preset = key("\"action\":\"preset\",\"brightness\":60,\"kelvin\":5000")?
+    let left = lamp(0, 13, 210)
+    let right = lamp(0, 14, 196)
+    let r = reading(preset, [left, right], 2)
+    assert r.detail == "0 of 2 on  ·  13–14%  ·  4750–5100 K" && r.value == "60% 5000K"
+    let brighter = reading(key("\"action\":\"brighter\"")?, [left], 1)
+    assert brighter.detail == "Off  ·  13%  ·  4750 K" && brighter.value == "13%"
+}
+
+test "Key Light keeps the adjustment keys useful when only one lamp answers" {
+    let left = lamp(1, 35, 200)
+    let dim = reading(key("\"action\":\"dimmer\"")?, [left], 2)
+    let cool = reading(key("\"action\":\"cooler\"")?, [left], 2)
+    assert dim.value == "35%" && dim.icon == "keylight-down"
+    assert cool.value == "5000K" && cool.icon == "keylight-cool"
+    assert dim.detail == "1 on, 1 offline  ·  35%  ·  5000 K" && cool.detail == dim.detail
+}
+
+test "Key Light relative steps stop at the limits and a preset sets all three fields" {
+    let l = lamp(1, 50, 200)
+    let up = key("\"action\":\"brighter\"")?
+    let down = key("\"action\":\"dimmer\",\"step\":30")?
+    let warmer = key("\"action\":\"warmer\"")?
+    let cooler = key("\"action\":\"cooler\",\"kelvin_step\":1000")?
+    assert change(up, l, true) == "\"brightness\":60" && change(up, lamp(1, 99, 200), true) == "\"brightness\":100"
+    assert change(down, l, true) == "\"brightness\":20" && change(down, lamp(1, 15, 200), true) == "\"brightness\":1"
+    assert change(warmer, l, true) == "\"temperature\":211" && change(warmer, lamp(1, 1, 344), true) == "\"temperature\":344"
+    assert change(cooler, l, true) == "\"temperature\":167" && change(cooler, lamp(1, 1, 143), true) == "\"temperature\":143"
+    assert change(key("\"action\":\"brightness\",\"brightness\":42")?, l, true) == "\"brightness\":42"
+    assert change(key("\"action\":\"temperature\",\"kelvin\":4000")?, l, true) == "\"temperature\":250"
+    assert change(key("\"action\":\"preset\",\"brightness\":75,\"kelvin\":4000")?, l, true) == "\"on\":1,\"brightness\":75,\"temperature\":250"
+    assert reading(warmer, [lamp(1, 1, 344)], 1).percent == 0 && reading(cooler, [lamp(1, 1, 143)], 1).percent == 100
+}
+
+test "Key Light rejects invalid settings before doing arithmetic or sending a request" {
+    for s in [
+        "\"action\":\"bad\"", "\"action\":false", "\"action\":\"dimmer\",\"step\":0"
+        "\"action\":\"brighter\",\"step\":18446744073709551615", "\"action\":\"warmer\",\"kelvin_step\":-1"
+        "\"action\":\"preset\",\"brightness\":101", "\"action\":\"preset\",\"kelvin\":0"
+        "\"light\":\"manual\"", "\"host\":\"lamp.local\",\"port\":65536", "\"host\":\"x/y\""
+    ] {
+        assert !problem(key(s)?).is_empty()
+    }
+}
+
+test "Key Light addresses stay distinct and a missing lamp never controls another one" {
+    let a = blooddeck.elgato.Lamp { id: "a.local", title: "Left", address: "192.0.2.1", port: 9123, interface: "eth0" }
+    let b = blooddeck.elgato.Lamp { id: "b.local", title: "Right", address: "192.0.2.2", port: 9124, interface: "eth0" }
+    let p = Lights { lamps: [a.clone(), b.clone(), a.clone()] }
+    assert p.urls(key("")?) == [a.url(), b.url()]
+    assert p.urls(key("\"light\":\"b.local\"")?) == [b.url()]
+    assert p.urls(key("\"light\":\"gone.local\"")?).is_empty()
+    assert p.urls(key("\"host\":\"lamp.local\",\"port\":9125")?) == ["http://lamp.local:9125/elgato/lights"]
+    assert p.urls(key("\"light\":\"a.local\",\"host\":\"lamp.local\"")?) == [a.url()]
+}
+
+test "Key Light discovery refreshes an open form without changing its selection or typing" {
+    let config = blooddeck.config.parse("{\"plugins\":[{\"name\":\"keylight\"}],\"profiles\":[{\"name\":\"p\",\"keys\":[{\"key\":1,\"plugin\":\"keylight\",\"settings\":{\"light\":\"right.local\"}}]}]}")?
+    let .Some(e) = blooddeck.editor.Editor.open(config, 0, 1, blooddeck.editor.Around {}) else { fail NotFound {} }
+    let s = blooddeck.state.State.new(move config)
+    s.editor = e.clone()
+    let left = blooddeck.plugins.Device { id: "left.local", title: "Left" }
+    let right = blooddeck.plugins.Device { id: "right.local", title: "Right" }
+    s.set_devices("keylight", [left.clone(), right.clone()])
+    assert !s.editor.is_changed() && s.editor.picked("light") == "\"right.local\""
+    s.editor.label.value = "Desk"
+    s.set_devices("keylight", [left.clone()])
+    assert s.editor.picked("light") == "\"right.local\"" && s.editor.is_changed()
+    s.set_devices("keylight", [right.clone()])
+    assert s.editor.label.value == "Desk" && s.editor.picked("light") == "\"right.local\""
+    assert !s.editor.presses && s.editor.looks().is_some()
+}

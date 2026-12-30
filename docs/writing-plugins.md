@@ -103,8 +103,13 @@ Bundled plugins are part of the app's program, show in the library, and have opt
    - `setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])` is a choice. The first is
      the usual one. A pick's value is JSON.
    - `Setting { name: "step", caption: "Step", start: 1 }` is a number to type.
+   - `Setting { name: "host", caption: "Host name", words: true }` is a text field.
    - `looks([...])` adds the looks for an amount, and their colours. `example` has the amount to show before there is one.
    - `sensor("Fan", [...], "fans")` adds what the computer has. To add another kind, extend `SOURCES` and `look_around`.
+   - For devices that take time to find, set the option's `source` to the bundled plugin's name and include at least
+     one initial pick. Send `{"event":"set_devices","devices":[{"id":"lamp.local","title":"Desk"}]}` to replace
+     the discovered choices. The form keeps the selected ID and anything being typed. A reading's optional
+     `detail` appears beneath the picker. See `keylight.blood` and `bundled.blood`.
 2. **`src/looks/glyphs.blood`**: add an icon with the same name to `LIST` and its shapes, on a 24 by 24 grid, drawn in lines.
 3. **What it does:**
    - Shows an amount: add it to `measures` and `Meter.update` in `src/plugins/measuring.blood`. Its method ends with

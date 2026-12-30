@@ -46,7 +46,7 @@ pub struct Found {
     picks: Vec<Pick>
 }
 
-pub const SOURCES: [str; 6] = ["temperatures", "fans", "batteries", "disks", "adapters", "monitors"]
+pub const SOURCES: [str; 7] = ["temperatures", "fans", "batteries", "disks", "adapters", "monitors", "keylight"]
 
 fn found_pick(s: blooddeck.sensors.Sensor, unit: str) -> Pick {
     Pick { value: (std.json.Value.Str { value: s.id.clone() }).encode(), title: if unit.is_empty() { s.title.clone() } else { "${s.title}, ${s.now}$unit" } }
@@ -98,6 +98,7 @@ fn example(plugin: str) -> blooddeck.meters.Reading {
         "stopwatch" => ("Running", "0:37", 62)
         "counter" => ("Count", "7", 70)
         "monitor" => ("Bright", "58%", 58)
+        "keylight" => ("Light", "60%", 60)
         _ => ("Volume", "58%", 58)
     }
     blooddeck.meters.Reading { name, value, percent, icon: plugin.clone(), calm: true, history: [30, 34, 28, 40, 52, 47, 60, 72, 66, 58, 44, percent], parts: [62, 35, 88, 20, 47, 71, 15, 54] }
@@ -165,6 +166,25 @@ fn volume_options() -> Vec<Setting> {
     looks(["fill", "blocks", "ring", "dial", "number", "icon"])
 }
 
+fn keylight_options() -> Vec<Setting> {
+    let options: Vec<Setting> = [
+        Setting { name: "light", caption: "Light", source: "keylight", picks: [pick("\"all\"", "All Key Lights"), pick("\"manual\"", "Enter an address")] }
+        Setting { name: "host", caption: "IP address or host name", words: true, over: "light", among: ["\"manual\""] }
+        Setting { name: "port", caption: "Port", start: 9123, over: "light", among: ["\"manual\""] }
+        setting("action", "A press", [
+            pick("\"toggle\"", "Toggle power"), pick("\"on\"", "Turn on"), pick("\"off\"", "Turn off")
+            pick("\"brighter\"", "Brighter"), pick("\"dimmer\"", "Dimmer"), pick("\"brightness\"", "Set brightness")
+            pick("\"warmer\"", "Warmer"), pick("\"cooler\"", "Cooler"), pick("\"temperature\"", "Set colour temperature")
+            pick("\"preset\"", "Turn on with a preset")
+        ])
+        Setting { name: "step", caption: "Percent per press", start: 10, over: "action", among: ["\"brighter\"", "\"dimmer\""] }
+        Setting { name: "kelvin_step", caption: "Kelvin per press", start: 250, over: "action", among: ["\"warmer\"", "\"cooler\""] }
+        Setting { name: "brightness", caption: "Brightness (1–100%)", start: 60, over: "action", among: ["\"brightness\"", "\"preset\""] }
+        Setting { name: "kelvin", caption: "Colour temperature (2900–7000 K)", start: 5000, over: "action", among: ["\"temperature\"", "\"preset\""] }
+    ]
+    both(move options, looks(["fill", "blocks", "ring", "dial", "number", "icon"]))
+}
+
 fn count(name: str, caption: str, start: u64) -> Vec<Setting> { [Setting { name: name.clone(), caption: caption.clone(), start }] }
 
 fn pick(value: str, title: str) -> Pick { Pick { value: value.clone(), title: title.clone() } }
@@ -210,6 +230,7 @@ pub fn all() -> Vec<Entry> {
         Entry { name: "battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard.", options: both(looks(plus(SHARE, "cell")), [sensor("Battery of", [pick("\"\"", "The first one")], "batteries")]) }
         Entry { name: "temperatures", about: "Lists how hot the processor, graphics, SSD and memory are.", options: [move celsius] }
         Entry { name: "monitor", presses: true, about: "Changes the brightness, contrast, volume or input of a Dell or other monitor, or turns it off.", options: monitor_options() }
+        Entry { name: "keylight", presses: true, about: "Controls Elgato Key Light and Key Light Air over Wi-Fi. Change power, brightness or colour temperature, or apply a preset.", options: keylight_options() }
         Entry { name: "mute", presses: true, about: "Shows the volume. Press to turn the sound off and on.", options: volume_options() }
         Entry { name: "play-pause", presses: true, about: "Controls the music or video that is playing.", options: [setting("shows", "Label shows", [pick("\"\"", "Play or pause"), pick("\"title\"", "The title")])] }
         Entry { name: "volume-up", presses: true, about: "Makes the sound louder.", options: both(both(volume_options(), count("percent", "Percent per press", 5)), [
@@ -305,6 +326,7 @@ fn listed() -> Vec<Item> {
         Item { id: "battery", title: "Battery", label: "Battery", icon: "battery", group: 0, plugin: "battery", preset: BLOCKS, extra: true }
         Item { id: "temperatures", title: "All temperatures", label: "", icon: "temperature", group: 0, plugin: "temperatures", extra: true }
         Item { id: "monitor", title: "Monitor", label: "Bright", icon: "monitor", group: 0, plugin: "monitor", preset: BLOCKS, extra: true }
+        Item { id: "keylight", title: "Key Light", label: "Light", icon: "keylight", group: 0, plugin: "keylight", extra: true }
         Item { id: "mute", title: "Volume", label: "Volume", icon: "mute", group: 1, plugin: "mute", preset: BLOCKS }
         Item { id: "play-pause", title: "Play or pause", label: "Play", icon: "play-pause", group: 1, plugin: "play-pause" }
         Item { id: "volume-up", title: "Volume up", label: "Louder", icon: "volume-up", group: 1, plugin: "volume-up" }

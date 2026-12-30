@@ -1,0 +1,59 @@
+namespace blooddeck.elgato
+
+fn service(protocol: str, id: str, address: str) -> str {
+    "=;eth0;$protocol;Elgato\\032Key\\032Light\\032Air\\032$id;_elg._tcp;local;elgato-key-light-air-$id.local;$address;9123;\"sf=0\"\n"
+}
+
+test "Key Light discovery groups announcements by host and prefers a routable IPv4 address" {
+    let four = service("IPv4", "ABC1", "192.0.2.10")
+    let six = service("IPv6", "ABC1", "fe80::9")
+    let local = service("IPv4", "ABC1", "169.254.3.4")
+    for announcements in ["$local$six$four", "$four$six$local", "$six$four$four"] {
+        let lights = advertised(announcements)
+        assert lights.len() == 1
+        assert lights[0].title == "Key Light Air ABC1" && lights[0].id == "elgato-key-light-air-abc1.local"
+        assert lights[0].url() == "http://192.0.2.10:9123/elgato/lights"
+    }
+    assert advertised("$local$six")[0].url() == "http://[fe80::9%25eth0]:9123/elgato/lights"
+}
+
+test "Key Light Air can advertise the same link-local IPv4 on both protocols" {
+    let four = service("IPv4", "a123", "169.254.12.13")
+    let six = service("IPv6", "a123", "169.254.12.13")
+    let lamps = advertised("${service("IPv4", "bb45", "192.0.2.2")}$four$six")
+    resolve(mut lamps, "bad line here\nelgato-key-light-air-a123.local\tfe80::22:3333\nelgato-key-light-air-bb45.local\tfe80::1\n")
+    assert lamps.len() == 2 && lamps[0].url() == "http://[fe80::22:3333%25eth0]:9123/elgato/lights"
+    assert lamps[1].address == "192.0.2.2"
+}
+
+test "Key Light discovery ignores other services, unresolved names and invalid addresses" {
+    let good = service("IPv4", "ff00", "192.0.2.1")
+    assert advertised("+;eth0;IPv4;Other;_elg._tcp;local\n").is_empty()
+    assert advertised(good.replace("elgato-key-light-air", "elgato-light-strip")).is_empty()
+    assert advertised(good.replace("_elg._tcp", "_other._tcp")).is_empty()
+    assert advertised(good.replace("9123", "99999")).is_empty()
+    assert advertised(good.replace("192.0.2.1", "somewhere/path")).is_empty()
+    assert advertised(good.replace("ff00.local", "ff00@elsewhere.local")).is_empty()
+}
+
+test "Key Light addresses accept one host and a valid port" {
+    assert manual("lamp.local", 9123) == "http://lamp.local:9123/elgato/lights"
+    assert manual("127.0.0.1", 12345) == "http://127.0.0.1:12345/elgato/lights"
+    assert manual("::1", 9123) == "http://[::1]:9123/elgato/lights"
+    assert manual("fe80::9%eth0", 9123) == "http://[fe80::9%25eth0]:9123/elgato/lights"
+    for host in ["", "a:123", "--help", "x/y", "http://a", "a@b", "a b", "a{1,2}", "a\nb", "fe80::9", "fe80::9%a/path", "310.0.0.1", "127.1"] {
+        assert manual(host, 9123).is_empty()
+    }
+    assert manual("lamp", 0).is_empty() && manual("lamp", 65536).is_empty()
+}
+
+test "Key Light replies need one valid light" {
+    let light = "{\"on\":0,\"brightness\":13,\"temperature\":210}"
+    let reply = "{\"numberOfLights\":1,\"lights\":[$light]}"
+    assert parse(reply) == .Some(Light { on: 0, brightness: 13, temperature: 210 })
+    assert parse("bad").is_none() && parse("{\"lights\":[]}").is_none()
+    assert parse(reply.replace(light, "$light,$light")).is_none()
+    assert parse(reply.replace("13", "101")).is_none() && parse(reply.replace("210", "0")).is_none()
+    assert parse(reply.replace("\"on\":0", "\"on\":2")).is_none()
+    assert parse(reply.replace("temperature", "hue")).is_none()
+}

@@ -75,6 +75,8 @@ pub struct State {
     /// Whether something happened that they may depend on.
     looks_due: bool = false
     readings: Vec<Measured> = []
+    /// Devices found by plugins while the window stays responsive.
+    discovered: Vec<blooddeck.catalog.Found> = []
     /// The list that is open in the form, by its key there, or empty.
     open_list: str = ""
     /// Whether the plugins that can be added are listed.
@@ -194,6 +196,22 @@ pub fn State.reading(s: State, key: u64) -> Option<blooddeck.meters.Reading> {
         if m.key == key { return .Some(m.reading.clone()) }
     }
     .None
+}
+
+/// A plugin can supply choices only for its own form, including one that is already open.
+pub fn State.set_devices(mut s: State, name: str, devices: Vec<blooddeck.plugins.Device>) {
+    let .Some(entry) = blooddeck.catalog.meant(s.config, name) else { return }
+    for setting in entry.options {
+        if setting.source != name { continue }
+        let found = blooddeck.catalog.Found {
+            source: name.clone()
+            picks: [blooddeck.catalog.Pick { value: std.json.encode(d.id), title: d.title.clone() } for d in devices]
+        }
+        s.discovered.retain { f => f.source != name }
+        if s.editor.plugin == name { s.editor.update_found(setting, found) }
+        s.discovered.push(move found)
+        return
+    }
 }
 
 /// Forgets the pictures of looks.

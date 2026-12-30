@@ -31,6 +31,8 @@ pub struct Reading {
     tick: u64 = 0
     /// The icon to go with it, one of `glyphs`.
     @std.Json(omit_empty: true) icon: str = ""
+    /// Live information for the form that needn't fit on the key.
+    @std.Json(omit_empty: true) detail: str = ""
 }
 
 /// Every look: what it's called in the settings, and in the window.

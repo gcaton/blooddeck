@@ -6,7 +6,8 @@ const MAX_LINE: u64 = 65536
 /// Every message, in both directions. Unused fields keep their defaults and aren't sent.
 ///
 /// To the host: `hello` (`name`), `set_label` (`key`, `label`), `set_icon` (`key`, `icon`),
-/// `set_settings` (`key`, `settings`), and from the app's own plugins `set_reading` (`key`, `reading`).
+/// `set_settings` (`key`, `settings`), and from the app's own plugins `set_reading` (`key`, `reading`)
+/// and `set_devices` (`devices`).
 /// To the plugin: `appear` (`keys`), `key_down` (`key`), `key_up` (`key`).
 @derive(std.Json)
 pub struct Message {
@@ -19,6 +20,14 @@ pub struct Message {
     @std.Json(default: true, omit_empty: true) settings: Option<std.json.Value>
     /// The amount behind a drawing, so that the window can show it in other looks.
     @std.Json(default: true, omit_empty: true) reading: Option<blooddeck.meters.Reading>
+    @std.Json(omit_empty: true) devices: Vec<Device> = []
+}
+
+/// A choice discovered by a bundled plugin. Only the stable id goes in the config.
+@derive(std.Json, Eq)
+pub struct Device {
+    id: str
+    title: str
 }
 
 /// A key that belongs to the plugin and is on the deck now.
@@ -92,6 +101,12 @@ pub fn set_icon(key: u64, icon: str) -> Message {
 pub fn set_reading(key: u64, reading: blooddeck.meters.Reading) -> Message {
     let m = message("set_reading", key)
     m.reading = .Some(reading.clone())
+    m
+}
+
+pub fn set_devices(move devices: Vec<Device>) -> Message {
+    let m = message("set_devices", 0)
+    m.devices = move devices
     m
 }
 

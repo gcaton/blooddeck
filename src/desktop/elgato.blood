@@ -1,0 +1,140 @@
+/// Elgato's Wi-Fi Key Lights. Avahi finds them and curl talks to their local HTTP API.
+namespace blooddeck.elgato
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct Light {
+    on: u64
+    brightness: u64
+    /// Reciprocal megakelvin, from 143 (cool) to 344 (warm).
+    temperature: u64
+}
+
+@derive(std.Json)
+struct Reply { lights: Vec<Light> }
+
+/// The host name stays the same when a light gets a new address.
+pub struct Lamp {
+    id: str
+    title: str
+    address: str
+    port: u64
+    interface: str
+}
+
+fn word(name: str) -> bool {
+    if name.is_empty() || name.starts_with("-") || name.ends_with("-") { return false }
+    for b in std.bytes.of_str(name) {
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 { continue }
+        return false
+    }
+    true
+}
+
+fn hostname(host: str) -> bool {
+    if host.is_empty() || host.len() > 253 { return false }
+    let numeric = true
+    for b in std.bytes.of_str(host) {
+        if b != 46 && (b < 48 || b > 57) { numeric = false }
+    }
+    if numeric { return (try std.sys.Ipv4Addr.parse(host)).is_ok() }
+    for part in host.split(".") {
+        if part.len() > 63 || !word(part) { return false }
+    }
+    true
+}
+
+/// A link-local IPv6 address needs the interface where the light was found.
+fn ipv6(address: str, interface: str) -> str {
+    let ip = std.sys.Ipv6Addr.parse(address) catch { std.Malformed { .. } => return "" }
+    let bytes = ip.octets()
+    if bytes[0] != 0xfe || bytes[1] & 0xc0 != 0x80 { return "[$address]" }
+    if !word(interface.replace("_", "-").replace(".", "-")) { return "" }
+    "[$address%25$interface]"
+}
+
+/// A bare host, never a URL, path, list of URLs or curl option.
+pub fn manual(host: str, port: u64) -> str {
+    if host.is_empty() || port == 0 || port > 65535 { return "" }
+    if hostname(host) { return "http://$host:$port/elgato/lights" }
+    let parts = host.split("%")
+    if parts.len() > 2 { return "" }
+    let address = ipv6(parts[0], if parts.len() == 2 { parts[1] } else { "" })
+    if address.is_empty() { "" } else { "http://$address:$port/elgato/lights" }
+}
+
+pub fn Lamp.url(l: Lamp) -> str { "http://${l.address}:${l.port}/elgato/lights" }
+
+/// Prefer a normal IPv4 address, then IPv6, then IPv4 link-local which may have no route.
+fn priority(address: str) -> u64 {
+    if address.starts_with("169.254.") { 0 } else if address.starts_with("[") { 1 } else { 2 }
+}
+
+/// Only resolved Key Light services. Light Strips and Ring Lights also advertise _elg._tcp.
+fn advertised(output: str) -> Vec<Lamp> {
+    let lamps: Vec<Lamp> = []
+    for line in output.split("\n") {
+        let f = line.split(";")
+        if f.len() < 9 || f[0] != "=" || f[4] != "_elg._tcp" || f[5] != "local" { continue }
+        let id = std.text.lower(f[6])
+        if !hostname(id) || !id.starts_with("elgato-key-light-") || !id.ends_with(".local") { continue }
+        let port = std.num.parse_u64(f[8]) ?? 0
+        if port == 0 || port > 65535 { continue }
+        let address = if (try std.sys.Ipv4Addr.parse(f[7])).is_ok() { f[7].clone() } else { ipv6(f[7], f[1]) }
+        if address.is_empty() { continue }
+        // Avahi can report the same address over both protocols.
+        let keep = false
+        for l in lamps {
+            if l.id == id && priority(l.address) >= priority(address) { keep = true }
+        }
+        if keep { continue }
+        lamps.retain { l => l.id != id }
+        let title = f[3].replace("\\032", " ").replace("Elgato ", "")
+        lamps.push(Lamp { id, title, address, port, interface: f[1].clone() })
+    }
+    lamps.sort_by() { a, b => a.id.cmp(b.id) }
+    lamps
+}
+
+fn resolve(mut lamps: Vec<Lamp>, output: str) {
+    for line in output.split("\n") {
+        let fields = std.text.split_whitespace(line)
+        if fields.len() != 2 { continue }
+        for l in mut lamps {
+            if l.id != std.text.lower(fields[0]) || !l.address.starts_with("169.254.") { continue }
+            let address = ipv6(fields[1], l.interface)
+            if !address.is_empty() { l.address = move address }
+        }
+    }
+}
+
+pub fn discover() -> Option<Vec<Lamp>> needs { std.sys.Process, std.sys.Fs } {
+    let output = blooddeck.bundled.ask("avahi-browse", ["-prtk", "_elg._tcp"]) ?? return .None
+    let lamps = advertised(output)
+    // On the original Air, even the IPv6 announcement can resolve to 169.254.x.x.
+    let args: Vec<str> = ["-6"]
+    for l in lamps {
+        if l.address.starts_with("169.254.") { args.push(l.id.clone()) }
+    }
+    if args.len() > 1 {
+        if blooddeck.bundled.ask("avahi-resolve-host-name", args) is .Some(six) { resolve(mut lamps, six) }
+    }
+    .Some(move lamps)
+}
+
+fn parse(body: str) -> Option<Light> {
+    let reply = std.json.decode<Reply>(body) catch { std.json.Bad { .. } => return .None }
+    if reply.lights.len() != 1 { return .None }
+    let l = reply.lights[0]
+    if l.on > 1 || l.brightness > 100 || l.temperature < 143 || l.temperature > 344 { return .None }
+    .Some(l)
+}
+
+/// GET reads the current state. PUT changes just the given fields and returns the new state.
+pub fn request(url: str, fields: str) -> Option<Light> needs { std.sys.Process, std.sys.Fs } {
+    let args: Vec<str> = ["-q", "-gfsS", "--proto", "=http", "--noproxy", "*", "--max-time", "1", "--max-filesize", "16384"]
+    if !fields.is_empty() {
+        args.append_move(["-X", "PUT", "-H", "Content-Type: application/json", "--data-binary", "{\"numberOfLights\":1,\"lights\":[{$fields}]}"])
+    }
+    args.push(url.clone())
+    parse(blooddeck.bundled.ask("curl", args) ?? return .None)
+}

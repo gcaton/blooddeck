@@ -81,7 +81,7 @@ The keys grow and shrink with the window.
 ## Plugins
 
 Everyday ones are in the library from the start. **Add more plugins** below it lists the others to **Install** or
-**Remove**: battery, all temperatures, monitor, previous track, microphone, Discord, timer, stopwatch, counter and macro.
+**Remove**, including battery, all temperatures, monitor, Key Light, previous track, microphone, Discord, timer, stopwatch, counter and macro.
 A search finds those too.
 
 | Plugin | Shows or does | Options |
@@ -103,6 +103,7 @@ A search finds those too.
 | Network | Speed | Down or up, adapter, bytes or bits, looks |
 | Battery | Charge | Which one, such as the mouse; looks |
 | Monitor | Its brightness, contrast, volume, input, or on and off | Up, down or a fixed level; an input to go back to; which monitor; looks |
+| Key Light | Controls Elgato lights over Wi-Fi | One or all lights, power, brightness, colour temperature, presets and looks |
 | Macro | Plays keystrokes and clicks | See below |
 | Discord | Mutes or deafens you | See below |
 
@@ -143,6 +144,35 @@ sudo cp packaging/60-blooddeck.rules /etc/udev/rules.d/ && sudo udevadm control 
 
 If there is no `/dev/i2c-*` at all, load the `i2c-dev` module. The key says "Can't" for what the monitor doesn't offer. USB-C inputs
 have no standard number; the two in the list are Dell's. Picture-by-picture and the USB switch aren't covered.
+
+### Key Light
+
+For the original **Key Light Air** and Key Lights that use the same local HTTP API. Pair the lights with Wi-Fi first.
+In the library, search for **Elgato**, click **Install** and put **Key Light** on a key.
+
+Pick a light by name or leave **All Key Lights** to control all the ones found. The form shows the current power,
+brightness and colour temperature. Under **A press**, choose what you want the key to do.
+
+- **Toggle power** turns the group off if any light is on, and on if all are off. **Turn on** and **Turn off** also work separately.
+- **Brighter** and **Dimmer** change each light by the chosen number of percentage points. **Set brightness** sets 1–100%.
+- **Warmer** and **Cooler** step down or up in kelvin. **Set colour temperature** sets 2900–7000 K. The lamp rounds to its nearest supported value.
+- **Turn on with a preset** sets both values and turns the light on. Changing brightness or temperature alone leaves the other settings alone.
+
+The plugin uses `curl` on the host. Finding lights by name needs Avahi running, with `avahi-browse` and
+`avahi-resolve-host-name`. If discovery is unavailable, choose **Enter an address** and supply a host name or IP address
+and the port (usually 9123). An IPv6 link-local address needs the interface, for example `fe80::1234%eth0`.
+The plugin polls while its keys are visible and only writes on a key press. For a group, the adjustment keys show
+the average of the lights that answered. The form shows their range and tells you if a light is offline.
+
+In `config.json`, add `{ "name": "keylight" }` to `plugins`. These two example keys adjust brightness on all
+discovered lights and set the colour temperature of a single light at an example address.
+
+```json
+[
+  { "key": 0, "plugin": "keylight", "settings": { "light": "all", "action": "brighter", "step": 5 } },
+  { "key": 1, "plugin": "keylight", "settings": { "light": "manual", "host": "192.0.2.50", "action": "temperature", "kelvin": 4500 } }
+]
+```
 
 ### Macro
 
@@ -210,7 +240,8 @@ The app says why it quits on its error output, which the journal keeps when it s
 `just test` runs the unit tests and `just e2e` the end-to-end tests, which run the real app against
 a pretend deck. They use a hidden desktop, config folder and session bus of their own, so they never
 touch your deck, your config or a running copy. What hotkeys and macros type goes to a file, through `BLOODDECK_UINPUT`. They need GNOME's `mutter` with Xwayland, `dbus-daemon`,
-`xprop`, ImageMagick, and Python with PyGObject and Pillow. `just e2e --repeat 5 plugins` repeats one
+`xprop`, ImageMagick, `curl`, and Python with PyGObject and Pillow. The Key Light test uses two local HTTP servers
+and simulated discovery. `just e2e --repeat 5 plugins` repeats one
 of them; `BLOODDECK_E2E_KEEP=1` keeps the files each run made.
 
 `BLOODDECK_DEVICE=/dev/hidrawN` makes the app use that device and no other. The tests name a
@@ -226,8 +257,8 @@ Unit tests sit beside what they test, as `NAME_tests.blood`.
 | `src/deck/` | `devices` has one row per known deck; wire formats, Linux hidraw access, drawing and encoding key pictures |
 | `src/forms/` | What the forms for keys and profiles and the icon browser know, without drawing |
 | `src/looks/` | Icons, colours, the font, and the drawings that plugins put on keys |
-| `src/plugins/` | Plugin messages and restarts; `catalog` lists the bundled plugins and their options; `bundled`, `macros`, `monitor` and `discord` are them, `measuring` and `sensors` read the computer |
-| `src/desktop/` | D-Bus, tray icon, title bar, virtual keyboard, monitors |
+| `src/plugins/` | Plugin messages and restarts. `catalog` lists the plugins and their options. `bundled`, `macros`, `monitor`, `keylight` and `discord` implement them. `measuring` and `sensors` read the computer |
+| `src/desktop/` | D-Bus, tray icon, title bar, virtual keyboard, monitors, Elgato light discovery and control |
 | `docs/` | How to write a plugin |
 | `examples/` | Example plugins, in Python and Blood |
 | `tests/e2e/` | End-to-end tests |

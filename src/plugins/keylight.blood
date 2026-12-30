@@ -1,0 +1,242 @@
+/// Keys that control one Elgato Key Light or all the Key Lights on the network.
+namespace blooddeck.keylight
+
+const SECOND: u64 = 1000000000
+
+fn number(s: std.json.Value, field: str, otherwise: u64) -> u64 {
+    if s.get_view(field) is .Some(v) { v.as_u64() ?? 0 } else { otherwise }
+}
+
+fn text(s: std.json.Value, field: str, otherwise: str) -> str {
+    if s.get_view(field) is .Some(v) { v.as_str() ?? "" } else { otherwise.clone() }
+}
+
+fn target(s: std.json.Value) -> str {
+    text(s, "light", if s.get_view("host").is_some() { "manual" } else { "all" })
+}
+
+fn manual(s: std.json.Value) -> str { blooddeck.elgato.manual(text(s, "host", ""), number(s, "port", 9123)) }
+
+/// The same checks for what is typed in the form and what comes from config.json.
+pub fn problem(s: std.json.Value) -> str {
+    if target(s) == "manual" {
+        let port = number(s, "port", 9123)
+        if port == 0 || port > 65535 { return "Choose a port from 1 to 65535." }
+        if manual(s).is_empty() { return "Enter just the IP address or host name." }
+    }
+    let action = text(s, "action", "toggle")
+    match action {
+        "toggle" | "on" | "off" => {}
+        "brighter" | "dimmer" => {
+            let step = number(s, "step", 10)
+            if step == 0 || step > 100 { return "Choose a step from 1 to 100 percent." }
+        }
+        "warmer" | "cooler" => {
+            let step = number(s, "kelvin_step", 250)
+            if step < 50 || step > 4100 { return "Choose a step from 50 to 4100 K." }
+        }
+        "brightness" | "temperature" | "preset" => {
+            let brightness = number(s, "brightness", 60)
+            let kelvin = number(s, "kelvin", 5000)
+            if action != "temperature" && (brightness == 0 || brightness > 100) { return "Choose a brightness from 1 to 100 percent." }
+            if action != "brightness" && (kelvin < 2900 || kelvin > 7000) { return "Choose a temperature from 2900 to 7000 K." }
+        }
+        _ => return "Choose what a press does."
+    }
+    ""
+}
+
+/// Inverse colour temperature, rounded to the nearest unit that the lamp accepts.
+fn mired(kelvin: u64) -> u64 { std.num.min((1000000 + kelvin / 2) / kelvin, 344) }
+
+fn kelvin(temperature: u64) -> u64 { (1000000 + temperature / 2) / temperature }
+
+/// Just the fields to change. Relative steps start from each lamp's own reading.
+fn change(s: std.json.Value, l: blooddeck.elgato.Light, any_on: bool) -> str {
+    let action = text(s, "action", "toggle")
+    match action {
+        "toggle" => if any_on { "\"on\":0" } else { "\"on\":1" }
+        "on" => "\"on\":1"
+        "off" => "\"on\":0"
+        "brightness" => "\"brightness\":${number(s, "brightness", 60)}"
+        "temperature" => "\"temperature\":${mired(number(s, "kelvin", 5000))}"
+        "brighter" | "dimmer" => {
+            let step = number(s, "step", 10)
+            let value = if action == "brighter" { std.num.min(l.brightness + step, 100) } else if l.brightness > step { l.brightness - step } else { 1 }
+            "\"brightness\":$value"
+        }
+        "warmer" | "cooler" => {
+            let step = number(s, "kelvin_step", 250)
+            let now = kelvin(l.temperature)
+            let next = if action == "cooler" { std.num.min(now + step, 7000) } else if now > 2900 + step { now - step } else { 2900 }
+            "\"temperature\":${mired(next)}"
+        }
+        "preset" => {
+            let brightness = number(s, "brightness", 60)
+            let temperature = mired(number(s, "kelvin", 5000))
+            "\"on\":1,\"brightness\":$brightness,\"temperature\":$temperature"
+        }
+        _ => ""
+    }
+}
+
+struct Known {
+    url: str
+    state: Option<blooddeck.elgato.Light>
+    until: u64
+}
+
+pub struct Lights {
+    lamps: Vec<blooddeck.elgato.Lamp> = []
+    known: Vec<Known> = []
+    search_at: u64 = 0
+    no_avahi: bool = false
+}
+
+/// The plugin does discovery away from the window. Only stable names go back to the form.
+pub fn Lights.search(mut p: Lights, now: u64) -> Option<blooddeck.plugins.Message> needs { std.sys.Process, std.sys.Fs } {
+    if now < p.search_at { return .None }
+    let found = blooddeck.elgato.discover()
+    p.no_avahi = found.is_none()
+    p.lamps = found ?? []
+    p.search_at = now + (if p.lamps.is_empty() { 10 } else { 60 }) * SECOND
+    .Some(blooddeck.plugins.set_devices([blooddeck.plugins.Device { id: l.id.clone(), title: l.title.clone() } for l in p.lamps]))
+}
+
+pub fn automatic(s: std.json.Value) -> bool { target(s) != "manual" }
+
+fn Lights.urls(p: Lights, s: std.json.Value) -> Vec<str> {
+    let wanted = target(s)
+    if wanted == "manual" { return [manual(s)] }
+    let out: Vec<str> = []
+    for lamp in p.lamps {
+        if wanted != "all" && lamp.id != wanted { continue }
+        let url = lamp.url()
+        if !out.contains(url) { out.push(move url) }
+    }
+    out
+}
+
+/// Share a poll between all visible keys for this light. Cache failures too, to bound retries.
+fn Lights.ask(mut p: Lights, url: str, fields: str, now: u64, fresh: bool) -> Option<blooddeck.elgato.Light> needs { std.sys.Process, std.sys.Fs } {
+    if !fresh {
+        for k in p.known {
+            if k.url == url && now < k.until { return k.state }
+        }
+    }
+    let state = blooddeck.elgato.request(url, fields)
+    p.known.retain { k => k.url != url && now < k.until }
+    p.known.push(Known { url: url.clone(), state, until: now + 2 * SECOND })
+    state
+}
+
+/// A phone or another key may have changed the light since the last poll. Read before writing.
+/// A group toggle turns everything off if any light is on, or everything on otherwise.
+pub fn Lights.press(mut p: Lights, s: std.json.Value) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !problem(s).is_empty() { return }
+    let ready: Vec<(str, blooddeck.elgato.Light)> = []
+    let any_on = false
+    for url in p.urls(s) {
+        if p.ask(url, "", std.sys.Clock.now(), true) is .Some(l) {
+            any_on = any_on || l.on == 1
+            ready.push((url.clone(), l))
+        }
+    }
+    for pair in ready {
+        let _ = p.ask(pair.0, change(s, pair.1, any_on), std.sys.Clock.now(), true)
+    }
+}
+
+fn status(value: str, detail: str) -> blooddeck.meters.Reading {
+    blooddeck.meters.Reading { name: "Light", value: value.clone(), detail: detail.clone(), percent: 0, calm: true, icon: "keylight-off" }
+}
+
+fn span(low: u64, high: u64) -> str { if low == high { "$low" } else { "$low–$high" } }
+
+/// The form shows the current settings even for a key that applies a different preset.
+/// The power key shows how many lamps are on when the group is mixed.
+fn reading(s: std.json.Value, states: Vec<blooddeck.elgato.Light>, expected: u64) -> blooddeck.meters.Reading {
+    if states.is_empty() { return status("Offline", "No reply. Check the light's power and network connection.") }
+    // Keep the controls usable for the lamps that answered. Only those count in the averages.
+    let count = states.len()
+    let missing = expected - count
+    let on: u64 = 0
+    let brightness: u64 = 0
+    let heat: u64 = 0
+    let low: u64 = 100
+    let high: u64 = 0
+    let warm: u64 = 7000
+    let cool: u64 = 2900
+    for l in states {
+        on += l.on
+        brightness += l.brightness
+        low = std.num.min(low, l.brightness)
+        high = std.num.max(high, l.brightness)
+        let temp = ((kelvin(l.temperature) + 25) / 50) * 50
+        heat += temp
+        warm = std.num.min(warm, temp)
+        cool = std.num.max(cool, temp)
+    }
+    let level = (brightness + count / 2) / count
+    let power = if missing > 0 { "$on on, $missing offline" } else if count > 1 { "$on of $count on" } else if on == 0 { "Off" } else { "On" }
+    let detail = "$power  ·  ${span(low, high)}%  ·  ${span(warm, cool)} K"
+    let value = if missing > 0 { "$missing offline" } else if on == 0 { "Off" } else if on != count { "$on/$count on" } else { "$level%" }
+    let r = status(value, detail)
+    r.percent = if on == 0 { 0 } else { level }
+    if on != 0 { r.icon = "keylight" }
+    let action = text(s, "action", "toggle")
+    match action {
+        "on" | "off" => {
+            r.name = "Power"
+            r.value = if action == "on" { "Turn on" } else { "Turn off" }
+        }
+        "brighter" | "dimmer" => {
+            r.name = if action == "brighter" { "Brighter" } else { "Dimmer" }
+            r.icon = if action == "brighter" { "keylight-up" } else { "keylight-down" }
+            r.percent = level
+            r.value = "$level%"
+        }
+        "brightness" => {
+            r.name = "Set light"
+            r.icon = "sun"
+            r.percent = number(s, "brightness", 60)
+            r.value = "${r.percent}%"
+        }
+        "temperature" => {
+            let temp = number(s, "kelvin", 5000)
+            r.name = "Set temp"
+            r.icon = "temperature"
+            r.value = "${temp}K"
+            r.percent = (temp - 2900) * 100 / 4100
+        }
+        "warmer" | "cooler" => {
+            let temp = ((heat / count + 25) / 50) * 50
+            r.name = if action == "warmer" { "Warmer" } else { "Cooler" }
+            r.icon = if action == "warmer" { "keylight-warm" } else { "keylight-cool" }
+            r.value = "${temp}K"
+            r.percent = (temp - 2900) * 100 / 4100
+        }
+        "preset" => {
+            r.name = "Preset"
+            r.percent = number(s, "brightness", 60)
+            r.value = "${r.percent}% ${number(s, "kelvin", 5000)}K"
+        }
+        _ => {}
+    }
+    r
+}
+
+pub fn Lights.show(mut p: Lights, s: std.json.Value, now: u64) -> blooddeck.meters.Reading needs { std.sys.Process, std.sys.Fs } {
+    let reason = problem(s)
+    if !reason.is_empty() { return status("Check key", reason) }
+    let urls = p.urls(s)
+    if urls.is_empty() {
+        if p.no_avahi { return status("No Avahi", "Install the Avahi tools and start Avahi, or choose Enter an address.") }
+        return status(if target(s) == "all" { "No lights" } else { "Offline" }, "Check that the light is on the same network, or choose Enter an address.")
+    }
+    let states: Vec<blooddeck.elgato.Light> = []
+    for url in urls {
+        if p.ask(url, "", now, false) is .Some(l) { states.push(l) }
+    }
+    reading(s, states, urls.len())
+}

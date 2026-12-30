@@ -30,6 +30,7 @@ struct Plugin {
     down: Vec<u64>
     /// What was measured, one for each source that keys ask for.
     meters: Vec<blooddeck.measuring.Meter> = []
+    lights: blooddeck.keylight.Lights = blooddeck.keylight.Lights {}
 }
 
 /// What to put on a key.
@@ -73,6 +74,8 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
             for m in peer.receive(chunk.view_of()) {
                 if m.event == "appear" {
                     p.keys = [Shown { key: k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys]
+                    // A press can arrive in the same batch as the new keys.
+                    if p.discovery(std.sys.Clock.now()) is .Some(found) { std.sys.Net.send(fd, blooddeck.plugins.encode(found))? }
                 }
                 if m.event == "key_down" {
                     p.down[m.key] = std.sys.Clock.now()
@@ -90,6 +93,7 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
         if now < refresh || p.keys.is_empty() { continue }
         let quick = name == "timer" || name == "stopwatch" || name == "clock" || name == "date"
         refresh = now + if quick { 0 } else { 2 * SECOND }
+        if p.discovery(now) is .Some(found) { std.sys.Net.send(fd, blooddeck.plugins.encode(found))? }
         // The same for every key, so it is only asked once.
         let heard = p.listen()
         for i in 0..p.keys.len() {
@@ -112,6 +116,16 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
             p.keys[i].label = move label
         }
     }
+}
+
+/// Only look on the network while a visible key needs discovery.
+fn Plugin.discovery(mut p: Plugin, now: u64) -> Option<blooddeck.plugins.Message> needs { std.sys.Process, std.sys.Fs } {
+    if p.name == "keylight" {
+        for k in p.keys {
+            if blooddeck.keylight.automatic(k.settings) { return p.lights.search(now) }
+        }
+    }
+    .None
 }
 
 /// Milliseconds until there may be something new to show. A clock changes when the second does.
@@ -201,6 +215,7 @@ fn Plugin.press(mut p: Plugin, key: u64) -> Option<std.json.Value> needs { std.s
     }
     let percent = std.num.min(number(settings, "percent", 5), 100)
     match p.name {
+        "keylight" => { if settings.is_object() { p.lights.press(settings) } }
         "counter" => {
             let new = blooddeck.plugins.with_number(settings, "count", counted(number(settings, "count", 0), number(settings, "step", 1), text(settings, "way") == "down"))
             for k in mut p.keys {
@@ -305,6 +320,10 @@ fn Plugin.face(mut p: Plugin, i: u64, heard: str, now: u64) -> Face needs { std.
         return look(settings, own, usual(name, p.meters[index].label), p.meters[index].reading.clone())
     }
     match name {
+        "keylight" => {
+            let r = p.lights.show(settings, now)
+            look(settings, own, usual(r.icon, r.value), move r)
+        }
         "clock" => Face { label: if moment(settings) is .Some(time) { time.label() } else { "No time" }, icon: clock_icon(settings) }
         "date" => date_face(settings)
         "temperatures" => {

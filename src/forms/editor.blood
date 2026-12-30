@@ -160,29 +160,49 @@ fn Editor.find_options(mut e: Editor, entry: blooddeck.catalog.Entry, around: Ve
 /// Takes over what the key's settings say. A value that isn't offered counts as the usual one.
 fn Editor.read_options(mut e: Editor, settings: std.json.Value) {
     for o in mut e.options {
+        if o.setting.source == "keylight" && settings.get_view("light").is_none() && settings.get_view("host").is_some() {
+            o.pick_value("\"manual\"")
+            continue
+        }
         let .Some(v) = settings.get_view(o.setting.name) else { continue }
         let text = v.encode()
         if o.setting.words {
             o.number.value = v.as_str() ?? ""
             continue
         }
-        if o.setting.picks.is_empty() { o.number.value = text.clone() }
-        let known = false
-        for i in 0..o.setting.picks.len() {
-            if o.setting.picks[i].value == text { known = true }
+        if o.setting.picks.is_empty() { o.number.value = text.clone() } else { o.pick_value(text) }
+    }
+}
+
+fn Chosen.pick_value(mut o: Chosen, text: str) {
+    for i in 0..o.setting.picks.len() {
+        if o.setting.picks[i].value == text {
+            o.pick = i
+            return
         }
-        // A sensor or disk that is away for now shouldn't be forgotten.
-        if !known && !o.setting.source.is_empty() { o.setting.picks.push(blooddeck.catalog.Pick { value: text.clone(), title: "${v.as_str() ?? text} (not here)" }) }
-        for i in 0..o.setting.picks.len() {
-            if o.setting.picks[i].value == text { o.pick = i }
-        }
+    }
+    // A device that is away for now shouldn't be forgotten.
+    if o.setting.source.is_empty() { return }
+    let v = std.json.Value.parse(text) ?? .Null
+    o.pick = o.setting.picks.len()
+    o.setting.picks.push(blooddeck.catalog.Pick { value: text.clone(), title: "${v.as_str() ?? text} (not here)" })
+}
+
+/// Replace only the choices, keeping the selected device and anything being typed.
+pub fn Editor.update_found(mut e: Editor, setting: blooddeck.catalog.Setting, found: blooddeck.catalog.Found) {
+    for o in mut e.options {
+        if o.setting.source != found.source { continue }
+        let selected = o.setting.picks[o.pick].value.clone()
+        o.setting.picks = setting.picks.clone()
+        o.setting.picks.append_move(found.picks.clone())
+        o.pick_value(selected)
     }
 }
 
 /// Puts recorded steps in the form.
 pub fn Editor.set_words(mut e: Editor, text: str) {
     for o in mut e.options {
-        if !o.setting.words { continue }
+        if o.setting.name != "steps" { continue }
         o.number = ui.TextField {}
         o.number.value = text.clone()
     }
@@ -330,7 +350,9 @@ fn Chosen.value(o: Chosen) -> std.json.Value fails { blooddeck.config.Invalid } 
     if o.pick < o.setting.picks.len() { return std.json.Value.parse(o.setting.picks[o.pick].value) ?? .Null }
     if o.setting.words {
         let text = o.number.value.trim().clone()
-        let _ = blooddeck.macros.parse(text, false) catch { blooddeck.macros.Bad { reason } => fail blooddeck.config.Invalid { reason } }
+        if o.setting.name == "steps" {
+            let _ = blooddeck.macros.parse(text, false) catch { blooddeck.macros.Bad { reason } => fail blooddeck.config.Invalid { reason } }
+        }
         return .Str { value: text }
     }
     let number = std.num.parse_u64(o.number.value.trim()) catch {
@@ -360,9 +382,14 @@ pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invali
         k.settings = if written.is_empty() { .None } else { .Some(std.json.Value.parse(written) catch { std.json.Bad { .. } => fail blooddeck.config.Invalid { reason: "The settings are not valid JSON." } }) }
     }
     for i in 0..e.options.len() {
+        if e.plugin == "keylight" && !e.matters(i) { continue }
         let o = e.options[i]
         let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
         k.settings = .Some(blooddeck.plugins.with_value(old, o.setting.name, o.value()?))
+    }
+    if e.plugin == "keylight" && !e.options.is_empty() && k.settings is .Some(v) {
+        let reason = blooddeck.keylight.problem(v)
+        if !reason.is_empty() { fail blooddeck.config.Invalid { reason } }
     }
     c.put_key(e.profile, move k)?
     blooddeck.config.format(c)?
