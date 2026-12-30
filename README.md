@@ -59,7 +59,7 @@ Closing the window hides it in the tray when the desktop has one; otherwise it q
 
 The deck can be unplugged and plugged back in at any time, or be missing at start.
 
-**Move** in the form makes the key trade places with the next one you click, and **Clear** empties it.
+Drag a key onto another to trade places. **Move** in the form does the same with the next key you click, and **Clear** empties it.
 Clicking another key saves what you typed; **Close** drops it.
 
 **Settings** has the brightness, start at login, the config folder, and the version. The tray menu
@@ -73,28 +73,74 @@ The keys grow and shrink with the window.
 
 ## Plugins
 
-Some plugins come with the app: clock, date, timer, stopwatch, counter, mute, volume, microphone,
-media keys, lock screen, processor, temperature, memory, disk, network, battery and Discord. The list beside the
-keys searches them. **Install** adds one and **Remove** takes it away. Or click a key and press **Use** next to a plugin, which installs it too if need be. The sound plugins
-need `wpctl` (WirePlumber); the media keys and lock screen need `busctl`, and the media keys a player
-that supports MPRIS.
+The list beside the keys searches the plugins that come with the app. **Install** adds one and
+**Remove** takes it away. Or click a key and press **Use** next to a plugin, which installs it too if
+need be. Or drag one from the list onto an empty key.
 
-Each has an icon that follows its state. An icon you set on the key wins. `glyphs.blood` has them all;
-any key or plugin can use one by name, such as `blooddeck:mic-off`.
+| Plugin | Shows or does | Options |
+|---|---|---|
+| Clock | The time | Nine looks, date, 12 or 24 hours, seconds |
+| Date | The date | Icon, calendar page or text; six formats |
+| Timer | Counts down | Minutes, looks, blink or start again at the end |
+| Stopwatch | Counts up | Looks, tenths |
+| Counter | Counts presses | Step, up or down, goal, back to zero when held, looks |
+| Mute, Volume up, Volume down | The volume | Looks, percent per press, up to 150% |
+| Microphone | On or off | Toggle, or hold to talk |
+| Play or pause, Next, Previous | Controls the media player | Show the title |
+| Lock | Locks the screen | Or puts the computer to sleep |
+| Processor, Memory, Graphics | How busy or full | Looks; for memory percent, in use or free |
+| Temperature | One sensor | Which one, °C or °F, looks |
+| All temperatures | The hottest of each part | °C or °F |
+| Fan | Its speed | Which one, looks |
+| Disk | Free space | Which one; free, in use or percent; looks |
+| Network | Speed | Down or up, adapter, bytes or bits, looks |
+| Battery | Charge | Which one, such as the mouse; looks |
+| Macro | Plays keystrokes and clicks | See below |
+| Discord | Mutes or deafens you | See below |
 
-The clock has nine looks: icon, digital, stacked, LCD, analog, numerals, ring, words and binary. Each can
-add the date in one of six formats, use 12 or 24 hours, and show seconds (all but words). A click on
-one in the form shows it at once. In the config:
+Looks for an amount are the icon, a key that **fills** up, a drop of blood, chart, bars, ring, dial, blocks, one bar
+per processor core, thermometer, battery cell, and just the number. All but the icon and number can turn from green to amber to
+red, or keep one colour. A click in the form shows one at once.
+
+Temperature lists every sensor that Linux knows, with its reading now: the processor as a whole and each core, SSDs,
+memory, graphics and the mainboard, as far as the computer has them. Linux names some only by number.
+
+Sound plugins need `wpctl` (WirePlumber); the media keys and lock need `busctl`, and the media keys a player
+that supports MPRIS. Graphics works with AMD and Intel, and with Nvidia if `nvidia-smi` is there; only Intel has been tried.
+
+Each has an icon that follows its state. An icon you set on the key wins, but only over the icon look.
+`glyphs.blood` has them all; any key or plugin can use one by name, such as `blooddeck:mic-off`.
+
+In the config such a plugin has only a name, `"plugins": [{ "name": "clock" }]`, and its options are the key's `settings`:
 
 ```json
 { "key": 0, "plugin": "clock", "settings": { "style": "analog", "date": "%a %d", "hours": 24, "seconds": true } }
 ```
 
-There `date` can also be any other `strftime`-like format, such as `"%A"`; `""` means none. An icon you
-set on the key shows only with the icon look and no date.
-
-In the config such a plugin has only a name: `"plugins": [{ "name": "clock" }]`. It runs as a process
+There `date` can also be any other `strftime`-like format, such as `"%A"`; `""` means none. Each runs as a process
 of its own, from the app's program.
+
+### Macro
+
+Press **Record** in the form, then type, click and scroll in the red box, and press **Stop recording**. Or
+write the steps, separated by commas:
+
+| Step | Does |
+|---|---|
+| `ctrl+shift+t`, `enter`, `f5` | Presses keys, as in a hotkey |
+| `"Hello, you"` | Types text |
+| `click`, `rightclick`, `middleclick` | Clicks where the pointer is |
+| `scrollup`, `scrolldown` | Scrolls one notch |
+| `300ms` | Waits, up to `60000ms` |
+
+A press plays them once, over and over while held, or until the next press. Pressing a key that plays stops it.
+So does switching the profile.
+
+- Recording covers only the red box. Watching the whole desktop would need read access to every keyboard,
+  which would let any program of yours log what you type.
+- Where the pointer was isn't recorded. Keys that the desktop takes for itself, such as Super, don't reach the box; write those.
+- Steps are kept as plain text in `config.json`. Leave out passwords.
+- Like hotkeys, macros need write access to `/dev/uinput` and follow a US layout.
 
 ### Discord
 
@@ -119,45 +165,8 @@ quits.
 
 ### Writing one
 
-A plugin is any program, in any language. List it under `plugins`, with `run`. It then shows in the
-list too, but only the file can remove it. One named like a bundled plugin replaces that:
-
-```json
-"plugins": [{ "name": "counter", "run": ["/path/to/blooddeck-counter"] }]
-```
-
-It connects to the Unix socket in `BLOODDECK_SOCKET` and trades JSON, one object per line. It should
-stay in the foreground and exit when the connection closes. Its error output joins the app's.
-
-| From the plugin | Meaning |
-|---|---|
-| `{"event":"hello","name":"counter"}` | Must come first; the name from the config |
-| `{"event":"set_label","key":2,"label":"5"}` | Change a key's label |
-| `{"event":"set_settings","key":2,"settings":{"step":6}}` | Replace a key's settings in the config; `{}` removes them |
-| `{"event":"set_icon","key":2,"icon":"/tmp/a.png"}` | Change a key's icon, a file or app name as in the config; the file is read again each time, `""` brings back the config's icon |
-| `{"event":"set_icon","key":2,"icon":"<svg …>"}` | Fill the whole key with an SVG, which also hides the label; `currentColor` becomes white or black to suit the key's colour. A line can be up to 64 KiB |
-
-| From the app | Meaning |
-|---|---|
-| `{"event":"appear","keys":[{"key":2,"settings":{"step":5}}]}` | The plugin's keys on the deck now; sent at the start, on a profile switch and when the config changes |
-| `{"event":"key_down","key":2}`, `{"event":"key_up","key":2}` | A key was pressed or released |
-
-A key's `settings` in the config can be any JSON object, passed on as it is:
-
-```json
-{ "key": 2, "plugin": "counter", "settings": { "step": 5 } }
-```
-
-A plugin can save settings too. The app writes them to `config.json` within about a second, in the
-standard layout, and never over an edit it hasn't read or can't use. It sends no `appear` for them.
-
-A plugin that exits is started again after 1 second, then 2, 4 and so on up to 60 if it keeps
-failing. Bad JSON, or not reading its messages, ends the connection and restarts the plugin. Removing
-it from the config, or quitting the app, stops it and everything it started.
-
-A plugin can only change its own keys. Plugins run with your full user rights, and any program of
-yours can connect under any name.
-`counter.blood` is an example (`just build-counter`). It keeps its count in its settings.
+A plugin is any program, in any language. [docs/writing-plugins.md](docs/writing-plugins.md) goes through it
+step by step, with `examples/dice.py` as the example, and says how to add one to the app itself.
 
 ## Limits
 
@@ -175,7 +184,7 @@ The app says why it quits on its error output, which the journal keeps when it s
 
 `just test` runs the unit tests and `just e2e` the end-to-end tests, which run the real app against
 a pretend deck. They use a hidden desktop, config folder and session bus of their own, so they never
-touch your deck, your config or a running copy. They need GNOME's `mutter` with Xwayland, `dbus-daemon`,
+touch your deck, your config or a running copy. What hotkeys and macros type goes to a file, through `BLOODDECK_UINPUT`. They need GNOME's `mutter` with Xwayland, `dbus-daemon`,
 `xprop`, ImageMagick, and Python with PyGObject and Pillow. `just e2e --repeat 5 plugins` repeats one
 of them; `BLOODDECK_E2E_KEEP=1` keeps the files each run made.
 
@@ -192,9 +201,10 @@ Unit tests sit beside what they test, as `NAME_tests.blood`.
 | `src/deck/` | `devices` has one row per known deck; wire formats, Linux hidraw access, drawing and encoding key pictures |
 | `src/forms/` | What the forms for keys and profiles and the icon browser know, without drawing |
 | `src/looks/` | Icons, colours, and the drawings that plugins put on keys |
-| `src/plugins/` | Plugin messages and restarts; `catalog` lists the bundled plugins, `bundled` and `discord` are them |
+| `src/plugins/` | Plugin messages and restarts; `catalog` lists the bundled plugins and their options; `bundled`, `macros` and `discord` are them, `measuring` and `sensors` read the computer |
 | `src/desktop/` | D-Bus, tray icon, title bar, virtual keyboard |
-| `examples/` | An example plugin |
+| `docs/` | How to write a plugin |
+| `examples/` | Example plugins, in Python and Blood |
 | `tests/e2e/` | End-to-end tests |
 | `packaging/` | Flatpak, desktop entry, app icon, udev rules |
 | `build/` | Where `just` puts programs; not in git |
