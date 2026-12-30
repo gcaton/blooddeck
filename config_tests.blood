@@ -22,7 +22,7 @@ test "the example is valid" {
 
 test "missing file gets the example" {
     provide { std.sys.MemFs } {
-        let c = load("/cfg/blooddeck/config.json")?
+        let c = parse(read("/cfg/blooddeck/config.json")?)?
         assert c.profiles[0].name == "main"
         assert std.sys.Fs.exists("/cfg/blooddeck/config.json")?
     }
@@ -37,4 +37,17 @@ test "mistakes are explained" {
     assert reason(one_key("{\"key\":1,\"hotkey\":\"ctrl+zz\"}")) == "key 1 has an unknown hotkey: ctrl+zz"
     assert reason(one_key("{\"key\":1,\"plugin\":\"x\"}")) == "key 1 names a missing plugin: x"
     assert reason(one_key("{\"key\":1,\"run\":[\"a\"],\"hotkey\":\"b\"}")) == "key 1 has more than one action"
+}
+
+fn with_plugins(list: str) -> Config fails { std.json.Bad, Invalid } {
+    parse("{\"profiles\":[{\"name\":\"main\",\"keys\":[]}],\"plugins\":[$list]}")?
+}
+
+test "only new or changed plugins differ" {
+    let old = with_plugins("{\"name\":\"a\",\"run\":[\"a\"]},{\"name\":\"b\",\"run\":[\"b\"]}")?
+    let new = with_plugins("{\"name\":\"a\",\"run\":[\"a\"]},{\"name\":\"b\",\"run\":[\"b\",\"-v\"]}")?
+    assert plugins_missing(old, old).is_empty()
+    let start = plugins_missing(new, old)
+    assert start.len() == 1
+    assert start[0].run.len() == 2
 }

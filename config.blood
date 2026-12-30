@@ -24,7 +24,7 @@ pub struct Key {
     @std.Json(default: true) plugin: str
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct PluginSpec {
     name: str
     run: Vec<str>
@@ -111,11 +111,24 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     .None
 }
 
-/// Loads the config, writing the example first when there is none.
-pub fn load(path: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Invalid } {
+/// The config text, writing the example first when there is none.
+pub fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if !std.sys.Fs.exists(path)? {
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
         std.sys.write_text(path, EXAMPLE)?
     }
-    parse(std.sys.Fs.read_text(path)?)?
+    std.sys.Fs.read_text(path)?
+}
+
+/// The plugins in `a` that `b` lacks or starts differently.
+pub fn plugins_missing(a: Config, b: Config) -> Vec<PluginSpec> {
+    let out: Vec<PluginSpec> = []
+    for p in a.plugins {
+        let same = false
+        for q in b.plugins {
+            if p == q { same = true }
+        }
+        if !same { out.push(PluginSpec { name: p.name.clone(), run: p.run.clone() }) }
+    }
+    out
 }

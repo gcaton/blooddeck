@@ -4,6 +4,7 @@ namespace blooddeck.hid
 /// `_IOC(READ|WRITE, 'H', nr, 32)`: HIDIOCSFEATURE is nr 6, HIDIOCGFEATURE nr 7.
 const SET_FEATURE_32: u64 = 0xC0204806
 const GET_FEATURE_32: u64 = 0xC0204807
+const ENODEV: i32 = 19
 
 /// The `/dev/hidraw*` path of the first MK.2 found, if any.
 pub fn find_mk2() -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -44,11 +45,13 @@ pub fn draw(raw: i32, key: u8, jpeg: [u8]) needs { std.os.Libc } fails { std.os.
     }
 }
 
-/// Waits up to `timeout_ms` for key states; `.None` on timeout or a non-key report.
+/// Waits up to `timeout_ms` for key states; `.None` on timeout or a non-key report. Fails once the
+/// deck is unplugged.
 pub fn read_keys(raw: i32, timeout_ms: i32) -> Option<Vec<bool>> needs { std.os.Libc } fails { std.os.Errno } {
     let batch = std.os.poll_batch(raw, std.os.POLLIN)
     if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), timeout_ms)? == 0 { return .None }
     let buf: Vec<u8> = Vec.filled(blooddeck.protocol.INPUT_REPORT_LEN, 0u8)
     let n = std.os.Libc.read(raw, mut buf)?.to_u64()
+    if n == 0 { fail std.os.Errno { code: ENODEV } }
     blooddeck.protocol.key_states(buf.view_of()[0..n])
 }

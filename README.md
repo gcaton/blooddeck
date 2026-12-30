@@ -15,7 +15,8 @@ xkbcommon, FreeType, HarfBuzz and Fontconfig.
 ## Config
 
 The window app reads `~/.config/blooddeck/config.json` at start and writes an example if there is
-none. Keys are numbered 0 to 14, left to right, top to bottom. Each key has a `label` and at most
+none. Saved changes apply within about a second; a file with mistakes is ignored and the window says
+why. Keys are numbered 0 to 14, left to right, top to bottom. Each key has a `label` and at most
 one action:
 
 | Field | Example | Does |
@@ -29,6 +30,8 @@ Hotkeys need write access to `/dev/uinput`. They send key positions, so letters 
 
 Closing the window hides it in the tray when the desktop has one; otherwise it quits.
 `just autostart-on` starts it hidden at login, `just autostart-off` undoes that.
+
+The deck can be unplugged and plugged back in at any time, or be missing at start.
 
 ## Plugins
 
@@ -45,13 +48,14 @@ It connects to the Unix socket in `BLOODDECK_SOCKET` and trades JSON, one object
 | `{"event":"hello","name":"counter"}` | `{"event":"appear","keys":[2]}` |
 | `{"event":"set_label","key":2,"label":"5"}` | `{"event":"key_down","key":2}`, `{"event":"key_up","key":2}` |
 
-A plugin can only label its own keys. Bad JSON, or not reading its messages, ends the connection.
+A plugin can only label its own keys. Removing or changing a
+plugin in the config closes its connection, and it should then exit. Bad JSON, or not reading its messages, ends the connection.
 Plugins run with your full user rights, and any program of yours can connect under any name.
 `counter.blood` is an example (`just build-counter`).
 
 ## Limits
 
-Unplugging the deck needs a restart. Config changes need a restart. Labels use one font, so
+Labels use one font, so
 scripts it lacks show as boxes. Keys show text only, no icons.
 
 ## Files

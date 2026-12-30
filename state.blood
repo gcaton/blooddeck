@@ -6,8 +6,15 @@ pub struct State {
     profile: u64 = 0
     held: Vec<bool>
     labels: Vec<str>
-    connected: bool = true
+    /// The open deck, or -1 while it is unplugged.
+    deck: i32 = -1
+    /// The virtual keyboard, or -1 until a config uses a hotkey.
+    keyboard: i32 = -1
+    /// What each deck key shows; empty means unknown.
+    drawn: Vec<str> = []
     status: str = ""
+    /// Why the config file on disk is not in use, if it isn't.
+    config_error: str = ""
     peers: Vec<blooddeck.plugins.Peer> = []
     /// Whether the desktop shows our tray icon. Without one, closing the window quits.
     tray: bool = false
@@ -28,6 +35,31 @@ pub fn State.show_profile(mut s: State, index: u64) {
     for k in s.config.profiles[index].keys {
         s.labels[k.key] = k.label.clone()
     }
+}
+
+/// Swaps in a new config, staying on the profile with the same name if it still exists.
+pub fn State.set_config(mut s: State, move config: blooddeck.config.Config) {
+    let index: u64 = 0
+    for i in 0..config.profiles.len() {
+        if config.profiles[i].name == s.config.profiles[s.profile].name { index = i }
+    }
+    s.config = move config
+    s.show_profile(index)
+}
+
+/// Marks every deck key as needing a redraw.
+pub fn State.forget_drawn(mut s: State) {
+    s.drawn = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
+}
+
+/// The line at the top of the window.
+pub fn State.headline(s: State) -> str {
+    let parts: Vec<str> = []
+    if s.deck < 0 { parts.push("Waiting for the deck") }
+    if !s.config_error.is_empty() { parts.push(s.config_error.clone()) }
+    if !s.status.is_empty() { parts.push(s.status.clone()) }
+    if parts.is_empty() { return "Profile: ${s.config.profiles[s.profile].name}" }
+    std.text.join(parts, " | ")
 }
 
 /// Stores the new key states and returns the keys that changed.

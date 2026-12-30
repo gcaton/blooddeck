@@ -19,16 +19,10 @@ pub enum Msg {
     Click { key: u64 }
     /// The desktop sent something to the tray icon.
     TrayReady
+    /// Time to look for a missing deck and for config changes.
+    Tick
     HideWindow
     Quit
-}
-
-/// Things outside the program that key actions need.
-@derive(Copy)
-struct Devices {
-    deck: i32
-    /// The virtual keyboard, or -1 when no key uses a hotkey.
-    keyboard: i32
 }
 
 pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
@@ -36,8 +30,7 @@ pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
     let text = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 15.0, align: .Center } })
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        let status = if !s.connected { "Deck disconnected. Plug it in and restart." } else if s.status.is_empty() { "Profile: ${s.config.profiles[s.profile].name}" } else { s.status.clone() }
-        v.text("status", status, ui.StyleId.none())
+        v.text("status", s.headline(), ui.StyleId.none())
         for row in 0..ROWS {
             v.row("row$row", ui.Box { gap: 12.0 }) { mut v =>
                 for col in 0..COLUMNS {
@@ -85,7 +78,7 @@ fn announce(mut s: blooddeck.state.State) needs { std.sys.Net, std.os.Libc } {
     }
 }
 
-fn press(mut s: blooddeck.state.State, d: Devices, key: u64) needs { std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     s.status = ""
     match s.action(key) {
         .None => {}
@@ -100,7 +93,7 @@ fn press(mut s: blooddeck.state.State, d: Devices, key: u64) needs { std.sys.Net
         }
         .Hotkey { keys } => {
             let codes = blooddeck.hotkey.codes(keys) ?? []
-            try { blooddeck.hotkey.send(d.keyboard, codes)? } catch {
+            try { blooddeck.hotkey.send(s.keyboard, codes)? } catch {
                 std.os.Errno { code } => { s.status = "Hotkey failed: errno $code" }
             }
         }
@@ -120,15 +113,98 @@ fn release(mut s: blooddeck.state.State, key: u64) needs { std.sys.Net, std.os.L
     }
 }
 
+/// Forgets an unplugged deck. Keys that were down count as released.
+fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.Net, std.os.Libc } {
+    if s.deck < 0 { return }
+    std.sys.Net.close_quiet(std.os.from_raw(s.deck))
+    s.deck = -1
+    for key in s.set_held(Vec.filled(blooddeck.protocol.KEY_COUNT, false)) {
+        release(mut s, key)
+    }
+}
+
+/// Opens the deck if one is there. A deck that was just plugged in can refuse for a moment, until
+/// udev grants access, so failing here means trying again on the next tick.
+fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs } {
+    let opened: Option<std.os.Fd> = try {
+        match blooddeck.hid.find_mk2()? {
+            .Some(path) => .Some(std.sys.Fs.open(path, .ReadWrite)?)
+            .None => .None
+        }
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    if move opened is .Some(fd) {
+        s.deck = std.os.into_raw(move fd)
+        s.forget_drawn()
+    }
+}
+
+/// Creates the virtual keyboard the first time a config needs it.
+fn ready_keyboard(mut s: blooddeck.state.State) needs { std.sys.Net, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    if s.keyboard >= 0 || !uses_hotkeys(s.config) { return }
+    try {
+        let raw = std.os.into_raw(std.sys.Fs.open("/dev/uinput", .WriteOnly)?)
+        s.keyboard = raw
+        blooddeck.hotkey.create(raw)?
+    } catch {
+        std.sys.IoError { .. } => { s.status = "Hotkeys need write access to /dev/uinput" }
+        std.os.Errno { code } => {
+            std.sys.Net.close_quiet(std.os.from_raw(s.keyboard))
+            s.keyboard = -1
+            s.status = "Could not create the virtual keyboard: errno $code"
+        }
+    }
+}
+
+fn start_plugins(mut s: blooddeck.state.State, list: Vec<blooddeck.config.PluginSpec>, socket: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    for p in list {
+        try { blooddeck.launch.start(p.run, ["BLOODDECK_SOCKET=$socket"])? } catch {
+            blooddeck.launch.Failed { program } => { s.status = "Could not start plugin $program" }
+        }
+    }
+}
+
+/// Switches to edited config text. Text with mistakes leaves the running config alone.
+fn use_config(mut s: blooddeck.state.State, text: str, socket: str) needs { std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let config = try { blooddeck.config.parse(text)? } catch {
+        std.json.Bad { at, .. } => {
+            s.config_error = "config.json: bad JSON at byte $at"
+            return
+        }
+        blooddeck.config.Invalid { reason } => {
+            s.config_error = "config.json: $reason"
+            return
+        }
+    }
+    s.config_error = ""
+    s.status = ""
+    let stop = blooddeck.config.plugins_missing(s.config, config)
+    let start = blooddeck.config.plugins_missing(config, s.config)
+    s.set_config(move config)
+    for p in stop {
+        let fds = [q.fd for q in s.peers if q.name == p.name]
+        for fd in fds {
+            drop_peer(mut s, fd)
+        }
+    }
+    start_plugins(mut s, start, socket)
+    ready_keyboard(mut s)
+    announce(mut s)
+}
+
 /// Reads one deck report and acts on the keys it changed.
-fn deck_input(mut s: blooddeck.state.State, d: Devices) needs { std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let got = try { blooddeck.hid.read_keys(d.deck, 0)? } catch {
-        std.os.Errno { .. } => { s.connected = false
-            .None }
+fn deck_input(mut s: blooddeck.state.State) needs { std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let got = try { blooddeck.hid.read_keys(s.deck, 0)? } catch {
+        std.os.Errno { .. } => {
+            lose_deck(mut s)
+            return
+        }
     }
     let .Some(keys) = got else { return }
     for key in s.set_held(keys) {
-        if s.held[key] { press(mut s, d, key) } else { release(mut s, key) }
+        if s.held[key] { press(mut s, key) } else { release(mut s, key) }
     }
 }
 
@@ -199,18 +275,20 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Net, std.os.
 }
 
 /// Draws every deck key whose picture is out of date.
-fn sync_deck(mut s: blooddeck.state.State, d: Devices, mut r: blooddeck.render.Renderer, mut shown: Vec<str>) needs { std.os.Libc, ui.WindowHost } {
-    if !s.connected { return }
+fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.Net, std.os.Libc, ui.WindowHost } {
+    if s.deck < 0 { return }
     for key in 0..blooddeck.protocol.KEY_COUNT {
         let want = "${s.held[key]} ${s.labels[key]}"
-        if shown[key] == want { continue }
+        if s.drawn[key] == want { continue }
         let pixels = r.pixels(s.labels[key], s.held[key])
-        try { blooddeck.hid.draw(d.deck, key.to_u8(), blooddeck.art.key_jpeg(pixels)?)? } catch {
-            std.os.Errno { .. } => { s.connected = false
-                return }
+        try { blooddeck.hid.draw(s.deck, key.to_u8(), blooddeck.art.key_jpeg(pixels)?)? } catch {
+            std.os.Errno { .. } => {
+                lose_deck(mut s)
+                return
+            }
             image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Could not draw key $key" }
         }
-        shown[key] = move want
+        s.drawn[key] = move want
     }
 }
 
@@ -223,13 +301,10 @@ fn uses_hotkeys(c: blooddeck.config.Config) -> bool {
     false
 }
 
-fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, ui.WindowHost } fails { std.sys.IoError, std.os.Errno, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
+fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
-    let s = blooddeck.state.State.new(blooddeck.config.load(config_path)?)
-    let .Some(path) = blooddeck.hid.find_mk2()? else {
-        std.sys.Stdio.eprintln("no Stream Deck MK.2 found")
-        return 1
-    }
+    let config_text = blooddeck.config.read(config_path)?
+    let s = blooddeck.state.State.new(blooddeck.config.parse(config_text)?)
 
     let socket = std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "blooddeck.sock")
     if std.sys.Fs.exists(socket)? {
@@ -248,18 +323,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
         std.sys.Fs.remove(socket) catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("could not remove $path") }
     }
 
-    let deck = std.sys.Fs.open(path, .ReadWrite)?
-    defer std.sys.Fs.close_quiet(move deck)
-    let d = Devices { deck: deck.borrow().raw_fd(), keyboard: -1 }
-    if uses_hotkeys(s.config) {
-        d.keyboard = std.os.into_raw(std.sys.Fs.open("/dev/uinput", .WriteOnly)?)
-        blooddeck.hotkey.create(d.keyboard)?
-    }
-    for p in s.config.plugins {
-        try { blooddeck.launch.start(p.run, ["BLOODDECK_SOCKET=$socket"])? } catch {
-            blooddeck.launch.Failed { program } => { s.status = "Could not start plugin $program" }
-        }
-    }
+    find_deck(mut s)
+    ready_keyboard(mut s)
+    let none = blooddeck.config.Config { profiles: [], plugins: [] }
+    let all = blooddeck.config.plugins_missing(s.config, none)
+    start_plugins(mut s, all, socket)
 
     let renderer = blooddeck.render.Renderer.open()
     defer renderer.close()
@@ -273,21 +341,21 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
         std.Malformed { .. } => blooddeck.tray.Tray { fd: -1 }
     }
     s.visible = !hidden || s.icon.fd < 0
-    let shown: Vec<str> = Vec.filled(blooddeck.protocol.KEY_COUNT, "never")
     let listen_fd = listener.borrow().raw_fd()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     r.set_quit_policy(.Explicit)
     let running = true
     while running {
-        sync_deck(mut s, d, mut renderer, mut shown)
+        sync_deck(mut s, mut renderer)
         running = r.next(
             mut s,
             { s, mut sh =>
                 sh.window_with(ui.app.MAIN, "blooddeck", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), visible: s.visible } })
                 sh.on_close(if s.tray { .HideWindow } else { .Quit })
                 if s.icon.fd >= 0 { sh.fd(s.icon.fd, .TrayReady) }
-                if s.connected { sh.fd(d.deck, .DeckReady) }
+                if s.deck >= 0 { sh.fd(s.deck, .DeckReady) }
+                sh.every("tick", std.time.seconds(1), .Tick)
                 sh.fd(listen_fd, .PluginConnect)
                 for p in s.peers {
                     sh.fd(p.fd, .PluginReady { fd: p.fd })
@@ -296,14 +364,26 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
             { _, s, mut v => draw(s, mut v) },
             { mut s, move msg, mut cmds =>
                 match msg {
-                    .DeckReady => deck_input(mut s, d)
+                    .DeckReady => deck_input(mut s)
+                    .Tick => {
+                        if s.deck < 0 { find_deck(mut s) }
+                        // A file that is missing or half saved is read again on the next tick.
+                        let now = std.sys.Fs.read_text(config_path) catch {
+                            std.sys.IoError { .. } => config_text.clone()
+                            std.Malformed { .. } => config_text.clone()
+                        }
+                        if now != config_text {
+                            config_text = move now
+                            use_config(mut s, config_text, socket)
+                        }
+                    }
                     .HideWindow => { s.visible = false }
                     .Quit => cmds.quit()
                     .TrayReady => {
                         if tray_input(mut s) { cmds.quit() }
                     }
                     .Click { key } => {
-                        press(mut s, d, key)
+                        press(mut s, key)
                         release(mut s, key)
                     }
                     .PluginReady { fd } => plugin_input(mut s, fd)
@@ -328,8 +408,6 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proc
     provide { ui.WindowHost, blooddeck.hotkey.Uinput } {
         try { run(std.os.args().contains("--hidden"))? } catch {
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("io error: $path: $kind")
-                1 }
-            std.os.Errno { code } => { std.sys.Stdio.eprintln("device call failed: errno $code")
                 1 }
             std.json.Bad { at, .. } => { std.sys.Stdio.eprintln("config.json: bad JSON at byte $at")
                 1 }
