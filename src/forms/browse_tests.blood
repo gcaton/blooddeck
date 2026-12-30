@@ -7,6 +7,21 @@ test "desktop files" {
     assert read_entry("[Desktop Entry]\nIcon=x\n").is_none()
 }
 
+test "launchers accept installed icons and absolute picture paths" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/mine")
+        std.sys.Fs.make_dir_all("/mine/icons/hicolor/scalable/apps")?
+        let file = "/mine/icons/hicolor/scalable/apps/good.svg"
+        std.sys.write_text(file, "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'><rect width='1' height='1'/></svg>")?
+        std.sys.write_text("/bad.png", "not a picture")?
+        for icon in ["good", file.clone(), "missing", "/bad.png", "icons/private.png"] {
+            let app = App { id: "example", title: "Example", icon: icon.clone() }
+            app.check_icon()
+            if icon == "good" || icon == file { assert app.icon == icon } else { assert app.icon.is_empty() }
+        }
+    }
+}
+
 test "pictures, own icons and apps are listed and searched" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/cfg/icons")?

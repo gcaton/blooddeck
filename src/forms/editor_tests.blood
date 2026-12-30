@@ -96,26 +96,28 @@ test "mistakes are explained and nothing is produced" {
 }
 
 test "apps are known by name" {
-    let around = Around { apps: [blooddeck.browse.App { id: "org.mozilla.firefox", title: "Firefox" }] }
+    let around = Around { apps: [blooddeck.browse.App { id: "org.mozilla.firefox", title: "Firefox", icon: "firefox" }] }
     let e = open_with(TEXT, 5, around)?
     e.pick(APP)
     e.target.value = "fire"
     assert e.is_unfinished() && reason(e, TEXT) == "There is no app called fire. Pick one from the list."
     e.target.value = "firefox "
     let next = e.apply(TEXT)?
-    assert saved(e, TEXT)?.run == ["gtk-launch", "org.mozilla.firefox"]
+    let picked = saved(e, TEXT)?
+    assert picked.run == ["gtk-launch", "org.mozilla.firefox"] && picked.icon == "firefox"
     let again = open_with(next, 5, around)?
     assert again.press == APP && again.target.value == "Firefox"
     for name in ["org.mozilla.firefox", "ORG.mozilla.Firefox.desktop"] {
         e.aim(name)
-        assert !e.is_unfinished() && saved(e, TEXT)?.run == ["gtk-launch", "org.mozilla.firefox"]
+        let k = saved(e, TEXT)?
+        assert !e.is_unfinished() && k.run == ["gtk-launch", "org.mozilla.firefox"] && k.icon == "firefox"
     }
     // Without the app it is still a command.
     assert opened(next, 5)?.press == COMMAND
 }
 
 test "picking a second launcher of the same name survives a label change and reopening" {
-    let around = Around { apps: [blooddeck.browse.App { id: id.clone(), title: "Editor", duplicate: true } for id in ["first", "second"]] }
+    let around = Around { apps: [blooddeck.browse.App { id: id.clone(), title: "Editor", icon: "$id-icon", duplicate: true } for id in ["first", "second"]] }
     let e = open_with(TEXT, 5, around)?
     e.pick(APP)
     e.aim("Editor")
@@ -124,10 +126,62 @@ test "picking a second launcher of the same name survives a label change and reo
     let next = e.apply(TEXT)?
     let again = open_with(next, 5, around)?
     again.label.value = "Edit"
-    assert saved(again, next)?.run == ["gtk-launch", "second"]
+    let second = saved(again, next)?
+    assert second.run == ["gtk-launch", "second"] && second.icon == "second-icon"
     again.keep_all()
     again.choose_app(0)
-    assert again.is_changed() && saved(again, next)?.run == ["gtk-launch", "first"]
+    let first = saved(again, next)?
+    assert again.is_changed() && first.run == ["gtk-launch", "first"] && first.icon == "first-icon"
+}
+
+test "a launcher follows the app icon until a picture is picked" {
+    let around = Around { apps: [
+        blooddeck.browse.App { id: "a", title: "One", icon: "/opt/one.svg" }
+        blooddeck.browse.App { id: "b", title: "Two" }
+    ] }
+    let text = one("\"label\":\"Work\",\"icon\":\"blooddeck:app\"", "clock")
+    let e = open_with(text, 2, around)?
+    e.pick(APP)
+    assert !e.is_changed()
+    e.choose_app(0)
+    let k = saved(e, text)?
+    assert k.icon == "/opt/one.svg" && k.label == "Work"
+    e.choose_app(1)
+    assert saved(e, text)?.icon == "blooddeck:app"
+    e.icon = "icons/mine.png"
+    let next = e.apply(text)?
+    let again = open_with(next, 2, around)?
+    again.choose_app(0)
+    assert saved(again, next)?.icon == "icons/mine.png"
+    again.icon = ""
+    assert saved(again, next)?.icon == "/opt/one.svg"
+    again.pick(COMMAND)
+    again.aim("true")
+    assert saved(again, next)?.icon == "blooddeck:app"
+}
+
+test "choosing a built-in icon before picking the app keeps the override" {
+    let around = Around { apps: [blooddeck.browse.App { id: "a", title: "One", icon: "one" }] }
+    let e = open_with(TEXT, 5, around)?
+    e.pick(APP)
+    e.icon = "blooddeck:folder"
+    e.aim("one")
+    let k = saved(e, TEXT)?
+    assert k.icon == "blooddeck:folder" && k.run == ["gtk-launch", "a"]
+    e.icon = "one"
+    e.keep_all()
+    e.pick(COMMAND)
+    assert saved(e, TEXT)?.icon == "blooddeck:app"
+}
+
+test "an app press leaves a plugin in charge of its picture" {
+    let around = Around { apps: [blooddeck.browse.App { id: "a", title: "One", icon: "one" }] }
+    let text = one("\"plugin\":\"clock\"", "clock")
+    let e = open_with(text, 2, around)?
+    e.pick(APP)
+    e.choose_app(0)
+    let k = saved(e, text)?
+    assert k.icon.is_empty() && k.run == ["gtk-launch", "a"]
 }
 
 test "a desktop ID conflicting with another app name needs a selection" {

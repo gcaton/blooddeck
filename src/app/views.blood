@@ -858,19 +858,33 @@ fn draw_looks(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width:
 /// A few icons, and the way to all others.
 fn draw_icons(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     let e = s.editor
-    let now = if e.icon.is_empty() { "${blooddeck.glyphs.PREFIX}${e.usual_icon}" } else { e.icon.clone() }
+    let app = if e.launcher() is .Some(i) && e.apps[i].icon_checked { e.apps[i].icon.clone() } else { "" }
+    let now = e.icon.clone()
+    // An older launcher can have just a label. Offer the app picture
+    // without marking it selected until it is actually on this key.
+    if now.is_empty() && !app.is_empty() && s.config.lookup(blooddeck.config.Step { profile: e.profile.clone(), key: e.key }) is .Some(k) {
+        now = k.icon.clone()
+    }
+    if now.is_empty() { now = "${blooddeck.glyphs.PREFIX}${e.usual_icon}" }
     let icons: Vec<str> = ["${blooddeck.glyphs.PREFIX}$i" for i in ICONS]
     if !icons.contains(now) { icons[icons.len() - 1] = now.clone() }
     let side = std.num.min(46.0, std.f32.floor((width - 40.0) / 6.0))
     v.col("icons", group()) { mut v =>
-        draw_caption(mut v, "caption", "Icon")
+        v.row("heading", ui.Box { h: if app.is_empty() { .Hug } else { .Fixed(32.0) }, align: .Center }) { mut v =>
+            draw_caption(mut v, "caption", "Icon")
+            if !app.is_empty() && now != app {
+                v.rect("space", ui.Box { w: .Fill })
+                button(mut v, "app-icon", "Use app icon", .Bare, .Hug, 32.0, .PickIcon { icon: app.clone() })
+            }
+        }
         draw_rows(mut v, icons.len(), 6, 8.0) { mut v, i =>
             let icon = icons[i].clone()
             let chosen = icon == now
             let style = v.style(ui.Style { radius: 8.0, bg: .Some(tile()), hover_bg: .Some(lit()), border_w: if chosen { 3.0 } else { 0.0 }, border: .Some(white()) })
             v.col("icon$i", ui.Box { h: .Fixed(side), align: .Center, justify: .Center, style }) { mut v =>
-                // The usual one stays the plugin's to change.
-                v.on_click(.PickIcon { icon: if icon == "${blooddeck.glyphs.PREFIX}${e.usual_icon}" && !e.plugin.is_empty() { "" } else { icon.clone() } })
+                // Leave the usual picture to the plugin or the selected app.
+                let usual = icon == app || (icon == "${blooddeck.glyphs.PREFIX}${e.usual_icon}" && !e.plugin.is_empty())
+                v.on_click(.PickIcon { icon: if usual { "" } else { icon.clone() } })
                 v.describe_click_label("Icon ${icon.replace(blooddeck.glyphs.PREFIX, "")}")
                 if blooddeck.glyphs.find(icon).is_some() { return draw_own(s, mut v, icon.replace(blooddeck.glyphs.PREFIX, ""), 24.0, 24.0) }
                 for loaded in s.icons {

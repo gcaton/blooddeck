@@ -91,7 +91,8 @@ pub fn preview(icon: str, side: u32, config_dir: str, home: str, data_dirs: Vec<
         if blooddeck.glyphs.find(icon).is_some() { return glyph(icon, side)? }
         for path in places(icon, config_dir, home, data_dirs) {
             if !std.sys.Fs.exists(path)? { continue }
-            let bytes = std.sys.Fs.read(path)?
+            // A launcher may name a pipe or device. Only read regular pictures.
+            let bytes = std.sys.Fs.read_regular_bounded(path, std.u64.MAX)?
             return if path.ends_with(".svg") { draw_svg(bytes, side)? } else { fit(image.decode(bytes, image.Caps.default())?, side)? }
         }
     } catch {
@@ -112,7 +113,7 @@ pub fn load(name: str, paths: Vec<str>) -> Icon needs { std.sys.Fs } fails { Unu
     for path in paths {
         let found = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
         if !found { continue }
-        let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail Unusable { reason: "can't read $path" } }
+        let bytes = std.sys.Fs.read_regular_bounded(path, std.u64.MAX) catch { std.sys.IoError { .. } => fail Unusable { reason: "can't read $path" } }
         return decode(name, bytes, path.ends_with(".svg")) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Unusable { reason: "can't use the picture $path" } }
     }
     fail Unusable { reason: "no icon found for $name" }

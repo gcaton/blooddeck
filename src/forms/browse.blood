@@ -81,12 +81,29 @@ pub fn found(list: Vec<Choice>, query: str) -> Vec<u64> {
     out
 }
 
-/// An installed app: what to give `gtk-launch`, and its name.
+/// An installed app with its desktop ID, name and optional icon.
 pub struct App {
     id: str
     title: str
     icon: str = ""
+    icon_checked: bool = false
     duplicate: bool = false
+}
+
+pub fn App.has_id(a: App, id: str) -> bool { a.id == id || "${a.id}.desktop" == id }
+
+/// A launcher can name a desktop icon or give its absolute path. Never
+/// interpret a launcher-relative filename as one of the user's pictures.
+pub fn App.check_icon(mut a: App, loaded: bool = false) needs { std.sys.Env, std.sys.Fs } {
+    if a.icon_checked || a.icon.is_empty() { return }
+    a.icon_checked = true
+    if blooddeck.icons.is_file(a.icon) && !a.icon.starts_with("/") {
+        a.icon = ""
+        return
+    }
+    if !loaded && (try blooddeck.icons.preview(a.icon, blooddeck.icons.SMALL, "", "", blooddeck.icons.data_dirs())).is_err() {
+        a.icon = ""
+    }
 }
 
 /// A file in a subdirectory has dashes in its desktop ID in place of slashes.

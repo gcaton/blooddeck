@@ -92,6 +92,8 @@ protocol sends `key_up` before the new list. The physical release won't go to th
 Under an icon, a label can have two or three lines. Separate them with `\n` in JSON, as in
 `"label":"Down 40 MB/s\nUp 153 kB/s"`. All lines shrink together to fit the longest one.
 An SVG that fills the key still hides the label.
+The editor takes an app's icon only for a dedicated launcher. If a plugin key also opens an app
+when pressed, the plugin keeps control of its display.
 
 A key's `settings` in the config can be any JSON object. For example, a counter might use this key.
 

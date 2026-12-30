@@ -9,6 +9,8 @@ pub const HOTKEY: u64 = 3
 pub const PROFILE: u64 = 4
 pub const SEQUENCE: u64 = 5
 
+const APP_ICON: str = "blooddeck:app"
+
 @derive(Copy, Eq, Show)
 pub enum Background {
     Base
@@ -48,6 +50,7 @@ pub struct Editor {
     /// The icon it has if the user picks none, one of `glyphs`.
     usual_icon: str = ""
     label: ui.TextField = ui.TextField {}
+    /// Empty on a dedicated launcher follows the chosen app. The config stores the actual icon.
     icon: str = ""
     color: ui.TextField = ui.TextField {}
     color_on: ui.TextField = ui.TextField {}
@@ -130,7 +133,7 @@ fn Editor.read_press(mut e: Editor, k: blooddeck.config.Key) {
         e.target.value = blooddeck.command.join(k.run)
         if k.run.len() == 2 && k.run[0] == "gtk-launch" {
             for i in 0..e.apps.len() {
-                if e.apps[i].id != k.run[1] && "${e.apps[i].id}.desktop" != k.run[1] { continue }
+                if !e.apps[i].has_id(k.run[1]) { continue }
                 e.press = APP
                 e.choose_app(i)
                 break
@@ -159,7 +162,7 @@ pub fn Editor.fields(e: Editor) -> Fields {
     let options = [if o.setting.picks.is_empty() { o.number.value.trim().clone() } else { o.setting.picks[o.pick].value.clone() } for o in e.options]
     let target = e.target.value.trim()
     let other: Vec<str> = [
-        e.icon.clone(), e.label.value.trim()
+        if target.is_empty() && e.follows_app() { APP_ICON.clone() } else { e.icon.clone() }, e.label.value.trim()
         // A press that isn't filled in yet does nothing.
         if target.is_empty() { "" } else if e.press == APP && e.selected_app is .Some(i) { "app ${e.apps[i].id}" } else { "${e.press} $target" }
         e.settings.value.trim(), std.text.join(options, "\n"), if e.wants_hue() { "" } else { e.app_id.value.trim() }, e.secret.value.trim(), e.lamp_fields(), if e.press == SEQUENCE { std.json.encode(e.sequence) } else { "" }
@@ -167,8 +170,12 @@ pub fn Editor.fields(e: Editor) -> Fields {
     Fields { colors: (e.color.value.trim(), e.color_on.value.trim(), e.color_off.value.trim()), other }
 }
 
-/// Notes that the fields are now the same as what is saved.
-pub fn Editor.keep_all(mut e: Editor) { e.kept = .Some(e.fields()) }
+/// An icon matching the launcher follows it, whether it came from opening
+/// a saved key or picking the same picture in the icon browser.
+pub fn Editor.keep_all(mut e: Editor) {
+    if !e.icon.is_empty() && e.launcher() is .Some(i) && e.icon == e.launcher_icon(i) { e.icon = "" }
+    e.kept = .Some(e.fields())
+}
 
 /// Whether leaving the form would lose something.
 pub fn Editor.is_changed(e: Editor) -> bool { e.kept.is_some() && e.kept != .Some(e.fields()) }
@@ -469,6 +476,8 @@ pub fn Editor.change(mut e: Editor, field: Field, change: ui.FieldChange) {
 /// Picks what a press does. What it was about before makes no sense any more.
 pub fn Editor.pick(mut e: Editor, press: u64) {
     if press == e.press { return }
+    if press == APP && e.plugin.is_empty() && e.icon == APP_ICON { e.icon = "" }
+    if e.follows_app() { e.icon = APP_ICON.clone() }
     e.press = press
     e.aim("")
 }
@@ -488,19 +497,32 @@ pub fn Editor.choose_app(mut e: Editor, index: u64) {
 
 /// A typed name or desktop ID must select a single launcher. Do not
 /// guess if one application's name is also another application's ID.
-fn Editor.app(e: Editor) -> str fails { blooddeck.config.Invalid } {
-    if e.selected_app is .Some(i) { return e.apps[i].id.clone() }
+fn Editor.app(e: Editor) -> u64 fails { blooddeck.config.Invalid } {
+    if e.selected_app is .Some(i) { return i }
     let target = e.target.value.trim()
     let wanted = std.text.lower(target)
-    let found: Option<str> = .None
-    for a in e.apps {
+    let found: Option<u64> = .None
+    for i in 0..e.apps.len() {
+        let a = e.apps[i]
         let id = std.text.lower(a.id)
         if std.text.lower(a.title) != wanted && id != wanted && "${id}.desktop" != wanted { continue }
         if found.is_some() { fail blooddeck.config.Invalid { reason: "Several apps match. Pick one from the list." } }
-        found = .Some(a.id.clone())
+        found = .Some(i)
     }
-    let .Some(id) = found else { fail blooddeck.config.Invalid { reason: "There is no app called $target. Pick one from the list." } }
-    id
+    let .Some(index) = found else { fail blooddeck.config.Invalid { reason: "There is no app called $target. Pick one from the list." } }
+    index
+}
+
+fn Editor.launcher_icon(e: Editor, index: u64) -> str {
+    if e.apps[index].icon.is_empty() { APP_ICON.clone() } else { e.apps[index].icon.clone() }
+}
+
+fn Editor.follows_app(e: Editor) -> bool { e.press == APP && e.plugin.is_empty() && e.icon.is_empty() }
+
+/// Only a dedicated launcher takes its picture from the app.
+pub fn Editor.launcher(e: Editor) -> Option<u64> {
+    if e.press != APP || !e.plugin.is_empty() || e.target.value.trim().is_empty() { return .None }
+    (try e.app()).ok()
 }
 
 /// Whether what a press is about is still being typed, going by what it is so far.
@@ -524,9 +546,16 @@ fn Editor.write_press(e: Editor, mut k: blooddeck.config.Key) fails { blooddeck.
         return
     }
     let target = e.target.value.trim()
-    if target.is_empty() { return }
+    if target.is_empty() {
+        if e.follows_app() { k.icon = APP_ICON.clone() }
+        return
+    }
     match e.press {
-        1 => { k.run = ["gtk-launch", e.app()?] }
+        1 => {
+            let i = e.app()?
+            k.run = ["gtk-launch", e.apps[i].id.clone()]
+            if e.follows_app() { k.icon = e.launcher_icon(i) }
+        }
         2 => { k.run = blooddeck.command.split(target) catch { blooddeck.command.OpenQuote { .. } => fail blooddeck.config.Invalid { reason: "The command has a quote that never ends." } } }
         3 => {
             if blooddeck.hotkey.codes(target).is_none() { fail blooddeck.config.Invalid { reason: "$target is not a hotkey. Write it like Ctrl+Shift+M." } }

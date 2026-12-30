@@ -121,6 +121,11 @@ Scroll through the list or search by name or desktop ID. Apps with the same name
 IDs so you can pick the right one. You can also type a unique name or full ID, with or without
 `.desktop`, and press Enter. **Browse all apps** reopens the list without clearing the saved choice.
 
+The key uses the app's icon if blooddeck can read it. Otherwise it shows the standard launcher icon.
+Pick a different picture under **Icon** or **More icons** to keep it even when you switch apps.
+Choose **Use app icon** to follow the selected app again. Adding **Open an app** to a display key
+such as **Clock** leaves its face alone.
+
 The list includes launchers in subfolders and skips hidden entries. A file called
 `applications/games/Play.desktop` has the ID `games-Play`. Opening an app uses `gtk-launch` on the host.
 
