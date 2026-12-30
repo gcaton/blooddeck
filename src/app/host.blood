@@ -148,10 +148,11 @@ fn choose_brightness(mut s: blooddeck.state.State, percent: u64) needs { std.os.
     }
 }
 
-fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn press(mut s: blooddeck.state.State, key: u64, mut turn: Option<u64>) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     s.status = ""
     let plugin = s.plugin_on(key)
     let action = s.action(key)
+    if turn.is_some() && action is .Profile { .. } { return }
     if plugin == "desktop" && blooddeck.catalog.meant(s.config, plugin).is_some() {
         for k in s.plugin_view(plugin) {
             if k.key == key && blooddeck.desktop.brightness(k.settings, s.config.brightness) is .Some(level) {
@@ -163,13 +164,22 @@ fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os
         if s.has_peer(plugin) { key_event(mut s, plugin, key, "key_down") } else if action == .None { s.status = "Plugin $plugin is not running" }
     }
     if action is .Sequence { steps } {
-        if s.start_steps(key, steps) { advance(mut s) }
+        if s.start_steps(key, steps) { advance(mut s, mut turn) }
         return
     }
-    perform(mut s, action)
+    perform(mut s, action, mut turn)
 }
 
-fn perform(mut s: blooddeck.state.State, action: blooddeck.config.Action) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+/// Apply the first switch only once all presses and releases in this report
+/// have been routed. A sequence can reach its last step synchronously.
+fn finish_turn(mut s: blooddeck.state.State, turn: Option<u64>) needs { std.sys.ProcSys, std.os.Libc } {
+    if turn is .Some(index) {
+        s.show_profile(index)
+        announce(mut s)
+    }
+}
+
+fn perform(mut s: blooddeck.state.State, action: blooddeck.config.Action, mut turn: Option<u64>) needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     match action {
         .None | .Sequence { .. } => {}
         .Run { command } => {
@@ -177,10 +187,7 @@ fn perform(mut s: blooddeck.state.State, action: blooddeck.config.Action) needs 
                 blooddeck.launch.Failed { program } => { s.status = "Could not start $program" }
             }
         }
-        .Profile { index } => {
-            s.show_profile(index)
-            announce(mut s)
-        }
+        .Profile { index } => { if turn.is_none() { turn = .Some(index) } }
         .Hotkey { keys } => {
             let codes = blooddeck.hotkey.codes(keys) ?? []
             try { blooddeck.hotkey.send(s.keyboard, codes)? } catch {
@@ -209,7 +216,7 @@ fn tick_actions(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcS
 
 /// Continue immediately through host actions. For anything slow the plugin
 /// performs one step in its own process and the event loop waits for its reply.
-fn advance(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn advance(mut s: blooddeck.state.State, mut turn: Option<u64>) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     while s.sequence.next < s.sequence.steps.len() {
         let step = s.sequence.steps[s.sequence.next].clone()
         let .Some(k) = s.config.lookup(step) else { return s.step_failed("Key removed") }
@@ -239,7 +246,7 @@ fn advance(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc, s
         }
         let turning = action is .Profile { .. }
         s.status = ""
-        perform(mut s, action)
+        perform(mut s, action, mut turn)
         if turning { return }
         if !s.status.is_empty() { return s.step_failed(s.status.clone()) }
         s.sequence.next += 1
@@ -390,7 +397,11 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
             return drop_peer(mut s, fd)
         }
         if m.event == "complete" && m.ticket is .Some(ticket) {
-            if s.completed(fd, ticket, m.label) { advance(mut s) }
+            if s.completed(fd, ticket, m.label) {
+                let turn: Option<u64> = .None
+                advance(mut s, mut turn)
+                finish_turn(mut s, turn)
+            }
             continue
         }
         if name == "microphone" && (m.event == "mute_pending" || m.event == "mute_restored") {

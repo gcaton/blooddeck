@@ -139,6 +139,9 @@ A profile is a full set of keys. **New profile** adds one. Click a profile card 
 then click it again to rename it, change its theme or delete it. To switch from the deck, put
 **Profile** on a key and pick the destination. Add a key there to take you back.
 Keys follow a rename. Remove references to a profile before deleting it.
+If the deck reports several presses together, they all use the original profile. The first
+profile switch in key order takes effect after those presses, including a switch at the end
+of a multi-action.
 
 Drag one key onto another to swap them. To move a key to a different profile, hold it over the
 profile card until it opens, then drop it where you want it. You can also drop it straight onto

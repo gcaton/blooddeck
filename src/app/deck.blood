@@ -68,11 +68,9 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc
     let changed = s.set_held(keys)
     let turn: Option<u64> = .None
     for key in changed {
-        if !s.held[key] { release(mut s, key) } else if s.action(key) is .Profile { .. } {
-            if turn.is_none() { turn = .Some(key) }
-        } else { press(mut s, key) }
+        if !s.held[key] { release(mut s, key) } else { press(mut s, key, mut turn) }
     }
-    if turn is .Some(key) { press(mut s, key) }
+    finish_turn(mut s, turn)
 }
 
 /// Draws every deck key whose picture is out of date.

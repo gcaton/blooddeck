@@ -88,6 +88,8 @@ Accept a missing list too for compatibility with older hosts. A new connection r
 initial list. An unrelated plugin connecting doesn't cause another `appear`. Only a connection
 that received `key_down` gets the matching release. If its view changes during a hold, the default
 protocol sends `key_up` before the new list. The physical release won't go to the replacement key.
+All presses and releases in the same deck report use the original view, including when a
+multi-action reaches a profile switch while that report is being processed.
 
 Each line in either direction can contain up to 65,536 bytes of JSON before the newline.
 Add `"parts":true` to `hello` to accept larger views. The host still sends a single `appear`

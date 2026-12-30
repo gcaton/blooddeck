@@ -101,3 +101,27 @@ esac
     w.fill("side/head/search", "multi-action")
     w.take("multi-action")
     s.check("the library creates a new empty multi-action", until(lambda: (s.entry(7) or {}).get("sequence") == []))
+
+# Keys in a single report belong to the profile that was visible at the start.
+with Session() as s:
+    old, new, step = [s.folder / name for name in ("old", "new", "step")]
+    switch = dict(profile="A", key=2)
+    a = [dict(key=0, sequence=[switch]), dict(key=1, run=["/usr/bin/touch", str(old)]),
+         dict(key=2, profile="B"), dict(key=3, sequence=[dict(profile="A", key=4), switch]),
+         dict(key=4, run=["/usr/bin/touch", str(step)])]
+    b = [dict(key=1, run=["/usr/bin/touch", str(new)]), dict(key=14, label="Back", profile="A")]
+    s.save(dict(profiles=[dict(name="A", keys=a), dict(name="B", keys=b)]))
+    deck = s.plug_in()
+    app = s.start("--hidden")
+    assert until(lambda: len(deck.images) == 15)
+    for key, via in ((2, "direct switch"), (0, "earlier multi-action"), (3, "later multi-action")):
+        old.unlink(missing_ok=True)
+        new.unlink(missing_ok=True)
+        deck.hold(key, 1)
+        assert until(lambda: deck.images[14] != deck.images[12] and (old.exists() or new.exists()))
+        deck.hold()
+        s.check(f"simultaneous {via} uses the original profile", old.exists() and not new.exists())
+        if key == 3:
+            s.check("the host step before the switch still runs", until(step.exists))
+        deck.tap(14)
+        assert until(lambda: deck.images[14] == deck.images[12])
