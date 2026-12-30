@@ -9,6 +9,7 @@ const GRID: f32 = 488.0
 const FORM: f32 = 300.0
 const WIDTH: f32 = 860.0
 const HEIGHT: f32 = 490.0
+const SHUT_RDWR: i32 = 2
 
 pub enum Msg {
     /// The deck has an input report waiting.
@@ -31,8 +32,9 @@ pub enum Msg {
     TrayReady
     /// Time to look for a missing deck and for config changes.
     Tick
-    HideWindow
-    Quit
+    WindowClosed
+    /// A signal asked the app to stop.
+    SignalReady
 }
 
 pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
@@ -119,7 +121,7 @@ fn tell(p: blooddeck.plugins.Peer, m: blooddeck.plugins.Message) -> bool needs {
     sent == line.len().to_i64()
 }
 
-fn tell_named(mut s: blooddeck.state.State, name: str, m: blooddeck.plugins.Message) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc } {
+fn tell_named(mut s: blooddeck.state.State, name: str, m: blooddeck.plugins.Message) needs { std.sys.ProcSys, std.os.Libc } {
     let lost: Vec<i32> = []
     for p in s.peers {
         if p.name == name && !tell(p, m) { lost.push(p.fd) }
@@ -129,15 +131,21 @@ fn tell_named(mut s: blooddeck.state.State, name: str, m: blooddeck.plugins.Mess
     }
 }
 
+/// Ends a connection now and closes it later, see `State.closing`.
+fn hang_up(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc } {
+    let _ = std.os.Libc.shutdown(fd, SHUT_RDWR) catch { std.os.Errno { .. } => 0 }
+    s.closing.push(fd)
+}
+
 /// Closes a plugin's connection. When it was the plugin's last one, its keys go back to normal and
 /// its process is asked to stop, which leads to a restart.
-fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.sys.Net, std.os.Libc, std.sys.ProcSys } {
+fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys.ProcSys } {
     let name = ""
     for p in s.peers {
         if p.fd == fd { name = p.name.clone() }
     }
     s.peers.retain { p => p.fd != fd }
-    std.sys.Net.close_quiet(std.os.from_raw(fd))
+    hang_up(mut s, fd)
     if name.is_empty() || s.has_peer(name) { return }
     s.reset_plugin_keys(name)
     for r in s.runs {
@@ -146,7 +154,7 @@ fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.sys.Net, std.os.
 }
 
 /// Tells every plugin which of its keys are on screen.
-fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc } {
+fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
     let names = [p.name.clone() for p in s.peers if !p.name.is_empty()]
     for name in names {
         let keys = s.plugin_view(name)
@@ -154,7 +162,7 @@ fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net, 
     }
 }
 
-fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     s.status = ""
     match s.action(key) {
         .None => {}
@@ -179,16 +187,16 @@ fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.sy
     }
 }
 
-fn release(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc } {
+fn release(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.os.Libc } {
     if s.action(key) is .Plugin { name } {
         tell_named(mut s, name, blooddeck.plugins.key_event("key_up", key))
     }
 }
 
 /// Forgets an unplugged deck. Keys that were down count as released.
-fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc } {
+fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
     if s.deck < 0 { return }
-    std.sys.Net.close_quiet(std.os.from_raw(s.deck))
+    s.closing.push(s.deck)
     s.deck = -1
     for key in s.set_held(Vec.filled(blooddeck.protocol.KEY_COUNT, false)) {
         release(mut s, key)
@@ -197,7 +205,7 @@ fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net,
 
 /// Opens the deck if one is there. A deck that was just plugged in can refuse for a moment, until
 /// udev grants access, so failing here means trying again on the next tick.
-fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs } {
+fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs, std.sys.Env } {
     let opened: Option<std.os.Fd> = try {
         match blooddeck.hid.find_mk2()? {
             .Some(path) => .Some(std.sys.Fs.open(path, .ReadWrite)?)
@@ -262,7 +270,7 @@ fn tend_plugins(mut s: blooddeck.state.State, socket: str) needs { std.sys.Clock
 }
 
 /// Stops the plugin called `name` for good.
-fn stop_plugin(mut s: blooddeck.state.State, name: str) needs { std.sys.Net, std.os.Libc, std.sys.ProcSys } {
+fn stop_plugin(mut s: blooddeck.state.State, name: str) needs { std.os.Libc, std.sys.ProcSys } {
     for r in s.runs {
         if r.name == name && r.pid != 0 {
             blooddeck.launch.stop(r.pid)
@@ -383,7 +391,7 @@ fn save_form(mut s: blooddeck.state.State, text: str, config_path: str) -> Optio
 }
 
 /// Reads one deck report and acts on the keys it changed.
-fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let got = try { blooddeck.hid.read_keys(s.deck, 0)? } catch {
         std.os.Errno { .. } => {
             lose_deck(mut s)
@@ -397,27 +405,29 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net
 }
 
 /// Reads what a plugin sent. Hanging up or breaking the protocol closes the connection.
-fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.os.Libc, std.sys.ProcSys } {
+fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.ProcSys } {
+    // The connection may have been dropped while this event waited its turn.
+    let known = false
+    for p in s.peers {
+        if p.fd == fd { known = true }
+    }
+    if !known { return }
     let buf: Vec<u8> = Vec.filled(4096, 0u8)
     let n = std.os.Libc.read(fd, mut buf) catch { std.os.Errno { .. } => 0 }
     if n <= 0 {
         drop_peer(mut s, fd)
         return
     }
-    let messages: Option<Vec<blooddeck.plugins.Message>> = .None
+    let messages: Vec<blooddeck.plugins.Message> = []
+    let broken = false
     for p in mut s.peers {
         if p.fd == fd {
-            messages = try { .Some(p.receive(buf.view_of()[0..n.to_u64()])?) } catch {
-                std.json.Bad { .. } => .None
-                std.Malformed { .. } => .None
-            }
+            messages = p.receive(buf.view_of()[0..n.to_u64()])
+            broken = p.broken
         }
     }
-    let .Some(list) = messages else {
-        drop_peer(mut s, fd)
-        return
-    }
-    for m in list {
+    // What came before a mistake still counts: it may say which plugin this is.
+    for m in messages {
         if m.event == "hello" {
             for p in mut s.peers {
                 if p.fd == fd { p.name = m.name.clone() }
@@ -433,11 +443,12 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
         if m.event == "set_label" { let _ = s.plugin_label(name, m.key, m.label) }
         if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
     }
+    if broken { drop_peer(mut s, fd) }
 }
 
 /// Reads what the desktop sent the tray icon. Returns whether to quit. Losing the bus only loses
 /// the icon, so the window comes back.
-fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Net, std.os.Libc } {
+fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.os.Libc } {
     let buf: Vec<u8> = Vec.filled(4096, 0u8)
     let n = std.os.Libc.read(s.icon.fd, mut buf) catch { std.os.Errno { .. } => 0 }
     let events: Option<Vec<blooddeck.tray.Event>> = if n <= 0 { .None } else { try { .Some(s.icon.receive(buf.view_of()[0..n.to_u64()])?) } catch {
@@ -445,11 +456,12 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Net, std.os.
         std.os.Errno { .. } => .None
     } }
     let .Some(list) = events else {
-        std.sys.Net.close_quiet(std.os.from_raw(s.icon.fd))
+        hang_up(mut s, s.icon.fd)
         s.icon.fd = -1
         s.tray = false
         s.visible = true
         s.status = "The tray icon was lost"
+        std.sys.Stdio.eprintln("blooddeck: lost the session bus and the tray icon")
         return false
     }
     for e in list {
@@ -464,7 +476,7 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Net, std.os.
 }
 
 /// Draws every deck key whose picture is out of date.
-fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc, ui.WindowHost } {
+fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.os.Libc, ui.WindowHost } {
     if s.deck < 0 { return }
     for key in 0..blooddeck.protocol.KEY_COUNT {
         let want = "${s.held[key]} ${s.icon_names[key]} ${s.labels[key]}"
@@ -490,7 +502,7 @@ fn uses_hotkeys(c: blooddeck.config.Config) -> bool {
     false
 }
 
-fn run(hidden: bool) -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
+fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
     let config_dir = std.path.parent(config_path) ?? "."
     let config_text = blooddeck.config.read(config_path)?
@@ -514,6 +526,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, s
         std.sys.Net.close_quiet(move listener)
         std.sys.Fs.remove(socket) catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("could not remove $path") }
     }
+
+    // Opened before anything starts a thread, since threads must inherit the blocked signals.
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer signals.close() catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("could not stop watching signals: $kind") }
+    let signal_fd: i32 = if std.sys.Signals.poll_fd(signals) is .Some(fd) { fd.raw_fd() } else { -1 }
 
     load_icons(mut s, config_dir)
     find_deck(mut s)
@@ -539,14 +556,18 @@ fn run(hidden: bool) -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, s
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     r.set_quit_policy(.Explicit)
+    // Why the app is about to quit.
+    let reason = ""
     let running = true
     while running {
         sync_deck(mut s, mut renderer)
+        let unused = std.mem.take(mut s.closing)
         running = r.next(
             mut s,
             { s, mut sh =>
                 sh.window_with(ui.app.MAIN, "blooddeck", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), visible: s.visible } })
-                sh.on_close(if s.tray { .HideWindow } else { .Quit })
+                sh.on_close(.WindowClosed)
+                if signal_fd >= 0 { sh.fd(signal_fd, .SignalReady) }
                 if s.icon.fd >= 0 { sh.fd(s.icon.fd, .TrayReady) }
                 if s.deck >= 0 { sh.fd(s.deck, .DeckReady) }
                 sh.every("tick", std.time.seconds(1), .Tick)
@@ -572,10 +593,24 @@ fn run(hidden: bool) -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, s
                             use_config(mut s, config_text, config_dir, socket)
                         }
                     }
-                    .HideWindow => { s.visible = false }
-                    .Quit => cmds.quit()
+                    .WindowClosed => {
+                        if s.tray { s.visible = false } else {
+                            reason = "the window was closed and there is no tray icon"
+                            cmds.quit()
+                        }
+                    }
+                    .SignalReady => {
+                        let got = std.sys.Signals.try_recv(signals) catch { std.sys.IoError { .. } => .None }
+                        if got is .Some(signal) {
+                            reason = "got signal ${signal.number()}"
+                            cmds.quit()
+                        }
+                    }
                     .TrayReady => {
-                        if tray_input(mut s) { cmds.quit() }
+                        if tray_input(mut s) {
+                            reason = "Quit was chosen in the tray menu"
+                            cmds.quit()
+                        }
                     }
                     .Select { key } => {
                         s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key)
@@ -617,6 +652,9 @@ fn run(hidden: bool) -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, s
                 }
             },
         )
+        for fd in unused {
+            std.sys.Net.close_quiet(std.os.from_raw(fd))
+        }
         if running && s.pictures_stale() {
             let _ = r.with_window(ui.app.MAIN) { mut w => upload_icons(mut s, mut w) }
             r.invalidate_all()
@@ -627,13 +665,15 @@ fn run(hidden: bool) -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, s
             return 2
         }
     }
+    if reason.is_empty() { reason = "the window system asked for it" }
+    std.sys.Stdio.eprintln("blooddeck: quitting, $reason")
     for r in s.runs {
         blooddeck.launch.stop(r.pid)
     }
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc } {
+pub fn main() -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc } {
     provide { ui.WindowHost, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv } {
         try { run(std.os.args().contains("--hidden"))? } catch {
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("io error: $path: $kind")

@@ -27,6 +27,9 @@ pub struct State {
     /// Why the config file on disk is not in use, if it isn't.
     config_error: str = ""
     peers: Vec<blooddeck.plugins.Peer> = []
+    /// Descriptors no longer used, to close once the window has stopped watching them. Closing one
+    /// sooner frees its number for a new connection, which the window would mistake for the old one.
+    closing: Vec<i32> = []
     /// The plugins the config asks for.
     runs: Vec<blooddeck.supervisor.Run> = []
     /// Processes told to stop that haven't exited yet.

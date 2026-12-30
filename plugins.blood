@@ -30,20 +30,25 @@ pub struct Peer {
     fd: i32
     name: str = ""
     pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Whether it sent bad JSON or an overlong line, after which nothing it sends counts.
+    broken: bool = false
 }
 
-/// Adds received bytes and returns the complete messages. Fails on bad JSON or an overlong line.
-pub fn Peer.receive(mut p: Peer, bytes: [u8]) -> Vec<Message> fails { std.json.Bad, std.Malformed } {
+/// Adds received bytes and returns the complete messages, up to the first mistake if there is one.
+pub fn Peer.receive(mut p: Peer, bytes: [u8]) -> Vec<Message> {
     let messages: Vec<Message> = []
     for b in bytes {
-        if b == 10 {
-            let line = p.pending.to_str()?
-            p.pending.clear()
-            messages.push(std.json.decode<Message>(line)?)
-        } else {
-            if p.pending.len() >= MAX_LINE { fail std.Malformed { at: MAX_LINE } }
+        if p.broken { break }
+        if b != 10 {
+            p.broken = p.pending.len() >= MAX_LINE
             p.pending.push_byte(b)
+            continue
         }
+        try { messages.push(std.json.decode<Message>(p.pending.to_str()?)?) } catch {
+            std.json.Bad { .. } => { p.broken = true }
+            std.Malformed { .. } => { p.broken = true }
+        }
+        p.pending.clear()
     }
     messages
 }

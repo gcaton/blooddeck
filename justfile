@@ -2,6 +2,7 @@ blood := env("BLOOD", home_directory() / ".blood/bin/blood")
 bin := "./blooddeck"
 window_bin := "./blooddeck-window"
 counter_bin := "./blooddeck-counter"
+e2e_builds := cache_directory() / "blooddeck-e2e"
 
 # List recipes
 default:
@@ -55,6 +56,13 @@ watch SECONDS="30": (run "watch" SECONDS)
 # Run tests, e.g. `just test -k brightness`
 test *ARGS:
     {{blood}} test {{ARGS}}
+
+# Run end-to-end tests with a pretend deck on a hidden desktop, e.g. `just e2e --repeat 5 deck`
+e2e *ARGS:
+    mkdir -p {{e2e_builds}}
+    {{blood}} build blooddeck.window.main -o {{e2e_builds}}/blooddeck-window & \
+    {{blood}} build blooddeck.counter.main -o {{e2e_builds}}/blooddeck-counter && wait $!
+    BLOODDECK_E2E_BUILDS={{e2e_builds}} python3 e2e/run.py {{ARGS}}
 
 # Type-check everything
 check:

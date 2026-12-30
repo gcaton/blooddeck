@@ -5,8 +5,8 @@ test "messages survive being split anywhere" {
     let bytes = std.bytes.of_str(text)
     for cut in 0..bytes.len() {
         let p = Peer { fd: 0 }
-        let got = p.receive(bytes.view_of()[0..cut])?
-        got.append_move(p.receive(bytes.view_of()[cut..bytes.len()])?)
+        let got = p.receive(bytes.view_of()[0..cut])
+        got.append_move(p.receive(bytes.view_of()[cut..bytes.len()]))
         assert got.len() == 2
         assert got[0].name == "counter"
         assert got[1].key == 3
@@ -14,14 +14,20 @@ test "messages survive being split anywhere" {
     }
 }
 
-test "bad JSON is refused" {
+test "messages before a mistake count, later ones don't" {
     let p = Peer { fd: 0 }
-    let refused = try {
-        let _ = p.receive(std.bytes.of_str("nope\n"))?
-        false
-    } catch { std.json.Bad { .. } => true
-        std.Malformed { .. } => false }
-    assert refused
+    let got = p.receive(std.bytes.of_str("${encode(hello("a"))}nope\n${encode(hello("b"))}"))
+    assert got.len() == 1 && got[0].name == "a"
+    assert p.broken
+    assert p.receive(std.bytes.of_str(encode(hello("c")))).is_empty()
+}
+
+test "an overlong line is a mistake" {
+    let p = Peer { fd: 0 }
+    let _ = p.receive(Vec.filled(MAX_LINE, 32u8))
+    assert !p.broken
+    let _ = p.receive([32])
+    assert p.broken
 }
 
 test "appear carries each key's settings" {

@@ -6,8 +6,12 @@ const SET_FEATURE_32: u64 = 0xC0204806
 const GET_FEATURE_32: u64 = 0xC0204807
 const ENODEV: i32 = 19
 
-/// The `/dev/hidraw*` path of the first MK.2 found, if any.
-pub fn find_mk2() -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+/// The `/dev/hidraw*` path of the first MK.2 found, if any. `BLOODDECK_DEVICE` names the one path to
+/// use instead, which is how the end-to-end tests stand in for a deck.
+pub fn find_mk2() -> Option<str> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Env.var_non_empty("BLOODDECK_DEVICE") is .Some(path) {
+        return if std.sys.Fs.exists(path)? { .Some(path) } else { .None }
+    }
     for entry in std.sys.Fs.list("/sys/class/hidraw")? {
         let uevent = std.sys.Fs.read_text("/sys/class/hidraw/${entry.name}/device/uevent")?
         if blooddeck.protocol.is_mk2_uevent(uevent) {

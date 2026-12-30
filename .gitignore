@@ -4,3 +4,4 @@
 /build/
 /blooddeck-window
 /blooddeck-counter
+__pycache__/

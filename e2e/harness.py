@@ -1,0 +1,388 @@
+"""What the end-to-end tests share: a private desktop, a pretend deck and the app itself.
+
+Each Session has its own folders, D-Bus session bus, tray host and headless GNOME compositor, so
+nothing shows on the real desktop and nothing touches the real config or deck. The deck is a pty
+that the app opens because BLOODDECK_DEVICE names it.
+
+Never put a working hotkey in a test config: the virtual keyboard types into the real desktop.
+"""
+import collections
+import ctypes as C
+import io
+import json
+import os
+import pathlib
+import pty
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tty
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+from PIL import Image
+
+KEYS = 15
+BUILDS = pathlib.Path(os.environ["BLOODDECK_E2E_BUILDS"])
+APP = BUILDS / "blooddeck-window"
+COUNTER = BUILDS / "blooddeck-counter"
+PLUGIN = pathlib.Path(__file__).with_name("plugin.py")
+
+BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path={path}</listen><policy context="default">
+<allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/>
+</policy></busconfig>"""
+
+WATCHER = Gio.DBusNodeInfo.new_for_xml(
+    """<node><interface name="org.kde.StatusNotifierWatcher">
+<method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+</interface></node>""").interfaces[0]
+
+
+def until(condition, timeout=6):
+    """Waits for `condition` to hold and returns its last value."""
+    end = time.monotonic() + timeout
+    while True:
+        value = condition()
+        if value or time.monotonic() > end:
+            return value
+        time.sleep(0.03)
+
+
+class Deck:
+    """The far end of the pty the app takes for a deck."""
+
+    def __init__(self, link):
+        self.link = link
+        self.drawn = collections.Counter()
+        self.images = {}
+        self.main, self.sub = pty.openpty()
+        tty.setraw(self.sub)
+        os.symlink(os.ttyname(self.sub), link)
+        self.stop = False
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def _read(self):
+        data, parts = b"", {}
+        while not self.stop:
+            if not select.select([self.main], [], [], 0.05)[0]:
+                continue
+            try:
+                data += os.read(self.main, 65536)
+            except OSError:
+                return
+            while len(data) >= 1024:
+                r, data = data[:1024], data[1024:]
+                if r[0] != 2 or r[1] != 7:
+                    continue
+                key, page = r[2], r[6] | r[7] << 8
+                parts[key] = (parts.get(key, b"") if page else b"") + r[8:8 + (r[4] | r[5] << 8)]
+                if r[3] == 1:
+                    self.images[key] = parts[key]
+                    self.drawn[key] += 1
+
+    def hold(self, *keys):
+        report = bytearray(512)
+        report[0], report[2] = 1, KEYS
+        for key in keys:
+            report[4 + key] = 1
+        os.write(self.main, report)
+
+    def tap(self, key):
+        self.hold(key)
+        time.sleep(0.15)
+        self.hold()
+        time.sleep(0.25)
+
+    def middle(self, key):
+        """The colour in the middle of a key."""
+        return Image.open(io.BytesIO(self.images[key])).convert("RGB").getpixel((36, 36))
+
+    def unplug(self):
+        os.unlink(self.link)
+        self.stop = True
+        self.thread.join()
+        os.close(self.sub)
+        os.close(self.main)
+
+
+class Desktop:
+    """A session bus with a tray host, and GNOME's compositor drawing to nowhere."""
+
+    def __init__(self, folder, env):
+        self.tray_items = []
+        run = folder / "run"
+        config = folder / "bus.conf"
+        config.write_text(BUS_CONFIG.format(path=run / "bus"))
+        self.processes = [subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork"])]
+        assert until((run / "bus").exists), "the private session bus did not start"
+        env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={run}/bus"
+        self.loop = GLib.MainLoop()
+        ready = threading.Event()
+        self.thread = threading.Thread(target=self._host_tray, args=(env["DBUS_SESSION_BUS_ADDRESS"], ready), daemon=True)
+        self.thread.start()
+        assert ready.wait(5), "the tray host did not start"
+        names = folder / "display"
+        script = f'echo "$DISPLAY $WAYLAND_DISPLAY $XAUTHORITY" > {names}.new; mv {names}.new {names}; exec sleep infinity'
+        mutter = ["mutter", "--headless", "--wayland", "--wayland-display=e2e", "--virtual-monitor", "1600x1100"]
+        log = open(folder / "mutter.log", "w")
+        self.processes.append(subprocess.Popen([*mutter, "--", "sh", "-c", script], env=env, stdout=log, stderr=log))
+        assert until(names.exists, 20), f"the compositor did not start, see {folder}/mutter.log"
+        env["DISPLAY"], env["WAYLAND_DISPLAY"], env["XAUTHORITY"] = names.read_text().split()
+        os.environ["XAUTHORITY"] = env["XAUTHORITY"]  # for our own connection in Window
+        env["XDG_CURRENT_DESKTOP"] = "GNOME"
+
+    def _host_tray(self, address, ready):
+        context = GLib.MainContext.new()
+        context.push_thread_default()
+        self.loop = GLib.MainLoop.new(context, False)
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        self.bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+        self.bus.set_exit_on_close(False)
+
+        def called(_bus, _sender, _path, _interface, _method, args, invocation):
+            self.tray_items.append(args[0])
+            invocation.return_value(None)
+
+        self.bus.register_object("/StatusNotifierWatcher", WATCHER, called, None, None)
+        Gio.bus_own_name_on_connection(self.bus, "org.kde.StatusNotifierWatcher", Gio.BusNameOwnerFlags.NONE, None, None)
+        self._call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", None)
+        ready.set()
+        self.loop.run()
+
+    def _call(self, name, path, interface, method, args):
+        return self.bus.call_sync(name, path, interface, method, args, None, Gio.DBusCallFlags.NONE, 3000, None)
+
+    def tray_click(self):
+        """Clicks the newest tray icon."""
+        self._call(self.tray_items[-1], "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", GLib.Variant("(ii)", (0, 0)))
+
+    def tray_quit(self):
+        """Picks Quit in the newest tray icon's menu."""
+        args = GLib.Variant("(isvu)", (2, "clicked", GLib.Variant("s", ""), 0))
+        self._call(self.tray_items[-1], "/Menu", "com.canonical.dbusmenu", "Event", args)
+
+    def close(self):
+        self.loop.quit()
+        for p in reversed(self.processes):
+            p.terminate()
+            p.wait()
+
+
+class App:
+    """The running app."""
+
+    def __init__(self, session, *args):
+        self.session = session
+        self.log = session.folder / "app.log"
+        self.process = subprocess.Popen([APP, *args], env=session.env, stdout=subprocess.DEVNULL, stderr=open(self.log, "a"))
+        self.pid = self.process.pid
+
+    def alive(self):
+        return self.process.poll() is None
+
+    def exit_code(self, timeout=6):
+        until(lambda: not self.alive(), timeout)
+        return self.process.poll()
+
+    def ticks(self, seconds):
+        """Processor time used over the next `seconds`, in hundredths of a second."""
+        def used():
+            fields = pathlib.Path(f"/proc/{self.pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return int(fields[11]) + int(fields[12])
+        before = used()
+        time.sleep(seconds)
+        return used() - before
+
+    def open_files(self):
+        """How many of each kind of file the app has open."""
+        out = collections.Counter()
+        for fd in pathlib.Path(f"/proc/{self.pid}/fd").iterdir():
+            try:
+                out[re.sub(r"\d+", "N", os.readlink(fd))] += 1
+            except FileNotFoundError:
+                pass
+        return out
+
+    def zombies(self):
+        out = subprocess.run(["ps", "--ppid", str(self.pid), "-o", "stat="], capture_output=True, text=True).stdout
+        return [line for line in out.split() if line.startswith("Z")]
+
+
+class XKeyEvent(C.Structure):
+    """An XKeyEvent or XButtonEvent, which are laid out alike."""
+    _fields_ = [("type", C.c_int), ("serial", C.c_ulong), ("send_event", C.c_int), ("display", C.c_void_p),
+                ("window", C.c_ulong), ("root", C.c_ulong), ("subwindow", C.c_ulong), ("time", C.c_ulong),
+                ("x", C.c_int), ("y", C.c_int), ("x_root", C.c_int), ("y_root", C.c_int), ("state", C.c_uint),
+                ("code", C.c_uint), ("same_screen", C.c_int), ("pad", C.c_char * 120)]
+
+
+class XClientMessage(C.Structure):
+    _fields_ = [("type", C.c_int), ("serial", C.c_ulong), ("send_event", C.c_int), ("display", C.c_void_p),
+                ("window", C.c_ulong), ("message_type", C.c_ulong), ("format", C.c_int), ("data", C.c_long * 5),
+                ("pad", C.c_char * 96)]
+
+
+class Window:
+    """The app's window, driven with made-up mouse and keyboard events."""
+    SHIFT, CONTROL = 1, 4
+    NAMES = {" ": "space", "-": "minus", "_": "underscore", "+": "plus", '"': "quotedbl", "/": "slash", ".": "period",
+             "{": "braceleft", "}": "braceright", ":": "colon"}
+
+    def __init__(self, session, app):
+        self.session, self.app = session, app
+        self.x = C.CDLL("libX11.so.6")
+        self.x.XOpenDisplay.restype = self.x.XStringToKeysym.restype = C.c_void_p
+        self.x.XInternAtom.restype = C.c_ulong
+        self.display = C.c_void_p(self.x.XOpenDisplay(session.env["DISPLAY"].encode()))
+        self.id = until(self.find)
+        assert self.id, "the app opened no window"
+
+    def xprop(self, *args):
+        return subprocess.run(["xprop", *args], env=self.session.env, capture_output=True, text=True).stdout
+
+    def find(self):
+        """The id of the app's window, if one is showing."""
+        for w in re.findall(r"0x[0-9a-f]+", self.xprop("-root", "_NET_CLIENT_LIST")):
+            if f"= {self.app.pid}\n" in self.xprop("-id", w, "_NET_WM_PID"):
+                return int(w, 16)
+        return None
+
+    def _send(self, kind, mask, x=0, y=0, code=0, state=0):
+        e = XKeyEvent(type=kind, window=self.id, root=self.x.XDefaultRootWindow(self.display),
+                      time=int(time.monotonic() * 1000), x=x, y=y, state=state, code=code, same_screen=1)
+        self.x.XSendEvent(self.display, C.c_ulong(self.id), 1, C.c_long(mask), C.byref(e))
+        self.x.XFlush(self.display)
+
+    def click(self, x, y):
+        self._send(6, 64, x, y)
+        time.sleep(0.05)
+        self._send(4, 4, x, y, 1)
+        time.sleep(0.05)
+        self._send(5, 8, x, y, 1, 256)
+        time.sleep(0.25)
+
+    def click_key(self, key):
+        self.click(68 + key % 5 * 100, 110 + key // 5 * 100)
+
+    def press(self, name, state=0):
+        code = self.x.XKeysymToKeycode(self.display, C.c_ulong(self.x.XStringToKeysym(name.encode())))
+        self._send(2, 1, code=code, state=state)
+        self._send(3, 2, code=code, state=state)
+        time.sleep(0.03)
+
+    def type(self, text):
+        for ch in text:
+            self.press(self.NAMES.get(ch, ch), self.SHIFT if ch in '+"_{}:' or ch.isupper() else 0)
+
+    def clear(self):
+        self.press("a", self.CONTROL)
+        self.press("BackSpace")
+
+    def close(self):
+        """Does what the title bar's close button does."""
+        atom = lambda name: self.x.XInternAtom(self.display, name, 0)
+        m = XClientMessage(type=33, window=self.id, message_type=atom(b"WM_PROTOCOLS"), format=32)
+        m.data[0] = atom(b"WM_DELETE_WINDOW")
+        self.x.XSendEvent(self.display, C.c_ulong(self.id), 0, C.c_long(0), C.byref(m))
+        self.x.XFlush(self.display)
+
+    def shot(self, name):
+        """Saves a picture of the window in the session's folder."""
+        subprocess.run(["magick", "import", "-window", str(self.id), self.session.folder / name], env=self.session.env, capture_output=True)
+
+
+class Session:
+    """One test's private world. Prints each check and exits with a failure if any failed."""
+
+    def __init__(self):
+        self.folder = pathlib.Path(tempfile.mkdtemp(prefix="blooddeck-e2e-"))
+        self.failures = 0
+        self.desktop = None
+
+    def __enter__(self):
+        folder = self.folder
+        for name in ("run", "config/blooddeck", "data", "home"):
+            (folder / name).mkdir(parents=True)
+        (folder / "run").chmod(0o700)
+        self.config = folder / "config/blooddeck/config.json"
+        self.device = folder / "deck"
+        real_cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+        self.env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "BLOODDECK_SOCKET")}
+        self.env.update(HOME=str(folder / "home"), XDG_CONFIG_HOME=str(folder / "config"), XDG_DATA_HOME=str(folder / "data"),
+                        XDG_RUNTIME_DIR=str(folder / "run"), XDG_CACHE_HOME=real_cache, GSETTINGS_BACKEND="memory",
+                        BLOODDECK_DEVICE=str(self.device))
+        try:
+            self.desktop = Desktop(folder, self.env)
+        except BaseException:
+            self._kill_all()
+            raise
+        return self
+
+    def __exit__(self, kind, error, trace):
+        for pid in self.processes("blooddeck-window"):
+            os.kill(pid, signal.SIGTERM)
+        until(lambda: not self.processes("blooddeck-window"), 3)
+        if self.desktop:
+            self.desktop.close()
+        self._kill_all()
+        log = self.folder / "app.log"
+        if self.failures or error:
+            print(f"app log:\n{log.read_text() if log.exists() else ''}\nfiles kept in {self.folder}")
+        elif "BLOODDECK_E2E_KEEP" in os.environ:
+            print(f"files kept in {self.folder}")
+        else:
+            shutil.rmtree(self.folder)
+        sys.stdout.flush()
+        if not error and self.failures:
+            sys.exit(1)
+
+    def _kill_all(self):
+        for pid in self.processes(""):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def check(self, name, passed, info=""):
+        self.failures += not passed
+        print("PASS" if passed else "FAIL", name, info if not passed or info else "", flush=True)
+
+    def processes(self, text):
+        """Processes started in this session, by us or by the app, with `text` in their command line."""
+        mark, out = f"XDG_RUNTIME_DIR={self.folder}/run".encode(), []
+        for p in pathlib.Path("/proc").iterdir():
+            if not p.name.isdigit():
+                continue
+            try:
+                if mark in (p / "environ").read_bytes().split(b"\0") and text in (p / "cmdline").read_text().replace("\0", " "):
+                    out.append(int(p.name))
+            except OSError:
+                pass
+        return sorted(out)
+
+    def save(self, config):
+        """Replaces the config file; text is written as it is."""
+        self.config.write_text(config if isinstance(config, str) else json.dumps(config))
+
+    def load(self):
+        return json.loads(self.config.read_text())
+
+    def entry(self, key, profile=0):
+        return next((k for k in self.load()["profiles"][profile]["keys"] if k["key"] == key), None)
+
+    def plug_in(self):
+        return Deck(self.device)
+
+    def start(self, *args):
+        return App(self, *args)

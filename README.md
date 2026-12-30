@@ -85,6 +85,22 @@ scripts it lacks show as boxes. SVG icons that rely on radial gradients, masks o
 incompletely; use a PNG for those. A changed picture file shows after the next config change.
 Plugins can't save settings themselves.
 
+## When it quits
+
+The app says why it quits on its error output, which the journal keeps when it starts at login
+(`journalctl --user | grep blooddeck`). No such line means it crashed or was killed outright.
+
+## Tests
+
+`just test` runs the unit tests and `just e2e` the end-to-end tests, which run the real app against
+a pretend deck. They use a hidden desktop, config folder and session bus of their own, so they never
+touch your deck, your config or a running copy. They need GNOME's `mutter` with Xwayland, `dbus-daemon`,
+`xprop`, ImageMagick, and Python with PyGObject and Pillow. `just e2e --repeat 5 plugins` repeats one
+of them; `BLOODDECK_E2E_KEEP=1` keeps the files each run made.
+
+`BLOODDECK_DEVICE=/dev/hidrawN` makes the app use that device and no other. The tests name a
+pseudo-terminal there.
+
 ## Files
 
 | File | Role |
@@ -100,6 +116,7 @@ Plugins can't save settings themselves.
 | `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
 | `titlebar.blood` | Uses X11 on GNOME, which then draws the title bar |
 | `main.blood`, `autostart.blood` | Command line; start at login |
+| `e2e/` | End-to-end tests |
 
 ## Licence
 
