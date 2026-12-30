@@ -292,3 +292,44 @@ test "the steps of a macro are checked before they are saved" {
     e.set_words("ctrl+nope")
     assert reason(e, text) == "unknown step: ctrl+nope"
 }
+
+test "an interval draft follows a changed command, with conflicts on the same setting" {
+    let first = one("\"plugin\":\"command-status\",\"settings\":{\"command\":\"echo old\",\"interval\":30}", "command-status")
+    let e = opened(first, 2)?
+    let interval = option(e, "interval")?
+    e.options[interval].number.value = "20"
+    let fresh = first.replace("echo old", "echo new")
+    e.reload(blooddeck.config.parse(fresh)?, [])
+    assert e.conflict == .None && e.is_changed()
+    let settings = saved(e, fresh)?.settings ?? .Null
+    assert settings.get_view("command") is .Some(cmd) && cmd.as_str() == .Some("echo new")
+    assert settings.get_view("interval") is .Some(n) && n.as_u64() == .Some(20)
+    let again = fresh.replace("30", "40")
+    e.reload(blooddeck.config.parse(again)?, [])
+    assert e.conflict == .Changed && (try e.apply(again)) is .Err(_)
+    assert e.options[interval].number.value == "20"
+}
+
+test "reloading a draft protects deleted keys, changed plugins and new executables" {
+    let replacement = one("\"plugin\":\"clock\"", "clock").replace("\"key\":2", "\"key\":6")
+    for next in [TEXT.replace("\"key\":6", "\"key\":7"), replacement, TEXT.replace("[\"p\"]", "[\"other\"]")] {
+        let e = opened(TEXT, 6)?
+        e.label.value = "draft"
+        e.reload(blooddeck.config.parse(next)?, [])
+        assert e.conflict == .Replaced && (try e.apply(next)) is .Err(_)
+    }
+}
+
+test "an external label and one colour merge with another colour and a half-entered command" {
+    let original = one("\"plugin\":\"clock\",\"label\":\"E\",\"run\":[\"example\"]", "clock")
+    let e = opened(original, 2)?
+    e.target.value = "echo '"
+    e.paint(.On, "#ff0000")
+    let newer = original.replace("\"label\":\"E\"", "\"label\":\"Updated\",\"color\":\"#123456\"")
+    e.reload(blooddeck.config.parse(newer)?, [])
+    assert e.conflict == .None && e.label.value == "Updated" && e.target.value == "echo '"
+    assert e.color.value == "#123456" && e.color_on.value == "#ff0000"
+    e.target.value = "echo 'hi'"
+    let k = saved(e, newer)?
+    assert k.label == "Updated" && k.run == ["echo", "hi"]
+}

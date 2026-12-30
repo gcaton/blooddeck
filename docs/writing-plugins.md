@@ -114,6 +114,9 @@ A key's `settings` in the config can be any JSON object. For example, a counter 
 
 A plugin can save settings too. The app writes them to `config.json` within about a second, in the
 standard layout, and never over an edit it hasn't read or can't use. It sends no `appear` for them.
+If someone edits the file while a key form is open, the form merges independent changes.
+For an external plugin, the raw settings JSON counts as one field. Replacing its executable
+invalidates a pending draft even if the plugin name is unchanged.
 
 **Settings → Export** includes the plugin's `run` command and key settings in readable JSON.
 Keep secrets in separate files like the bundled service plugins. Those files, external programs

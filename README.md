@@ -620,6 +620,11 @@ clears the undo history. If the file has a mistake, the app explains the problem
 working setup and waits for you to fix the file before saving again. At startup, an invalid file
 prevents the app from opening. See [When it quits](#when-it-quits) for the error.
 
+When you have an unsaved key edit, the editor brings in changes to other fields from the file.
+If the same field changed in both places, choose **Use file** to drop the draft or **Save my edit**
+to keep your changes alongside the other updates. A removed key or a different plugin in its
+place leaves only **Use file**. You can copy anything you want to keep out of the draft first.
+
 ### Example config
 
 This deck opens on **Calls** with a green or red microphone key. **Work** has a clock and a

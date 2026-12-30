@@ -392,7 +392,14 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                             use_config(mut s, config_text, s.profile_name(), at)
                             // The changes made here may not fit what is in the file now.
                             s.history = []
-                            if s.panel == .EditKey && !s.editor.is_changed() { refresh(mut s) }
+                            if s.config_error.is_empty() && (s.panel == .EditKey || s.panel == .PickIcon) {
+                                if s.editor.is_changed() {
+                                    let found = blooddeck.catalog.look_around()
+                                    found.append_move(s.discovered.clone())
+                                    s.editor.reload(s.config, found)
+                                    s.refused_leave = false
+                                } else { refresh(mut s) }
+                            }
                         }
                         // At most once a second, however often plugins save.
                         if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
@@ -522,6 +529,17 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                     .PairBridge => service_event(mut s, "pair")
                     .SignOut => service_event(mut s, "sign_out")
                     .SaveNow => { let _ = save_form(mut s, mut config_text, "", at) }
+                    .UseFile => {
+                        if s.editor.conflict == .None { return }
+                        s.typed = 0
+                        s.recorder = .None
+                        refresh(mut s)
+                    }
+                    .KeepDraft => {
+                        if s.editor.conflict != .Changed { return }
+                        s.editor.conflict = .None
+                        let _ = save_form(mut s, mut config_text, "", at)
+                    }
                     .Press { index } => {
                         s.open_list = ""
                         pick_press(mut s.editor, index)

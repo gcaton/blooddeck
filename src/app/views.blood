@@ -93,6 +93,8 @@ pub enum Msg {
     Settle
     /// What was typed is meant to be used now.
     SaveNow
+    UseFile
+    KeepDraft
     Retry
     SignOut
     PairBridge
@@ -803,10 +805,15 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         }
     }
     v.col("actions", ui.Box { gap: 10.0, pad: ui.Insets { left: PAD, top: 14.0, right: PAD, bottom: 20.0 } }) { mut v =>
-        draw_error(e.error, mut v)
+        draw_error(if e.error.is_empty() { e.conflict.message() } else { e.error.clone() }, mut v)
         v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
-            button(mut v, "done", "Done", .Solid, .Hug, TALL, .Done)
-            button(mut v, "clear", "Clear key", .Bare, .Hug, TALL, .Clear)
+            if e.conflict != .None {
+                button(mut v, "file", "Use file", .Outlined, .Fill, TALL, .UseFile)
+                if e.conflict == .Changed { button(mut v, "draft", "Save my edit", .Solid, .Fill, TALL, .KeepDraft) }
+            } else {
+                button(mut v, "done", "Done", .Solid, .Hug, TALL, .Done)
+                button(mut v, "clear", "Clear key", .Bare, .Hug, TALL, .Clear)
+            }
         }
     }
 }

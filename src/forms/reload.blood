@@ -1,0 +1,65 @@
+/// Keep the draft while reloading a key edited in another program.
+namespace blooddeck.editor
+
+@derive(Copy, Eq)
+pub enum Conflict { None, Changed, Replaced }
+
+pub fn Conflict.message(c: Conflict) -> str {
+    match c {
+        .None => ""
+        .Changed => "The same field changed in the file. Choose which edit to keep."
+        .Replaced => "The original key was removed or replaced. Your draft hasn't been saved."
+    }
+}
+
+/// Local changes win only after confirmation if both edits touched the field.
+fn Conflict.use_file(mut conflict: Conflict, before: str, draft: str, file: str) -> bool {
+    if draft == before { return true }
+    if file != before && draft != file { conflict = .Changed }
+    false
+}
+
+/// Compare values rather than widget state. A device picker may have been
+/// repopulated and a command may still have an unmatched quote.
+pub fn Editor.reload(mut e: Editor, c: blooddeck.config.Config, found: Vec<blooddeck.catalog.Found>) {
+    if e.conflict == .Replaced { return }
+    let index: Option<u64> = .None
+    for i in 0..c.profiles.len() {
+        if c.profiles[i].name == e.profile { index = .Some(i) }
+    }
+    let .Some(profile) = index else { e.conflict = .Replaced
+        return }
+    let around = Around { found: found.clone(), apps: e.apps.clone() }
+    let .Some(next) = Editor.open(c, profile, e.key, around) else { e.conflict = .Replaced
+        return }
+    if next.plugin != e.plugin || next.program != e.program || next.options.len() != e.options.len() {
+        e.conflict = .Replaced
+        return
+    }
+    let .Some(base) = e.kept else { return }
+    let draft = e.fields()
+    let file = next.fields()
+    let conflict = e.conflict
+    if conflict.use_file(base.colors.0, draft.colors.0, file.colors.0) { e.color = next.color.clone() }
+    if conflict.use_file(base.colors.1, draft.colors.1, file.colors.1) { e.color_on = next.color_on.clone() }
+    if conflict.use_file(base.colors.2, draft.colors.2, file.colors.2) { e.color_off = next.color_off.clone() }
+    if conflict.use_file(base.other.label, draft.other.label, file.other.label) { e.label = next.label.clone() }
+    if conflict.use_file(base.other.icon, draft.other.icon, file.other.icon) { e.icon = next.icon.clone() }
+    if conflict.use_file(base.other.press, draft.other.press, file.other.press) {
+        e.press = next.press
+        e.target = next.target.clone()
+        e.selected_app = next.selected_app
+        e.sequence = next.sequence.clone()
+    }
+    if conflict.use_file(base.other.settings, draft.other.settings, file.other.settings) { e.settings = next.settings.clone() }
+    e.first_settings = next.first_settings.clone()
+    if conflict.use_file(base.other.lamps, draft.other.lamps, file.other.lamps) { e.lamps = next.lamps.clone() }
+    for i in 0..e.options.len() {
+        if conflict.use_file(base.other.options[i], draft.other.options[i], file.other.options[i]) { e.options[i] = next.options[i].clone() }
+    }
+    // Account details live outside config.json.
+    file.other.account = base.other.account.clone()
+    e.kept = .Some(move file)
+    e.conflict = if e.is_changed() { conflict } else { .None }
+    e.error = ""
+}

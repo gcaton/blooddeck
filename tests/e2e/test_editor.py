@@ -109,3 +109,46 @@ with Session() as s:
     s.check("a key on another profile is edited", until(lambda: s.entry(0, 1)["label"] == "other") and s.entry(0)["label"] == "hello")
     s.check("little work with the form open", (busy := app.ticks(4)) < 40, f"{busy} ticks in 4 s")
     s.check("still running", app.alive(), app.process.poll())
+
+# Command Status keeps an interval draft until Enter, giving the one-second
+# reload time to bring in another program's edit before the draft is saved.
+with Session() as s:
+    key = dict(key=0, plugin="command-status", settings=dict(command="echo original", interval=30))
+    layout = dict(profiles=[dict(name="A", keys=[key])], plugins=[dict(name="command-status")])
+    s.save(layout)
+    deck = s.plug_in()
+    app = s.start()
+    w = Window(s, app)
+    assert until(lambda: len(deck.images) == 15 and deck.images[0] != deck.images[14])
+    w.click_key(0)
+    interval = "side/form/option2"
+    buttons = "side/actions/buttons"
+    w.fill(interval, "20")
+    marker = s.folder / "external"
+    command = f"/usr/bin/touch {marker}"
+    key["settings"]["command"] = command
+    s.save(layout)
+    assert until(marker.exists)
+    w.press("Return")
+    settings = lambda: s.entry(0)["settings"]
+    s.check("an interval draft preserves a reloaded command", until(lambda: settings()["interval"] == 20)
+            and settings()["command"] == command, settings())
+    for choice, expected in (("draft", 25), ("file", 45)):
+        w.fill(interval, "25" if choice == "draft" else "35")
+        changed = s.load()
+        changed["profiles"][0]["keys"][0]["settings"]["interval"] = 40 if choice == "draft" else 45
+        s.save(changed)
+        assert until(lambda: w.place(f"{buttons}/{choice}"))
+        w.press("Return")
+        time.sleep(.3)
+        s.check("Enter cannot overwrite a conflicting file edit", settings()["interval"] in (40, 45))
+        w.click_on(f"{buttons}/{choice}")
+        s.check(f"conflict choice {choice} is honoured", until(lambda: settings()["interval"] == expected
+                and w.place(f"{buttons}/done") is not None), settings())
+    w.fill(interval, "15")
+    s.save(dict(profiles=[dict(name="A", keys=[])]))
+    assert until(lambda: w.place(f"{buttons}/file"))
+    w.press("Return")
+    s.check("a removed key cannot be recreated by the draft", w.place(f"{buttons}/draft") is None and s.entry(0) is None)
+    w.click_on(f"{buttons}/file")
+    s.check("using the file leaves the deleted key empty", until(lambda: w.place(interval) is None) and s.entry(0) is None)

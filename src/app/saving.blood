@@ -87,6 +87,10 @@ fn change(s: blooddeck.state.State, text: str, config_path: str, edit: |mut bloo
 fn save_form(mut s: blooddeck.state.State, mut text: str, field: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     s.editor.error = ""
     s.typed = 0
+    if s.editor.conflict != .None {
+        s.editor.error = s.editor.conflict.message()
+        return false
+    }
     let next = try {
         // A half typed app is no use to anybody.
         if field.is_empty() && s.editor.new_app()? is .Some(app) {

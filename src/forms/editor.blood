@@ -83,6 +83,9 @@ pub struct Editor {
     saved_app: str = ""
     /// What the fields held when they were last the same as the config.
     kept: Option<Fields> = .None
+    conflict: Conflict = .None
+    /// A replacement executable may expect a different form under the same name.
+    program: Vec<str> = []
     error: str = ""
 }
 
@@ -104,6 +107,9 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64, around: A
             has_label: item.takes_label(), icon: k.icon.clone(), plugin: k.plugin.clone()
             presses: k.plugin.is_empty() || (if entry is .Some(found) { !found.presses } else { false })
             apps: around.apps.clone()
+        }
+        for spec in c.plugins {
+            if spec.name == e.plugin { e.program = spec.run.clone() }
         }
         e.label.value = k.label.clone()
         e.color.value = k.color.clone()
@@ -154,20 +160,34 @@ fn Editor.read_press(mut e: Editor, k: blooddeck.config.Key) {
 @derive(Eq)
 pub struct Fields {
     colors: (str, str, str)
-    other: Vec<str>
+    other: Values
+}
+
+@derive(Eq)
+pub struct Values {
+    icon: str
+    label: str
+    press: str
+    settings: str
+    options: Vec<str>
+    account: (str, str)
+    lamps: str
 }
 
 pub fn Editor.fields(e: Editor) -> Fields {
     // Discovery can move a pick without changing the choice.
     let options = [if o.setting.picks.is_empty() { o.number.value.trim().clone() } else { o.setting.picks[o.pick].value.clone() } for o in e.options]
     let target = e.target.value.trim()
-    let other: Vec<str> = [
-        if target.is_empty() && e.follows_app() { APP_ICON.clone() } else { e.icon.clone() }, e.label.value.trim()
+    let other = Values {
+        icon: if target.is_empty() && e.follows_app() { APP_ICON.clone() } else { e.icon.clone() }
+        label: e.label.value.trim()
         // A press that isn't filled in yet does nothing.
-        if target.is_empty() { "" } else if e.press == APP && e.selected_app is .Some(i) { "app ${e.apps[i].id}" } else { "${e.press} $target" }
-        e.settings.value.trim(), std.text.join(options, "\n"), if e.wants_hue() { "" } else { e.app_id.value.trim() }, e.secret.value.trim(), e.lamp_fields(), if e.press == SEQUENCE { std.json.encode(e.sequence) } else { "" }
-    ]
-    Fields { colors: (e.color.value.trim(), e.color_on.value.trim(), e.color_off.value.trim()), other }
+        press: if e.press == SEQUENCE { "steps ${std.json.encode(e.sequence)}" } else if target.is_empty() { "" } else if e.press == APP && e.selected_app is .Some(i) { "app ${e.apps[i].id}" } else { "${e.press} $target" }
+        settings: e.settings.value.trim(), options: move options
+        account: (if e.wants_hue() { "" } else { e.app_id.value.trim() }, e.secret.value.trim())
+        lamps: e.lamp_fields()
+    }
+    Fields { colors: (e.color.value.trim(), e.color_on.value.trim(), e.color_off.value.trim()), other: move other }
 }
 
 /// An icon matching the launcher follows it, whether it came from opening
@@ -597,6 +617,7 @@ fn Chosen.value(o: Chosen) -> std.json.Value fails { blooddeck.config.Invalid } 
 
 /// Config text with this key's entry changed to what the form says.
 pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invalid } {
+    if e.conflict != .None { fail blooddeck.config.Invalid { reason: e.conflict.message() } }
     let c = blooddeck.config.parse_explained(text)?
     let fields = e.fields()
     let repaint = e.kept is .Some(before) && before.other == fields.other
