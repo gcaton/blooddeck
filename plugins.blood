@@ -1,0 +1,60 @@
+/// Plugins are separate programs that connect to a Unix socket and trade JSON, one object a line.
+namespace blooddeck.plugins
+
+const MAX_LINE: u64 = 65536
+
+/// Every message, in both directions. Unused fields keep their defaults.
+///
+/// To the host: `hello` (`name`), `set_label` (`key`, `label`).
+/// To the plugin: `appear` (`keys`), `key_down` (`key`), `key_up` (`key`).
+@derive(std.Json)
+pub struct Message {
+    event: str
+    @std.Json(default: true) name: str
+    @std.Json(default: true) key: u64
+    @std.Json(default: true) label: str
+    @std.Json(default: true) keys: Vec<u64>
+}
+
+/// One connected plugin. `name` is empty until it says hello.
+pub struct Peer {
+    fd: i32
+    name: str = ""
+    pending: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// Adds received bytes and returns the complete messages. Fails on bad JSON or an overlong line.
+pub fn Peer.receive(mut p: Peer, bytes: [u8]) -> Vec<Message> fails { std.json.Bad, std.Malformed } {
+    let messages: Vec<Message> = []
+    for b in bytes {
+        if b == 10 {
+            let line = p.pending.to_str()?
+            p.pending.clear()
+            messages.push(std.json.decode<Message>(line)?)
+        } else {
+            if p.pending.len() >= MAX_LINE { fail std.Malformed { at: MAX_LINE } }
+            p.pending.push_byte(b)
+        }
+    }
+    messages
+}
+
+pub fn encode(m: Message) -> str {
+    "${std.json.encode(m)}\n"
+}
+
+pub fn key_event(event: str, key: u64) -> Message {
+    Message { event: event.clone(), name: "", key, label: "", keys: [] }
+}
+
+pub fn appear(move keys: Vec<u64>) -> Message {
+    Message { event: "appear", name: "", key: 0, label: "", keys: move keys }
+}
+
+pub fn set_label(key: u64, label: str) -> Message {
+    Message { event: "set_label", name: "", key, label: label.clone(), keys: [] }
+}
+
+pub fn hello(name: str) -> Message {
+    Message { event: "hello", name: name.clone(), key: 0, label: "", keys: [] }
+}

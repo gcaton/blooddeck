@@ -1,0 +1,31 @@
+/// Starts the app at login with an XDG autostart file.
+namespace blooddeck.autostart
+
+/// The program path can't be written safely into a desktop file.
+@derive(Show)
+pub struct BadPath { path: str }
+
+fn file() -> str needs { std.sys.Env } {
+    std.path.join(std.sys.config_dir() ?? ".", "autostart/blooddeck.desktop")
+}
+
+/// The desktop entry that starts `program` hidden in the tray.
+pub fn entry(program: str) -> str fails { BadPath } {
+    if !program.starts_with("/") { fail BadPath { path: program.clone() } }
+    for c in program.chars() {
+        if c < 32 || c == '"' || c == '\\' || c == '$' || c == '`' || c == '%' { fail BadPath { path: program.clone() } }
+    }
+    "[Desktop Entry]\nType=Application\nName=blooddeck\nExec=\"$program\" --hidden\n"
+}
+
+pub fn enable(program: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, BadPath } {
+    let text = entry(program)?
+    let path = file()
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.write_text(path, text)?
+}
+
+pub fn disable() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let path = file()
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+}

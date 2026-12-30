@@ -19,9 +19,12 @@ pub fn drop_pixels(lit: bool) -> Vec<u8> {
     pixels
 }
 
-/// The same picture as a JPEG, turned 180 degrees the way the MK.2 expects.
 pub fn drop_jpeg(lit: bool) -> Vec<u8> fails { image.Error } {
-    let upright = drop_pixels(lit)
+    key_jpeg(drop_pixels(lit))?
+}
+
+/// Upright 72x72 RGBA pixels as a JPEG, turned 180 degrees the way the MK.2 expects.
+pub fn key_jpeg(upright: [u8]) -> Vec<u8> fails { image.Error } {
     let count = upright.len() / 4
     let turned: Vec<u8> = []
     for i in 0..count {

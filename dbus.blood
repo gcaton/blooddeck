@@ -1,0 +1,185 @@
+/// Just enough of the D-Bus wire format for a tray icon: little-endian messages with string,
+/// number and nested-container bodies.
+namespace blooddeck.dbus
+
+pub const CALL: u8 = 1
+pub const REPLY: u8 = 2
+pub const ERROR: u8 = 3
+
+const MAX_MESSAGE: u64 = 1048576
+
+/// Builds a body. Alignment counts from the start, which is always 8-aligned in a message.
+pub struct Writer {
+    b: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub fn Writer.align(mut w: Writer, n: u64) {
+    while w.b.len() % n != 0 { w.b.push_byte(0) }
+}
+
+pub fn Writer.u32(mut w: Writer, x: u32) {
+    w.align(4)
+    w.b.push_u32_le(x)
+}
+
+pub fn Writer.text(mut w: Writer, s: str) {
+    w.u32(s.len().to_u32())
+    w.b.push_str(s)
+    w.b.push_byte(0)
+}
+
+pub fn Writer.signature(mut w: Writer, s: str) {
+    w.b.push_byte(s.len().to_u8())
+    w.b.push_str(s)
+    w.b.push_byte(0)
+}
+
+/// Writes an array whose elements align to `n`; `body` writes the elements.
+pub fn Writer.array(mut w: Writer, n: u64, body: |mut Writer| -> ()) {
+    w.u32(0)
+    let at = w.b.len() - 4
+    w.align(n)
+    let start = w.b.len()
+    body(mut w)
+    let size = (w.b.len() - start).to_u32()
+    let slot = w.b.slice_mut(at, at + 4)
+    std.bytes.store_u32_le_slice(mut slot, 0, size)
+}
+
+/// One `{sv}` entry holding a string-like value of type `kind` (`s` or `o`).
+pub fn Writer.entry_text(mut w: Writer, key: str, kind: str, value: str) {
+    w.align(8)
+    w.text(key)
+    w.signature(kind)
+    w.text(value)
+}
+
+/// One `{sv}` entry holding a `u` or `b`.
+pub fn Writer.entry_u32(mut w: Writer, key: str, kind: str, value: u32) {
+    w.align(8)
+    w.text(key)
+    w.signature(kind)
+    w.u32(value)
+}
+
+/// Where a message goes and what it carries. Empty fields are left out.
+pub struct Head {
+    kind: u8
+    serial: u32
+    reply_to: u32 = 0
+    destination: str = ""
+    path: str = ""
+    interface: str = ""
+    member: str = ""
+    error: str = ""
+    signature: str = ""
+}
+
+fn field(mut w: Writer, code: u8, kind: str, value: str) {
+    if value.is_empty() { return }
+    w.align(8)
+    w.b.push_byte(code)
+    w.signature(kind)
+    if kind == "g" { w.signature(value) } else { w.text(value) }
+}
+
+pub fn encode(h: Head, body: Writer) -> Vec<u8> {
+    let w = Writer {}
+    w.b.push_byte(108)
+    w.b.push_byte(h.kind)
+    w.b.push_byte(0)
+    w.b.push_byte(1)
+    w.u32(body.b.len().to_u32())
+    w.u32(h.serial)
+    w.array(8) { mut w =>
+        field(mut w, 1, "o", h.path)
+        field(mut w, 2, "s", h.interface)
+        field(mut w, 3, "s", h.member)
+        field(mut w, 4, "s", h.error)
+        if h.reply_to != 0 {
+            w.align(8)
+            w.b.push_byte(5)
+            w.signature("u")
+            w.u32(h.reply_to)
+        }
+        field(mut w, 6, "s", h.destination)
+        field(mut w, 8, "g", h.signature)
+    }
+    w.align(8)
+    w.b.push_bytes(body.b.view_of())
+    std.bytes.Bytes.into_vec(move w.b)
+}
+
+/// A received message. `sender` is who to answer.
+pub struct Message {
+    kind: u8
+    serial: u32
+    reply_to: u32 = 0
+    path: str = ""
+    interface: str = ""
+    member: str = ""
+    sender: str = ""
+    body: Vec<u8> = []
+}
+
+fn load(b: [u8], at: u64) -> u32 fails { std.Malformed } {
+    if at + 4 > b.len() { fail std.Malformed { at } }
+    std.bytes.load_u32_le(b, at)
+}
+
+fn up(n: u64, to: u64) -> u64 { (n + to - 1) / to * to }
+
+/// The string at `at` (its length prefix is there) and the offset after it.
+pub fn text_at(b: [u8], at: u64) -> (str, u64) fails { std.Malformed } {
+    let start = up(at, 4)
+    let size = load(b, start)?.to_u64()
+    let end = start + 4 + size
+    if end + 1 > b.len() { fail std.Malformed { at } }
+    (std.text.from_utf8_slice(b[start + 4..end])?, end + 1)
+}
+
+pub fn u32_at(b: [u8], at: u64) -> u32 fails { std.Malformed } {
+    load(b, up(at, 4))?
+}
+
+/// The size of the message at the front of `b`, or `.None` until its first 16 bytes are there.
+pub fn frame_size(b: [u8]) -> Option<u64> fails { std.Malformed } {
+    if b.len() < 16 { return .None }
+    if b[0] != 108 { fail std.Malformed { at: 0 } }
+    let size = up(16 + load(b, 12)?.to_u64(), 8) + load(b, 4)?.to_u64()
+    if size > MAX_MESSAGE { fail std.Malformed { at: 4 } }
+    .Some(size)
+}
+
+/// Decodes one whole message.
+pub fn decode(b: [u8]) -> Message fails { std.Malformed } {
+    let fields_end = 16 + load(b, 12)?.to_u64()
+    let m = Message { kind: b[1], serial: load(b, 8)? }
+    let at: u64 = 16
+    while at < fields_end {
+        at = up(at, 8)
+        if at + 4 > b.len() { fail std.Malformed { at } }
+        let code = b[at]
+        let kind = b[at + 2]
+        at += 4
+        if kind == 117 {
+            let value = load(b, at)?
+            if code == 5 { m.reply_to = value }
+            at += 4
+        } else if kind == 103 {
+            if at >= b.len() { fail std.Malformed { at } }
+            at += b[at].to_u64() + 2
+        } else {
+            let (value, next) = text_at(b, at)?
+            if code == 1 { m.path = value.clone() }
+            if code == 2 { m.interface = value.clone() }
+            if code == 3 { m.member = value.clone() }
+            if code == 7 { m.sender = value.clone() }
+            at = next
+        }
+    }
+    let start = up(fields_end, 8)
+    if start > b.len() { fail std.Malformed { at: start } }
+    m.body = b[start..b.len()].to_vec()
+    m
+}

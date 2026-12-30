@@ -1,0 +1,176 @@
+/// A tray icon with a small menu, following the StatusNotifierItem and dbusmenu protocols.
+namespace blooddeck.tray
+
+const ITEM_PATH: str = "/StatusNotifierItem"
+const MENU_PATH: str = "/Menu"
+const REGISTER_SERIAL: u32 = 2
+const SHOW: u32 = 1
+const QUIT: u32 = 2
+
+/// What the user chose, or news about the tray itself.
+@derive(Copy, Eq, Show)
+pub enum Event {
+    /// The desktop accepted the icon.
+    Ready
+    /// The desktop has no tray, so the window must stay reachable.
+    Refused
+    ShowWindow
+    Quit
+}
+
+pub struct Tray {
+    fd: i32
+    serial: u32 = 3
+    pending: Vec<u8> = []
+}
+
+/// Connects to the session bus and asks the desktop to show the icon. Fails when there is no bus.
+pub fn Tray.open() -> Tray needs { std.sys.Unix, std.sys.Net, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let address = std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? ""
+    if !address.starts_with("unix:path=") { fail std.Malformed { at: 0 } }
+    let parts = address.split(",")
+    let path = parts[0].replace("unix:path=", "")
+    let fd = std.sys.Unix.connect(path)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, std.bytes.of_str("\0AUTH EXTERNAL\r\nDATA\r\n"))?
+    let greeting = std.bytes.Bytes.new()
+    while !greeting.to_str()?.contains("OK ") || !greeting.to_str()?.ends_with("\r\n") {
+        if greeting.len() > 4096 || std.sys.Net.recv(fd, mut greeting)? == 0 { fail std.Malformed { at: greeting.len() } }
+    }
+    std.sys.Net.send(fd, std.bytes.of_str("BEGIN\r\n"))?
+    let hello = blooddeck.dbus.Head { kind: blooddeck.dbus.CALL, serial: 1, destination: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus", member: "Hello" }
+    std.sys.Net.send(fd, blooddeck.dbus.encode(hello, blooddeck.dbus.Writer {}))?
+    Tray { fd: std.os.into_raw(move fd) }
+}
+
+/// Handles the bytes that just arrived and returns what happened.
+pub fn Tray.receive(mut t: Tray, bytes: [u8]) -> Vec<Event> needs { std.os.Libc } fails { std.Malformed, std.os.Errno } {
+    t.pending.push_bytes(bytes)
+    let events: Vec<Event> = []
+    while blooddeck.dbus.frame_size(t.pending)? is .Some(size) {
+        if t.pending.len() < size { break }
+        let m = blooddeck.dbus.decode(t.pending.view_of()[0..size])?
+        t.pending = t.pending.view_of()[size..t.pending.len()].to_vec()
+        if m.kind == blooddeck.dbus.REPLY && m.reply_to == 1 {
+            let (name, _) = blooddeck.dbus.text_at(m.body, 0)?
+            let body = blooddeck.dbus.Writer {}
+            body.text(name)
+            let head = blooddeck.dbus.Head { kind: blooddeck.dbus.CALL, serial: REGISTER_SERIAL, destination: "org.kde.StatusNotifierWatcher", path: "/StatusNotifierWatcher", interface: "org.kde.StatusNotifierWatcher", member: "RegisterStatusNotifierItem", signature: "s" }
+            t.write(blooddeck.dbus.encode(head, body))?
+        }
+        if m.kind == blooddeck.dbus.REPLY && m.reply_to == REGISTER_SERIAL { events.push(.Ready) }
+        if m.kind == blooddeck.dbus.ERROR && m.reply_to == REGISTER_SERIAL { events.push(.Refused) }
+        if m.kind == blooddeck.dbus.CALL {
+            if chosen(m)? is .Some(e) { events.push(e) }
+            t.answer(m)?
+        }
+    }
+    events
+}
+
+fn Tray.write(t: Tray, bytes: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    let _ = std.os.Libc.write(t.fd, bytes)?
+}
+
+/// The event a call from the desktop stands for.
+fn chosen(m: blooddeck.dbus.Message) -> Option<Event> fails { std.Malformed } {
+    if m.path == ITEM_PATH && m.member == "Activate" { return .Some(.ShowWindow) }
+    if m.path != MENU_PATH || m.member != "Event" { return .None }
+    let id = blooddeck.dbus.u32_at(m.body, 0)?
+    let (kind, _) = blooddeck.dbus.text_at(m.body, 4)?
+    if kind != "clicked" { return .None }
+    if id == SHOW { return .Some(.ShowWindow) }
+    if id == QUIT { return .Some(.Quit) }
+    .None
+}
+
+fn Tray.answer(mut t: Tray, m: blooddeck.dbus.Message) needs { std.os.Libc } fails { std.os.Errno } {
+    let w = blooddeck.dbus.Writer {}
+    let signature = reply_body(m, mut w)
+    t.serial += 1
+    let head = blooddeck.dbus.Head { kind: blooddeck.dbus.REPLY, serial: t.serial, reply_to: m.serial, destination: m.sender.clone() }
+    if signature is .Some(s) { head.signature = s } else {
+        head.kind = blooddeck.dbus.ERROR
+        head.error = "org.freedesktop.DBus.Error.UnknownMethod"
+    }
+    t.write(blooddeck.dbus.encode(head, w))?
+}
+
+/// Writes the answer to `m` and returns its signature, or `.None` for a call we don't support.
+fn reply_body(m: blooddeck.dbus.Message, mut w: blooddeck.dbus.Writer) -> Option<str> {
+    if m.member == "GetAll" {
+        w.array(8) { mut w =>
+            if m.path == ITEM_PATH { item_properties(mut w) } else { w.entry_u32("Version", "u", 3) }
+        }
+        return .Some("a{sv}")
+    }
+    if m.path == ITEM_PATH && (m.member == "Activate" || m.member == "SecondaryActivate" || m.member == "ContextMenu" || m.member == "Scroll") { return .Some("") }
+    if m.path != MENU_PATH { return .None }
+    if m.member == "GetLayout" {
+        w.u32(1)
+        w.align(8)
+        w.u32(0)
+        w.array(8) { mut w => w.entry_text("children-display", "s", "submenu") }
+        w.array(1) { mut w =>
+            menu_item(mut w, SHOW, "Show window")
+            menu_item(mut w, QUIT, "Quit")
+        }
+        return .Some("u(ia{sv}av)")
+    }
+    if m.member == "GetGroupProperties" {
+        w.array(8) { mut w =>
+            labelled(mut w, SHOW, "Show window")
+            labelled(mut w, QUIT, "Quit")
+        }
+        return .Some("a(ia{sv})")
+    }
+    if m.member == "AboutToShow" {
+        w.u32(0)
+        return .Some("b")
+    }
+    if m.member == "Event" { return .Some("") }
+    .None
+}
+
+/// The `(ia{sv}` part every description of a menu item starts with.
+fn labelled(mut w: blooddeck.dbus.Writer, id: u32, label: str) {
+    w.align(8)
+    w.u32(id)
+    w.array(8) { mut w => w.entry_text("label", "s", label) }
+}
+
+fn menu_item(mut w: blooddeck.dbus.Writer, id: u32, label: str) {
+    w.signature("(ia{sv}av)")
+    labelled(mut w, id, label)
+    w.array(1) { mut _w => {} }
+}
+
+fn item_properties(mut w: blooddeck.dbus.Writer) {
+    w.entry_text("Category", "s", "ApplicationStatus")
+    w.entry_text("Id", "s", "blooddeck")
+    w.entry_text("Title", "s", "blooddeck")
+    w.entry_text("Status", "s", "Active")
+    w.entry_text("IconName", "s", "")
+    w.entry_text("Menu", "o", MENU_PATH)
+    w.entry_u32("ItemIsMenu", "b", 0)
+    w.align(8)
+    w.text("IconPixmap")
+    w.signature("a(iiay)")
+    w.array(8) { mut w =>
+        let side = blooddeck.protocol.KEY_SIZE
+        w.align(8)
+        w.u32(side)
+        w.u32(side)
+        w.array(1) { mut w =>
+            for y in 0..side.to_i64() {
+                for x in 0..side.to_i64() {
+                    let inside = blooddeck.art.in_drop(x, y)
+                    w.b.push_byte(if inside { 255 } else { 0 })
+                    w.b.push_byte(if inside { 220 } else { 0 })
+                    w.b.push_byte(if inside { 30 } else { 0 })
+                    w.b.push_byte(if inside { 30 } else { 0 })
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+namespace blooddeck.autostart
+
+test "entry quotes the program" {
+    assert entry("/a b/x")?.contains("Exec=\"/a b/x\" --hidden\n")
+}
+
+test "unsafe paths are refused" {
+    for path in ["x", "/a\"b", "/a%f", "/a\nExec=b", "/a$$b"] {
+        assert (try entry(path)).is_err()
+    }
+}

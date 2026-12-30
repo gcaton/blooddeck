@@ -1,0 +1,75 @@
+/// Draws key pictures offscreen with the same text engine as the window.
+namespace blooddeck.render
+
+const MAX_TEXT_WIDTH: f32 = 64.0
+const TEXT_PT: f32 = 15.0
+
+pub fn face(label: str, lit: bool) -> ui.Color {
+    if lit { return ui.Color.srgb(170, 10, 10, 1.0) }
+    if label.is_empty() { return ui.Color.srgb(12, 12, 14, 1.0) }
+    ui.Color.srgb(38, 38, 44, 1.0)
+}
+
+pub fn ink() -> ui.Color {
+    ui.Color.srgb(245, 245, 245, 1.0)
+}
+
+struct Tile {
+    label: str
+    lit: bool
+    pt: f32
+    left: f32
+    top: f32
+}
+
+pub struct Renderer {
+    window: ui.Window
+}
+
+/// Opens the offscreen surface; check `is_open` after.
+pub fn Renderer.open() -> Renderer needs { ui.WindowHost } {
+    let side = blooddeck.protocol.KEY_SIZE.to_f32()
+    Renderer { window: ui.Window.open(side, side, "key", .Dark, .Headless { scale: .Scale1x }) }
+}
+
+pub fn Renderer.is_open(r: Renderer) -> bool { r.window.is_open() }
+
+pub fn Renderer.close(mut r: Renderer) needs { ui.WindowHost } { r.window.close() }
+
+/// The key picture as upright RGBA pixels. Long labels shrink to fit.
+pub fn Renderer.pixels(mut r: Renderer, label: str, lit: bool) -> Vec<u8> needs { ui.WindowHost } {
+    let side = blooddeck.protocol.KEY_SIZE.to_f32()
+    let pt = TEXT_PT
+    let width = r.window.measure_text(label, pt, 0, "")
+    if width > MAX_TEXT_WIDTH {
+        pt = pt * MAX_TEXT_WIDTH / width
+        width = r.window.measure_text(label, pt, 0, "")
+    }
+    let tile = Tile { label: label.clone(), lit, pt, left: (side - width) / 2.0, top: (side - pt * 1.3) / 2.0 }
+    let scene = ui.Scene.open<()>(16, side, side)
+    scene.prefer(.Instant)
+    let kind = scene.step_with(tile, mut r.window, ui.OutlineText { advance: 8.5 }, draw)
+    let _ = r.window.present_offscreen(mut scene, kind, false)
+    let count: u64 = blooddeck.protocol.KEY_SIZE.to_u64() * blooddeck.protocol.KEY_SIZE.to_u64() * 4
+    let bytes: Vec<u8> = Vec.filled(count, 0u8)
+    let _ = r.window.read_pixels(mut bytes)
+    let i: u64 = 0
+    while i < count {
+        let blue = bytes[i]
+        bytes[i] = bytes[i + 2]
+        bytes[i + 2] = blue
+        i += 4
+    }
+    bytes
+}
+
+fn draw(t: Tile, mut v: ui.View<()>) {
+    let back = v.style(ui.Style {
+        bg: .Some(face(t.label, t.lit))
+        pad: ui.Insets { left: t.left, top: t.top, right: 0.0, bottom: 0.0, specified: true }
+    })
+    let text = v.style(ui.Style { color: .Some(ink()), font: ui.Font { size_pt: t.pt } })
+    v.col("tile", ui.Box { h: .Fill, style: back }) { mut v =>
+        if !t.label.is_empty() { v.text("label", t.label, text) }
+    }
+}

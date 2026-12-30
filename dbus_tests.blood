@@ -1,0 +1,28 @@
+namespace blooddeck.dbus
+
+test "a call survives encode and decode" {
+    let body = Writer {}
+    body.text("hello")
+    body.u32(7)
+    let head = Head { kind: CALL, serial: 9, path: "/A", interface: "a.B", member: "Go", destination: "x.Y", signature: "su" }
+    let bytes = encode(head, body)
+    assert frame_size(bytes)? == .Some(bytes.len())
+    let m = decode(bytes)?
+    assert m.kind == CALL && m.serial == 9
+    assert m.path == "/A" && m.interface == "a.B" && m.member == "Go"
+    let (text, next) = text_at(m.body, 0)?
+    assert text == "hello"
+    assert u32_at(m.body, next)? == 7
+}
+
+test "short and damaged messages never trap" {
+    let body = Writer {}
+    body.text("hello")
+    let bytes = encode(Head { kind: CALL, serial: 1, path: "/A", member: "Go", signature: "s" }, body)
+    assert frame_size(bytes.view_of()[0..15])?.is_none()
+    let refused: u64 = 0
+    for cut in 16..bytes.len() {
+        if (try decode(bytes.view_of()[0..cut])).is_err() { refused += 1 }
+    }
+    assert refused > 0
+}

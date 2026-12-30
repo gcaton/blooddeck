@@ -1,0 +1,62 @@
+/// What the app knows, with no input or output of its own.
+namespace blooddeck.state
+
+pub struct State {
+    config: blooddeck.config.Config
+    profile: u64 = 0
+    held: Vec<bool>
+    labels: Vec<str>
+    connected: bool = true
+    status: str = ""
+    peers: Vec<blooddeck.plugins.Peer> = []
+    /// Whether the desktop shows our tray icon. Without one, closing the window quits.
+    tray: bool = false
+    visible: bool = true
+    icon: blooddeck.tray.Tray = blooddeck.tray.Tray { fd: -1 }
+}
+
+pub fn State.new(move config: blooddeck.config.Config) -> State {
+    let s = State { config: move config, held: Vec.filled(blooddeck.protocol.KEY_COUNT, false), labels: [] }
+    s.show_profile(0)
+    s
+}
+
+/// Switches profile and resets every label to the one in the config.
+pub fn State.show_profile(mut s: State, index: u64) {
+    s.profile = index
+    s.labels = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
+    for k in s.config.profiles[index].keys {
+        s.labels[k.key] = k.label.clone()
+    }
+}
+
+/// Stores the new key states and returns the keys that changed.
+pub fn State.set_held(mut s: State, keys: Vec<bool>) -> Vec<u64> {
+    let changed: Vec<u64> = []
+    for key in 0..s.held.len() {
+        if s.held[key] != keys[key] {
+            s.held[key] = keys[key]
+            changed.push(key)
+        }
+    }
+    changed
+}
+
+pub fn State.action(s: State, key: u64) -> blooddeck.config.Action {
+    for k in s.config.profiles[s.profile].keys {
+        if k.key == key { return blooddeck.config.action(s.config, k) ?? .None }
+    }
+    .None
+}
+
+/// The keys on the current profile that belong to plugin `name`.
+pub fn State.plugin_keys(s: State, name: str) -> Vec<u64> {
+    [k.key for k in s.config.profiles[s.profile].keys if !name.is_empty() && k.plugin == name]
+}
+
+/// Applies a label from plugin `name`. Plugins can only change their own keys.
+pub fn State.plugin_label(mut s: State, name: str, key: u64, label: str) -> bool {
+    if !s.plugin_keys(name).contains(key) { return false }
+    s.labels[key] = label.clone()
+    true
+}

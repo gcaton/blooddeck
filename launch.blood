@@ -1,0 +1,30 @@
+/// Starts programs that outlive the key press.
+namespace blooddeck.launch
+
+/// Why a program could not be started.
+@derive(Show)
+pub struct Failed { program: str }
+
+/// Starts `command` in its own session with `extra` added to the environment, without waiting for
+/// it. `setsid --fork` hands the program to init, so finished programs never pile up as zombies.
+pub fn start(command: Vec<str>, extra: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed } {
+    if command.is_empty() { fail Failed { program: "" } }
+    let .Some(program) = std.sys.which(command[0], .AllowScripts) else { fail Failed { program: command[0].clone() } }
+    let args: Vec<str> = ["--fork", move program]
+    for i in 1..command.len() {
+        args.push(command[i].clone())
+    }
+    let env: Vec<str> = []
+    for pair in std.sys.Env.vars() {
+        env.push("${pair.0}=${pair.1}")
+    }
+    for entry in extra {
+        env.push(entry.clone())
+    }
+    let c = std.sys.command("setsid")
+    c.args = move args
+    c.env = .Some(move env)
+    c.stdout = .Null
+    c.stderr = .Null
+    let _ = std.sys.Process.run(c) catch { _ => fail Failed { program: command[0].clone() } }
+}

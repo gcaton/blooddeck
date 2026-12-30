@@ -1,19 +1,7 @@
 namespace blooddeck.window
 
-test "update reports only changed keys" {
-    let s = State.new()
-    let keys: Vec<bool> = Vec.filled(15, false)
-    keys[7] = true
-    assert s.update(keys) == [7]
-    assert s.held[7]
-    assert s.update(keys).is_empty()
-    keys[7] = false
-    assert s.update(keys) == [7]
-    assert !s.held[7]
-}
-
 test "lays keys out left to right, top to bottom" {
-    let s = State.new()
+    let s = blooddeck.state.State.new(blooddeck.config.parse(blooddeck.config.EXAMPLE)?)
     let scene = ui.Scene.open<Msg>(64, 536.0, 372.0)
     scene.prefer(.Instant)
     let shell = ui.FakeShell {}

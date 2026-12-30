@@ -1,0 +1,36 @@
+namespace blooddeck.state
+
+const TEXT: str = """
+{ "profiles": [
+  { "name": "a", "keys": [ { "key": 0, "label": "Go", "profile": "b" }, { "key": 2, "label": "N", "plugin": "p" } ] },
+  { "name": "b", "keys": [ { "key": 0, "label": "Back", "profile": "a" } ] } ],
+  "plugins": [ { "name": "p", "run": ["p"] } ] }
+"""
+
+test "set_held reports only changes" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    let keys: Vec<bool> = Vec.filled(15, false)
+    keys[7] = true
+    assert s.set_held(keys) == [7]
+    assert s.set_held(keys).is_empty()
+}
+
+test "switching profile changes labels and actions" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    assert s.labels[0] == "Go"
+    assert s.action(0) == .Profile { index: 1 }
+    s.show_profile(1)
+    assert s.labels[0] == "Back"
+    assert s.labels[2] == ""
+    assert s.action(2) == .None
+}
+
+test "plugins only change their own keys" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    assert s.plugin_label("p", 2, "5")
+    assert s.labels[2] == "5"
+    assert !s.plugin_label("p", 0, "hijack")
+    assert !s.plugin_label("", 0, "hijack")
+    assert !s.plugin_label("p", 99, "x")
+    assert s.labels[0] == "Go"
+}

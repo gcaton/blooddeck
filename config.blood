@@ -1,0 +1,121 @@
+/// The user's JSON config: profiles of keys, and the plugins to start.
+namespace blooddeck.config
+
+@derive(std.Json)
+pub struct Config {
+    profiles: Vec<Profile>
+    @std.Json(default: true) plugins: Vec<PluginSpec>
+}
+
+@derive(std.Json)
+pub struct Profile {
+    name: str
+    keys: Vec<Key>
+}
+
+/// One key as written in the file. At most one of `run`, `profile`, `hotkey` and `plugin` is set.
+@derive(std.Json)
+pub struct Key {
+    key: u64
+    @std.Json(default: true) label: str
+    @std.Json(default: true) run: Vec<str>
+    @std.Json(default: true) profile: str
+    @std.Json(default: true) hotkey: str
+    @std.Json(default: true) plugin: str
+}
+
+@derive(std.Json)
+pub struct PluginSpec {
+    name: str
+    run: Vec<str>
+}
+
+/// What pressing a key does.
+@derive(Eq, Show)
+pub enum Action {
+    None
+    Run { command: Vec<str> }
+    Profile { index: u64 }
+    Hotkey { keys: str }
+    Plugin { name: str }
+}
+
+/// Why a config that is valid JSON can't be used.
+@derive(Show)
+pub struct Invalid { reason: str }
+
+pub const EXAMPLE: str = """
+{
+  "profiles": [
+    {
+      "name": "main",
+      "keys": [
+        { "key": 0, "label": "Files", "run": ["xdg-open", "."] },
+        { "key": 1, "label": "Blood", "run": ["xdg-open", "https://blood-lang.org"] },
+        { "key": 14, "label": "More >", "profile": "more" }
+      ]
+    },
+    {
+      "name": "more",
+      "keys": [
+        { "key": 14, "label": "< Back", "profile": "main" }
+      ]
+    }
+  ],
+  "plugins": []
+}
+"""
+
+/// Reads and checks config text.
+pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
+    let c = std.json.decode<Config>(text)?
+    if c.profiles.is_empty() { fail Invalid { reason: "there are no profiles" } }
+    for profile in c.profiles {
+        let seen: Set<u64> = Set.new()
+        for k in profile.keys {
+            let place = "profile ${profile.name}, key ${k.key}"
+            if k.key >= blooddeck.protocol.KEY_COUNT { fail Invalid { reason: "$place: keys go from 0 to 14" } }
+            if !seen.insert(k.key) { fail Invalid { reason: "$place is listed twice" } }
+            let _ = action(c, k)?
+        }
+    }
+    c
+}
+
+/// The action `k` describes, with profile and plugin names checked against `c`.
+pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
+    let place = "key ${k.key}"
+    let count: u64 = 0
+    if !k.run.is_empty() { count += 1 }
+    if !k.profile.is_empty() { count += 1 }
+    if !k.hotkey.is_empty() { count += 1 }
+    if !k.plugin.is_empty() { count += 1 }
+    if count > 1 { fail Invalid { reason: "$place has more than one action" } }
+    if !k.run.is_empty() { return .Run { command: k.run.clone() } }
+    if !k.hotkey.is_empty() {
+        if blooddeck.hotkey.codes(k.hotkey).is_none() { fail Invalid { reason: "$place has an unknown hotkey: ${k.hotkey}" } }
+        return .Hotkey { keys: k.hotkey.clone() }
+    }
+    if !k.profile.is_empty() {
+        for i in 0..c.profiles.len() {
+            if c.profiles[i].name == k.profile { return .Profile { index: i } }
+        }
+        fail Invalid { reason: "$place names a missing profile: ${k.profile}" }
+    }
+    if !k.plugin.is_empty() {
+        for p in c.plugins {
+            if p.name == k.plugin { return .Plugin { name: k.plugin.clone() } }
+        }
+        fail Invalid { reason: "$place names a missing plugin: ${k.plugin}" }
+    }
+    .None
+}
+
+/// Loads the config, writing the example first when there is none.
+pub fn load(path: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Invalid } {
+    if !std.sys.Fs.exists(path)? {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.write_text(path, EXAMPLE)?
+    }
+    parse(std.sys.Fs.read_text(path)?)?
+}

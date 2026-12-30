@@ -1,0 +1,21 @@
+namespace blooddeck.tray
+
+fn click(id: u32, kind: str) -> blooddeck.dbus.Message {
+    let w = blooddeck.dbus.Writer {}
+    w.u32(id)
+    w.text(kind)
+    blooddeck.dbus.Message { kind: blooddeck.dbus.CALL, serial: 1, path: MENU_PATH, member: "Event", body: std.bytes.Bytes.into_vec(move w.b) }
+}
+
+test "menu clicks become events" {
+    assert chosen(click(SHOW, "clicked"))? == .Some(.ShowWindow)
+    assert chosen(click(QUIT, "clicked"))? == .Some(.Quit)
+    assert chosen(click(QUIT, "hovered"))? == .None
+    assert chosen(click(99, "clicked"))? == .None
+}
+
+test "unknown calls get an error, not an answer" {
+    let w = blooddeck.dbus.Writer {}
+    let m = blooddeck.dbus.Message { kind: blooddeck.dbus.CALL, serial: 1, path: "/Nope", member: "Boom" }
+    assert reply_body(m, mut w).is_none()
+}

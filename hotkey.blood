@@ -1,0 +1,74 @@
+/// Types key combinations through Linux uinput, which works on both Wayland and X11.
+namespace blooddeck.hotkey
+
+/// `std`'s `ioctl` only takes a buffer; these requests take a plain number.
+pub extern service Uinput {
+    fn set(fd: i32, request: u64, ...value: u64) -> i32 fails { std.os.Errno } = "ioctl"
+}
+
+const SET_EVBIT: u64 = 0x40045564
+const SET_KEYBIT: u64 = 0x40045565
+const DEV_SETUP: u64 = 0x405C5503
+const DEV_CREATE: u64 = 0x5501
+const EV_KEY: u16 = 1
+
+/// Linux key codes for the names a config can use.
+const NAMES: str = "esc:1 1:2 2:3 3:4 4:5 5:6 6:7 7:8 8:9 9:10 0:11 minus:12 equal:13 backspace:14 tab:15 q:16 w:17 e:18 r:19 t:20 y:21 u:22 i:23 o:24 p:25 enter:28 ctrl:29 a:30 s:31 d:32 f:33 g:34 h:35 j:36 k:37 l:38 shift:42 z:44 x:45 c:46 v:47 b:48 n:49 m:50 comma:51 dot:52 slash:53 alt:56 space:57 f1:59 f2:60 f3:61 f4:62 f5:63 f6:64 f7:65 f8:66 f9:67 f10:68 f11:87 f12:88 home:102 up:103 pageup:104 left:105 right:106 end:107 down:108 pagedown:109 insert:110 delete:111 mute:113 volumedown:114 volumeup:115 super:125 next:163 playpause:164 previous:165 f24:194"
+
+/// The codes for a combination such as `ctrl+shift+t`, or `.None` if a name is unknown.
+pub fn codes(keys: str) -> Option<Vec<u16>> {
+    let out: Vec<u16> = []
+    for name in keys.split("+") {
+        let .Some(code) = code_of(name.trim()) else { return .None }
+        out.push(code)
+    }
+    .Some(out)
+}
+
+fn code_of(name: str) -> Option<u16> {
+    for pair in NAMES.split(" ") {
+        let parts = pair.split(":")
+        if parts[0] == name { return .Some((std.num.parse_u64(parts[1]) ?? 0).to_u16()) }
+    }
+    .None
+}
+
+/// One 24-byte `struct input_event`; the kernel fills in the time.
+pub fn event(kind: u16, code: u16, value: u32) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(0)
+    b.push_u64_le(0)
+    b.push_u16_le(kind)
+    b.push_u16_le(code)
+    b.push_u32_le(value)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Creates the virtual keyboard. It goes away when `raw` closes.
+pub fn create(raw: i32) needs { Uinput, std.os.Libc } fails { std.os.Errno } {
+    let _ = Uinput.set(raw, SET_EVBIT, EV_KEY.to_u64())?
+    for pair in NAMES.split(" ") {
+        let code = std.num.parse_u64(pair.split(":")[1]) ?? 0
+        let _ = Uinput.set(raw, SET_KEYBIT, code)?
+    }
+    let setup = std.os.SockValue { bytes: [0; 128] }
+    setup.bytes[0] = 6
+    let name = std.bytes.of_str("blooddeck")
+    for i in 0..name.len() {
+        setup.bytes[8 + i] = name[i]
+    }
+    let _ = std.os.Libc.ioctl(raw, DEV_SETUP, mut setup)?
+    let _ = Uinput.set(raw, DEV_CREATE, 0)?
+}
+
+/// Presses the keys in order, then releases them in reverse.
+pub fn send(raw: i32, codes: Vec<u16>) needs { std.os.Libc } fails { std.os.Errno } {
+    for code in codes {
+        let _ = std.os.Libc.write(raw, event(EV_KEY, code, 1))?
+        let _ = std.os.Libc.write(raw, event(0, 0, 0))?
+    }
+    for i in 0..codes.len() {
+        let _ = std.os.Libc.write(raw, event(EV_KEY, codes[codes.len() - 1 - i], 0))?
+        let _ = std.os.Libc.write(raw, event(0, 0, 0))?
+    }
+}

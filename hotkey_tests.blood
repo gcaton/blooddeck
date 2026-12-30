@@ -1,0 +1,16 @@
+namespace blooddeck.hotkey
+
+test "parses combinations" {
+    assert codes("ctrl+shift+t") == .Some([29, 42, 20])
+    assert codes("ctrl + a") == .Some([29, 30])
+    assert codes("ctrl+nope").is_none()
+    assert codes("").is_none()
+}
+
+test "events match struct input_event" {
+    let e = event(1, 30, 1)
+    assert e.len() == 24
+    assert e[16] == 1
+    assert e[18] == 30
+    assert e[20] == 1
+}

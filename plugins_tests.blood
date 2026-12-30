@@ -1,0 +1,25 @@
+namespace blooddeck.plugins
+
+test "messages survive being split anywhere" {
+    let text = "${encode(hello("counter"))}${encode(set_label(3, "a\nb"))}"
+    let bytes = std.bytes.of_str(text)
+    for cut in 0..bytes.len() {
+        let p = Peer { fd: 0 }
+        let got = p.receive(bytes.view_of()[0..cut])?
+        got.append_move(p.receive(bytes.view_of()[cut..bytes.len()])?)
+        assert got.len() == 2
+        assert got[0].name == "counter"
+        assert got[1].key == 3
+        assert got[1].label == "a\nb"
+    }
+}
+
+test "bad JSON is refused" {
+    let p = Peer { fd: 0 }
+    let refused = try {
+        let _ = p.receive(std.bytes.of_str("nope\n"))?
+        false
+    } catch { std.json.Bad { .. } => true
+        std.Malformed { .. } => false }
+    assert refused
+}

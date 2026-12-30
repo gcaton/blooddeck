@@ -1,6 +1,7 @@
 blood := env("BLOOD", home_directory() / ".blood/bin/blood")
 bin := "./blooddeck"
 window_bin := "./blooddeck-window"
+counter_bin := "./blooddeck-counter"
 
 # List recipes
 default:
@@ -18,6 +19,18 @@ build-window:
 # Open a window that mirrors the deck
 window: build-window
     {{window_bin}}
+
+# Compile the example plugin, which counts key presses
+build-counter:
+    {{blood}} build blooddeck.counter.main -o {{counter_bin}}
+
+# Start the window app at login, hidden in the tray
+autostart-on: build build-window
+    {{bin}} autostart on "$(realpath {{window_bin}})"
+
+# Stop starting at login
+autostart-off: build
+    {{bin}} autostart off
 
 # Compile a debug binary
 build-dev:
@@ -52,8 +65,8 @@ lint:
     {{blood}} lint
 
 # Everything that should pass before a commit
-ci: check lint test build
+ci: check lint test build build-counter
 
 # Remove the built binary
 clean:
-    rm -f {{bin}} {{window_bin}}
+    rm -f {{bin}} {{window_bin}} {{counter_bin}}

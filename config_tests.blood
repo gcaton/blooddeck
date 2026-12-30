@@ -1,0 +1,40 @@
+namespace blooddeck.config
+
+fn reason(text: str) -> str {
+    try {
+        let _ = parse(text)?
+        "ok"
+    } catch {
+        Invalid { reason } => reason
+        std.json.Bad { .. } => "bad json"
+    }
+}
+
+fn one_key(key: str) -> str {
+    "{\"profiles\":[{\"name\":\"main\",\"keys\":[$key]}]}"
+}
+
+test "the example is valid" {
+    let c = parse(EXAMPLE)?
+    assert c.profiles.len() == 2
+    assert action(c, c.profiles[0].keys[2])? == .Profile { index: 1 }
+}
+
+test "missing file gets the example" {
+    provide { std.sys.MemFs } {
+        let c = load("/cfg/blooddeck/config.json")?
+        assert c.profiles[0].name == "main"
+        assert std.sys.Fs.exists("/cfg/blooddeck/config.json")?
+    }
+}
+
+test "mistakes are explained" {
+    assert reason("{") == "bad json"
+    assert reason("{\"profiles\":[]}") == "there are no profiles"
+    assert reason(one_key("{\"key\":15}")) == "profile main, key 15: keys go from 0 to 14"
+    assert reason(one_key("{\"key\":1},{\"key\":1}")) == "profile main, key 1 is listed twice"
+    assert reason(one_key("{\"key\":1,\"profile\":\"x\"}")) == "key 1 names a missing profile: x"
+    assert reason(one_key("{\"key\":1,\"hotkey\":\"ctrl+zz\"}")) == "key 1 has an unknown hotkey: ctrl+zz"
+    assert reason(one_key("{\"key\":1,\"plugin\":\"x\"}")) == "key 1 names a missing plugin: x"
+    assert reason(one_key("{\"key\":1,\"run\":[\"a\"],\"hotkey\":\"b\"}")) == "key 1 has more than one action"
+}

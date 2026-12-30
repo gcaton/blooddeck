@@ -12,13 +12,60 @@ The window also needs `wgpu-native` v29 (library in `/usr/local/lib`, headers in
 `/usr/local/include/webgpu`), a Vulkan driver, and development packages for Wayland, XCB,
 xkbcommon, FreeType, HarfBuzz and Fontconfig.
 
+## Config
+
+The window app reads `~/.config/blooddeck/config.json` at start and writes an example if there is
+none. Keys are numbered 0 to 14, left to right, top to bottom. Each key has a `label` and at most
+one action:
+
+| Field | Example | Does |
+|---|---|---|
+| `run` | `["xdg-open", "."]` | Starts a program (no shell) |
+| `profile` | `"more"` | Switches profile |
+| `hotkey` | `"ctrl+shift+t"` | Types a key combination |
+| `plugin` | `"counter"` | Hands the key to a plugin |
+
+Hotkeys need write access to `/dev/uinput`. They send key positions, so letters follow a US layout.
+
+Closing the window hides it in the tray when the desktop has one; otherwise it quits.
+`just autostart-on` starts it hidden at login, `just autostart-off` undoes that.
+
+## Plugins
+
+A plugin is any program, in any language. List it under `plugins`:
+
+```json
+"plugins": [{ "name": "counter", "run": ["/path/to/blooddeck-counter"] }]
+```
+
+It connects to the Unix socket in `BLOODDECK_SOCKET` and trades JSON, one object per line.
+
+| From the plugin | From the app |
+|---|---|
+| `{"event":"hello","name":"counter"}` | `{"event":"appear","keys":[2]}` |
+| `{"event":"set_label","key":2,"label":"5"}` | `{"event":"key_down","key":2}`, `{"event":"key_up","key":2}` |
+
+A plugin can only label its own keys. Bad JSON, or not reading its messages, ends the connection.
+Plugins run with your full user rights, and any program of yours can connect under any name.
+`counter.blood` is an example (`just build-counter`).
+
+## Limits
+
+Unplugging the deck needs a restart. Config changes need a restart. Labels use one font, so
+scripts it lacks show as boxes. Keys show text only, no icons.
+
+## Files
+
 | File | Role |
 |---|---|
-| `protocol.blood` | MK.2 wire format, pure code |
-| `hid.blood` | Linux hidraw access |
-| `art.blood` | Key pictures drawn in code |
-| `main.blood` | Command line |
-| `window.blood` | Native window that mirrors the deck |
+| `protocol.blood`, `hid.blood` | MK.2 wire format; Linux hidraw access |
+| `config.blood`, `state.blood` | Config file; app state, no input or output |
+| `window.blood` | The app: window, key actions, plugin host |
+| `render.blood`, `art.blood` | Label pictures; drawn pictures and JPEG |
+| `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
+| `plugins.blood`, `counter.blood` | Plugin messages; example plugin |
+| `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
+| `main.blood`, `autostart.blood` | Command line; start at login |
 
 ## Licence
 
