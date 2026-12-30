@@ -83,7 +83,7 @@ fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.Net, std.os.Lib
     match s.action(key) {
         .None => {}
         .Run { command } => {
-            try { blooddeck.launch.start(command, [])? } catch {
+            try { blooddeck.launch.start(command, s.child_env)? } catch {
                 blooddeck.launch.Failed { program } => { s.status = "Could not start $program" }
             }
         }
@@ -159,8 +159,10 @@ fn ready_keyboard(mut s: blooddeck.state.State) needs { std.sys.Net, std.sys.Fs,
 }
 
 fn start_plugins(mut s: blooddeck.state.State, list: Vec<blooddeck.config.PluginSpec>, socket: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let env = s.child_env.clone()
+    env.push("BLOODDECK_SOCKET=$socket")
     for p in list {
-        try { blooddeck.launch.start(p.run, ["BLOODDECK_SOCKET=$socket"])? } catch {
+        try { blooddeck.launch.start(p.run, env)? } catch {
             blooddeck.launch.Failed { program } => { s.status = "Could not start plugin $program" }
         }
     }
@@ -301,10 +303,12 @@ fn uses_hotkeys(c: blooddeck.config.Config) -> bool {
     false
 }
 
-fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
+fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
     let config_text = blooddeck.config.read(config_path)?
     let s = blooddeck.state.State.new(blooddeck.config.parse(config_text)?)
+
+    s.child_env = blooddeck.titlebar.prepare()
 
     let socket = std.path.join(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", "blooddeck.sock")
     if std.sys.Fs.exists(socket)? {
@@ -405,7 +409,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc } {
-    provide { ui.WindowHost, blooddeck.hotkey.Uinput } {
+    provide { ui.WindowHost, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv } {
         try { run(std.os.args().contains("--hidden"))? } catch {
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("io error: $path: $kind")
                 1 }

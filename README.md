@@ -55,6 +55,7 @@ Plugins run with your full user rights, and any program of yours can connect und
 
 ## Limits
 
+On GNOME the window runs through XWayland, so it can look soft on fractional display scaling.
 Labels use one font, so
 scripts it lacks show as boxes. Keys show text only, no icons.
 
@@ -69,6 +70,7 @@ scripts it lacks show as boxes. Keys show text only, no icons.
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
 | `plugins.blood`, `counter.blood` | Plugin messages; example plugin |
 | `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
+| `titlebar.blood` | Uses X11 on GNOME, which then draws the title bar |
 | `main.blood`, `autostart.blood` | Command line; start at login |
 
 ## Licence

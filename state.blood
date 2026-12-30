@@ -10,6 +10,8 @@ pub struct State {
     deck: i32 = -1
     /// The virtual keyboard, or -1 until a config uses a hotkey.
     keyboard: i32 = -1
+    /// Environment entries for every program we start.
+    child_env: Vec<str> = []
     /// What each deck key shows; empty means unknown.
     drawn: Vec<str> = []
     status: str = ""

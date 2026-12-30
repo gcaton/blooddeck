@@ -1,0 +1,21 @@
+/// Gets the window a title bar on GNOME.
+namespace blooddeck.titlebar
+
+pub extern service CEnv {
+    fn unsetenv(@ptr name: [u8]) -> i32 = "unsetenv"
+}
+
+/// GNOME draws title bars for X11 windows but not for Wayland ones, and `pkg/ui` draws none itself,
+/// so a Wayland window there can't be dragged or closed with the mouse.
+pub fn needs_x11(desktop: str, wayland: str, x11: str) -> bool {
+    !wayland.is_empty() && !x11.is_empty() && desktop.split(":").contains("GNOME")
+}
+
+/// Makes `pkg/ui` open X11 windows when that is what gets us a title bar. Call before opening any.
+/// Returns what to add to the environment of programs we start, so they still use Wayland.
+pub fn prepare() -> Vec<str> needs { std.sys.Env, CEnv } {
+    let wayland = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
+    if !needs_x11(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "", wayland, std.sys.Env.var("DISPLAY") ?? "") { return [] }
+    let _ = CEnv.unsetenv(std.bytes.of_str("WAYLAND_DISPLAY\0"))
+    ["WAYLAND_DISPLAY=$wayland"]
+}

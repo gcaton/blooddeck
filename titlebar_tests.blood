@@ -1,0 +1,9 @@
+namespace blooddeck.titlebar
+
+test "only GNOME on Wayland with X11 available switches" {
+    assert needs_x11("GNOME", "wayland-0", ":0")
+    assert needs_x11("ubuntu:GNOME", "wayland-0", ":0")
+    assert !needs_x11("KDE", "wayland-0", ":0")
+    assert !needs_x11("GNOME", "wayland-0", "")
+    assert !needs_x11("GNOME", "", ":0")
+}
