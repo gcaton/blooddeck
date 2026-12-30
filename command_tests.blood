@@ -1,0 +1,15 @@
+namespace blooddeck.command
+
+test "splits like a simple shell" {
+    assert split("  a  b ")? == ["a", "b"]
+    assert split("sh -c 'echo \"hi\" $$HOME'")? == ["sh", "-c", "echo \"hi\" $$HOME"]
+    assert split("a\\ b \"\"")? == ["a b", ""]
+    assert split("")?.is_empty()
+    assert (try split("a \"b")).is_err()
+    assert (try split("a\\")).is_err()
+}
+
+test "join then split gives the same words" {
+    let words: Vec<str> = ["a", "", "b c", "q\"uote", "it's", "back\\slash", "tab\there", "é"]
+    assert split(join(words))? == words
+}

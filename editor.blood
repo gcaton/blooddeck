@@ -1,0 +1,105 @@
+/// The form that edits one key.
+namespace blooddeck.editor
+
+/// What a key does, in the order of the form's buttons.
+pub const KINDS: [str; 5] = ["None", "Run", "Profile", "Hotkey", "Plugin"]
+
+@derive(Copy, Eq, Show)
+pub enum Field {
+    Label
+    Icon
+    Value
+}
+
+pub struct Editor {
+    /// The profile the key is on, which may no longer be the one showing.
+    profile: str = ""
+    key: u64 = 0
+    label: ui.TextField = ui.TextField {}
+    icon: ui.TextField = ui.TextField {}
+    /// Index into `KINDS`.
+    kind: u64 = 0
+    value: ui.TextField = ui.TextField {}
+    error: str = ""
+}
+
+/// A form filled in from the config.
+pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor {
+    let p = c.profiles[profile]
+    let e = Editor { profile: p.name.clone(), key }
+    for k in p.keys {
+        if k.key != key { continue }
+        e.label.value = k.label.clone()
+        e.icon.value = k.icon.clone()
+        if !k.run.is_empty() {
+            e.kind = 1
+            e.value.value = blooddeck.command.join(k.run)
+        }
+        if !k.profile.is_empty() {
+            e.kind = 2
+            e.value.value = k.profile.clone()
+        }
+        if !k.hotkey.is_empty() {
+            e.kind = 3
+            e.value.value = k.hotkey.clone()
+        }
+        if !k.plugin.is_empty() {
+            e.kind = 4
+            e.value.value = k.plugin.clone()
+        }
+    }
+    e
+}
+
+/// The caption of the value field.
+pub fn Editor.hint(e: Editor) -> str {
+    match e.kind {
+        1 => "Command"
+        2 => "Profile name"
+        3 => "Keys, such as ctrl+shift+t"
+        4 => "Plugin name"
+        _ => ""
+    }
+}
+
+pub fn Editor.change(mut e: Editor, field: Field, change: ui.FieldChange) {
+    match field {
+        .Label => { let _ = e.label.apply_change(change) }
+        .Icon => { let _ = e.icon.apply_change(change) }
+        .Value => { let _ = e.value.apply_change(change) }
+    }
+}
+
+/// Picks another action. A value for the old one makes no sense for the new one.
+pub fn Editor.pick(mut e: Editor, kind: u64) {
+    if kind == e.kind { return }
+    e.kind = kind
+    e.value = ui.TextField {}
+}
+
+fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Invalid } {
+    let value = e.value.value.trim()
+    if e.kind != 0 && value.is_empty() { fail blooddeck.config.Invalid { reason: "fill in: ${e.hint()}" } }
+    let run: Vec<str> = []
+    if e.kind == 1 {
+        run = blooddeck.command.split(value) catch { blooddeck.command.OpenQuote { .. } => fail blooddeck.config.Invalid { reason: "the command has an unclosed quote" } }
+    }
+    blooddeck.config.Key {
+        key: e.key
+        label: e.label.value.trim()
+        icon: e.icon.value.trim()
+        run: move run
+        profile: if e.kind == 2 { value.clone() } else { "" }
+        hotkey: if e.kind == 3 { value.clone() } else { "" }
+        plugin: if e.kind == 4 { value.clone() } else { "" }
+    }
+}
+
+/// Config text with this key's entry replaced. An entry left blank is removed.
+pub fn Editor.apply(e: Editor, text: str) -> str fails { std.json.Bad, blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse(text)?
+    c.put_key(e.profile, e.to_key()?)?
+    let out = "${std.json.encode_pretty(c)}\n"
+    let _ = blooddeck.config.parse(out)?
+    out
+}

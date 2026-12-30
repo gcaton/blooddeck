@@ -1,0 +1,59 @@
+namespace blooddeck.editor
+
+const TEXT: str = "{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":5,\"label\":\"E\",\"run\":[\"x\",\"y z\"]},{\"key\":1,\"profile\":\"b\"}]},{\"name\":\"b\",\"keys\":[]}],\"plugins\":[{\"name\":\"p\",\"run\":[\"p\"]}]}"
+
+fn reason(e: Editor) -> str {
+    try {
+        let _ = e.apply(TEXT)?
+        "ok"
+    } catch {
+        std.json.Bad { .. } => "bad json"
+        blooddeck.config.Invalid { reason } => reason
+    }
+}
+
+test "opening then saving changes nothing" {
+    let c = blooddeck.config.parse(TEXT)?
+    let once = Editor.open(c, 0, 5).apply(TEXT)?
+    let back = blooddeck.config.parse(once)?
+    assert back.profiles[0].keys.len() == 2
+    let e = Editor.open(back, 0, 5)
+    assert e.label.value == "E"
+    assert e.value.value == "x \"y z\""
+    assert back.plugins[0].name == "p"
+    assert e.apply(once)? == once
+}
+
+test "a new key is added and a blank one removed" {
+    let c = blooddeck.config.parse(TEXT)?
+    let e = Editor.open(c, 1, 14)
+    e.label.value = "New"
+    let added = e.apply(TEXT)?
+    assert blooddeck.config.parse(added)?.profiles[1].keys[0].label == "New"
+    e.label.value = "  "
+    assert blooddeck.config.parse(e.apply(added)?)?.profiles[1].keys.is_empty()
+}
+
+test "changing the action drops the old value" {
+    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5)
+    e.pick(3)
+    assert e.value.value == ""
+    assert reason(e) == "fill in: Keys, such as ctrl+shift+t"
+    e.value.value = "ctrl+zz"
+    assert reason(e) == "key 5 has an unknown hotkey: ctrl+zz"
+    e.value.value = "ctrl+z"
+    let k = blooddeck.config.parse(e.apply(TEXT)?)?.profiles[0].keys[1].clone()
+    assert k.hotkey == "ctrl+z" && k.run.is_empty()
+}
+
+test "mistakes are explained and nothing is produced" {
+    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5)
+    e.value.value = "a 'b"
+    assert reason(e) == "the command has an unclosed quote"
+    e.pick(2)
+    e.value.value = "zzz"
+    assert reason(e) == "key 5 names a missing profile: zzz"
+    e.profile = "gone"
+    e.value.value = "a"
+    assert reason(e) == "the profile gone no longer exists"
+}

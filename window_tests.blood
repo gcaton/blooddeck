@@ -2,11 +2,11 @@ namespace blooddeck.window
 
 test "lays keys out left to right, top to bottom" {
     let s = blooddeck.state.State.new(blooddeck.config.parse(blooddeck.config.EXAMPLE)?)
-    let scene = ui.Scene.open<Msg>(64, 536.0, 372.0)
+    let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
     scene.prefer(.Instant)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let root = ui.key("root")
+    let root = ui.key("root").child("body").child("grid")
     let .Some(first) = scene.rect_of(root.child("row0").child("key0")) else { assert false
         return }
     let .Some(fifth) = scene.rect_of(root.child("row0").child("key4")) else { assert false
@@ -16,5 +16,25 @@ test "lays keys out left to right, top to bottom" {
     assert first.w == 88.0 && first.h == 88.0
     assert fifth.x > first.x && fifth.y == first.y
     assert last.x == fifth.x && last.y > fifth.y
-    assert last.x + last.w <= 536.0 && last.y + last.h <= 372.0
+    assert last.x + last.w <= WIDTH && last.y + last.h <= HEIGHT
+}
+
+test "the form fits beside the keys" {
+    let s = blooddeck.state.State.new(blooddeck.config.parse(blooddeck.config.EXAMPLE)?)
+    s.editor = blooddeck.editor.Editor.open(s.config, 0, 0)
+    s.editor.error = "something is wrong"
+    s.editing = true
+    let scene = ui.Scene.open<Msg>(256, WIDTH, HEIGHT)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let body = ui.key("root").child("body")
+    let .Some(last) = scene.rect_of(body.child("grid").child("row0").child("key4")) else { assert false
+        return }
+    let .Some(value) = scene.rect_of(body.child("form").child("value")) else { assert false
+        return }
+    let .Some(error) = scene.rect_of(body.child("form").child("error")) else { assert false
+        return }
+    assert value.x > last.x + last.w && value.x + value.w <= WIDTH
+    assert error.y > value.y && error.y + error.h <= HEIGHT
 }

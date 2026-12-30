@@ -21,6 +21,9 @@ pub struct State {
     /// What each deck key shows; empty means unknown.
     drawn: Vec<str> = []
     status: str = ""
+    /// Whether the window shows the form that edits a key.
+    editing: bool = false
+    editor: blooddeck.editor.Editor = blooddeck.editor.Editor {}
     /// Why the config file on disk is not in use, if it isn't.
     config_error: str = ""
     peers: Vec<blooddeck.plugins.Peer> = []

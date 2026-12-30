@@ -4,10 +4,12 @@ namespace blooddeck.window
 const COLUMNS: u64 = 5
 const ROWS: u64 = 3
 const TILE: f32 = 88.0
-const WIDTH: f32 = 536.0
-const HEIGHT: f32 = 372.0
+/// The width of the key grid, and of the form beside it.
+const GRID: f32 = 488.0
+const FORM: f32 = 300.0
+const WIDTH: f32 = 860.0
+const HEIGHT: f32 = 420.0
 
-@derive(Copy, Eq)
 pub enum Msg {
     /// The deck has an input report waiting.
     DeckReady
@@ -15,8 +17,16 @@ pub enum Msg {
     PluginConnect
     /// A connected plugin sent something, or hung up.
     PluginReady { fd: i32 }
-    /// A key was clicked in the window.
-    Click { key: u64 }
+    /// A key was clicked in the window, to edit it.
+    Select { key: u64 }
+    /// The next (1) or previous (-1) profile was asked for.
+    Turn { by: i64 }
+    Edit { field: blooddeck.editor.Field, change: ui.FieldChange }
+    Kind { index: u64 }
+    Save
+    /// Do what the edited key does, as last saved.
+    Try
+    CloseForm
     /// The desktop sent something to the tray icon.
     TrayReady
     /// Time to look for a missing deck and for config changes.
@@ -31,27 +41,74 @@ pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     let text = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 15.0 }, text_align: .Some(.Center) })
     let small_text = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 13.0 }, text_align: .Some(.Center) })
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        v.text("status", s.headline(), ui.StyleId.none())
-        for row in 0..ROWS {
-            v.row("row$row", ui.Box { gap: 12.0 }) { mut v =>
-                for col in 0..COLUMNS {
-                    let key = row * COLUMNS + col
-                    let face = blooddeck.render.face(s.look(key))
-                    let tile = v.style(ui.Style { radius: 12.0, pad: ui.Insets.all(4.0), clip_children: true, bg: .Some(face) })
-                    v.col("key$key", ui.Box { w: .Fixed(TILE), h: .Fixed(TILE), align: .Center, justify: .Center, style: tile }) { mut v =>
-                        v.on_click(.Click { key })
-                        let label = s.labels[key].clone()
-                        let picture: Option<ui.ImageId> = if s.icon_on(key) is .Some(i) { s.icons[i].uploaded } else { .None }
-                        if picture is .Some(id) && id.raw != 0 {
-                            let side: f32 = if label.is_empty() { 72.0 } else { 52.0 }
-                            v.image("icon", ui.Size.new(side, side), id)
-                            if !label.is_empty() { v.text("label", label, small_text) }
-                        } else if !label.is_empty() { v.text("label", label, text) }
+        v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if s.config.profiles.len() > 1 {
+                ui.kit.button(mut v, "previous", "<", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Turn { by: -1 })
+                ui.kit.button(mut v, "next", ">", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Turn { by: 1 })
+            }
+            v.text("status", s.headline(), ui.StyleId.none())
+        }
+        v.row("body", ui.Box { gap: 24.0 }) { mut v =>
+            v.col("grid", ui.Box { w: .Fixed(GRID), gap: 12.0 }) { mut v =>
+                for row in 0..ROWS {
+                    v.row("row$row", ui.Box { gap: 12.0 }) { mut v =>
+                        for col in 0..COLUMNS {
+                            draw_key(s, mut v, row * COLUMNS + col, text, small_text)
+                        }
                     }
                 }
             }
+            v.col("form", ui.Box { w: .Fixed(FORM), gap: 6.0 }) { mut v =>
+                if s.editing { draw_form(s.editor, mut v) } else { v.text("tip", "Click a key to edit it.", ui.StyleId.none()) }
+            }
         }
     }
+}
+
+fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, text: ui.StyleId, small_text: ui.StyleId) {
+    let chosen = s.editing && s.editor.key == key && s.editor.profile == s.config.profiles[s.profile].name
+    let tile = v.style(ui.Style {
+        radius: 12.0, pad: ui.Insets.all(4.0), clip_children: true
+        bg: .Some(blooddeck.render.face(s.look(key)))
+        border_w: if chosen { 2.0 } else { 0.0 }
+        border: if chosen { .Some(blooddeck.render.ink()) } else { .None }
+    })
+    v.col("key$key", ui.Box { w: .Fixed(TILE), h: .Fixed(TILE), align: .Center, justify: .Center, style: tile }) { mut v =>
+        v.on_click(.Select { key })
+        let label = s.labels[key].clone()
+        let picture: Option<ui.ImageId> = if s.icon_on(key) is .Some(i) { s.icons[i].uploaded } else { .None }
+        if picture is .Some(id) && id.raw != 0 {
+            let side: f32 = if label.is_empty() { 72.0 } else { 52.0 }
+            v.image("icon", ui.Size.new(side, side), id)
+            if !label.is_empty() { v.text("label", label, small_text) }
+        } else if !label.is_empty() { v.text("label", label, text) }
+    }
+}
+
+fn draw_form(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
+    v.text("title", "Key ${e.key} on ${e.profile}", ui.StyleId.none())
+    draw_field(mut v, "label", "Label", e.label, .Label)
+    draw_field(mut v, "icon", "Icon: app name or picture file", e.icon, .Icon)
+    v.text("action", "Action", ui.StyleId.none())
+    ui.kit.segments(mut v, "kind", blooddeck.editor.KINDS, e.kind, FORM, .Dark, |i| .Kind { index: i })
+    if e.kind != 0 { draw_field(mut v, "value", e.hint(), e.value, .Value) }
+    v.row("buttons", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Save)
+        ui.kit.button(mut v, "try", "Try", ui.kit.ButtonStyle {}, .Dark, .Try)
+        ui.kit.button(mut v, "close", "Close", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .CloseForm)
+    }
+    if !e.error.is_empty() {
+        let red = v.style(ui.Style { color: .Some(ui.Color.srgb(255, 110, 110, 1.0)) })
+        v.text("error", e.error, red)
+    }
+}
+
+fn draw_field(mut v: ui.View<Msg>, key: str, caption: str, f: ui.TextField, field: blooddeck.editor.Field) {
+    v.text("$key-caption", caption, ui.StyleId.none())
+    // The empty label keeps the caption from also showing inside an empty field.
+    ui.kit.field(mut v, key, "", f, .Dark, |move change| .Edit { field, change: move change })
+    v.on_key(.Enter, ui.Mods {}, .Save)
+    v.on_key(.Escape, ui.Mods {}, .CloseForm)
 }
 
 /// Sends one message to a plugin. Never waits: a plugin that stops reading loses its connection.
@@ -214,8 +271,8 @@ fn upload_icons(mut s: blooddeck.state.State, mut w: ui.Window) needs { ui.Windo
 /// Switches to edited config text. Text with mistakes leaves the running config alone.
 fn use_config(mut s: blooddeck.state.State, text: str, config_dir: str, socket: str) needs { std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     let config = try { blooddeck.config.parse(text)? } catch {
-        std.json.Bad { at, .. } => {
-            s.config_error = "config.json: bad JSON at byte $at"
+        std.json.Bad { at, field, expected, found } => {
+            s.config_error = "config.json: ${blooddeck.config.explain(std.json.Bad { at, field, expected, found })}"
             return
         }
         blooddeck.config.Invalid { reason } => {
@@ -238,6 +295,32 @@ fn use_config(mut s: blooddeck.state.State, text: str, config_dir: str, socket: 
     start_plugins(mut s, start, socket)
     ready_keyboard(mut s)
     announce(mut s)
+}
+
+/// Writes the form to the config file and starts using it. On any mistake the file stays as it was
+/// and the form says why. Returns the text now in the file.
+fn save_form(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    s.editor.error = ""
+    // Never write over an edit made elsewhere that isn't in use yet.
+    if !s.config_error.is_empty() {
+        s.editor.error = "fix config.json first"
+        return .None
+    }
+    try {
+        if std.sys.Fs.read_text(config_path)? != text { fail blooddeck.config.Invalid { reason: "config.json just changed, try again" } }
+        let next = s.editor.apply(text)?
+        blooddeck.config.write(config_path, next)?
+        .Some(next)
+    } catch {
+        blooddeck.config.Invalid { reason } => { s.editor.error = reason
+            .None }
+        std.json.Bad { at, field, expected, found } => { s.editor.error = blooddeck.config.explain(std.json.Bad { at, field, expected, found })
+            .None }
+        std.sys.IoError { kind, .. } => { s.editor.error = "can't save config.json: $kind"
+            .None }
+        std.Malformed { .. } => { s.editor.error = "config.json is not valid text"
+            .None }
+    }
 }
 
 /// Reads one deck report and acts on the keys it changed.
@@ -432,10 +515,36 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
                     .TrayReady => {
                         if tray_input(mut s) { cmds.quit() }
                     }
-                    .Click { key } => {
-                        press(mut s, key)
-                        release(mut s, key)
+                    .Select { key } => {
+                        s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key)
+                        s.editing = true
+                        cmds.focus(ui.key("root").child("body").child("form").child("label"))
                     }
+                    .Turn { by } => {
+                        let count = s.config.profiles.len().to_i64()
+                        s.show_profile(((s.profile.to_i64() + by + count) % count).to_u64())
+                        announce(mut s)
+                    }
+                    .Edit { field, change } => {
+                        s.editor.change(field, change)
+                    }
+                    .Kind { index } => {
+                        s.editor.pick(index)
+                    }
+                    .Save => {
+                        if save_form(mut s, config_text, config_path) is .Some(next) {
+                            config_text = next
+                            use_config(mut s, config_text, config_dir, socket)
+                        }
+                    }
+                    .Try => {
+                        let key = s.editor.key
+                        if s.editor.profile == s.config.profiles[s.profile].name {
+                            press(mut s, key)
+                            release(mut s, key)
+                        } else { s.editor.error = "switch to profile ${s.editor.profile} first" }
+                    }
+                    .CloseForm => { s.editing = false }
                     .PluginReady { fd } => plugin_input(mut s, fd)
                     .PluginConnect => {
                         let got = try std.sys.Net.accept_nonblocking(listener)
@@ -464,7 +573,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proc
         try { run(std.os.args().contains("--hidden"))? } catch {
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("io error: $path: $kind")
                 1 }
-            std.json.Bad { at, .. } => { std.sys.Stdio.eprintln("config.json: bad JSON at byte $at")
+            std.json.Bad { at, field, expected, found } => { std.sys.Stdio.eprintln("config.json: ${blooddeck.config.explain(std.json.Bad { at, field, expected, found })}")
                 1 }
             blooddeck.config.Invalid { reason } => { std.sys.Stdio.eprintln("config.json: $reason")
                 1 }

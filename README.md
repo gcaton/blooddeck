@@ -29,6 +29,11 @@ why. Keys are numbered 0 to 14, left to right, top to bottom. Each key can have 
 `icon` is a picture file (PNG, JPEG, WebP or SVG; `~/` works, other paths are relative to the config
 folder) or the name of an installed app's icon, such as `"firefox"`.
 
+Or edit keys in the window: click one, fill in the form, press Enter or Save. Saving rewrites
+`config.json` in a standard layout. Commands take quotes, but `~`, `$VAR` and pipes need
+`sh -c '...'`. Profiles and plugins can only be added in the file. Unknown fields in the file are
+refused, so a misspelt one is never dropped.
+
 Hotkeys need write access to `/dev/uinput`. They send key positions, so letters follow a US layout.
 
 Closing the window hides it in the tray when the desktop has one; otherwise it quits.
@@ -71,6 +76,7 @@ Plugins can set labels, not icons.
 | `protocol.blood`, `hid.blood` | MK.2 wire format; Linux hidraw access |
 | `config.blood`, `state.blood` | Config file; app state, no input or output |
 | `window.blood` | The app: window, key actions, plugin host |
+| `editor.blood`, `command.blood` | The form that edits a key; splitting command lines |
 | `render.blood`, `art.blood` | Key pictures; the drop picture and JPEG |
 | `icons.blood` | Finding, loading and fitting icons |
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |

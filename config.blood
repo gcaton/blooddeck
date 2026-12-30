@@ -2,12 +2,14 @@
 namespace blooddeck.config
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields: true)
 pub struct Config {
     profiles: Vec<Profile>
     @std.Json(default: true) plugins: Vec<PluginSpec>
 }
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields: true)
 pub struct Profile {
     name: str
     keys: Vec<Key>
@@ -15,18 +17,20 @@ pub struct Profile {
 
 /// One key as written in the file. At most one of `run`, `profile`, `hotkey` and `plugin` is set.
 @derive(std.Json)
+@std.Json(deny_unknown_fields: true)
 pub struct Key {
     key: u64
-    @std.Json(default: true) label: str
+    @std.Json(default: true, omit_empty: true) label: str
     /// A picture file, or the name of an installed app's icon.
-    @std.Json(default: true) icon: str
-    @std.Json(default: true) run: Vec<str>
-    @std.Json(default: true) profile: str
-    @std.Json(default: true) hotkey: str
-    @std.Json(default: true) plugin: str
+    @std.Json(default: true, omit_empty: true) icon: str
+    @std.Json(default: true, omit_empty: true) run: Vec<str>
+    @std.Json(default: true, omit_empty: true) profile: str
+    @std.Json(default: true, omit_empty: true) hotkey: str
+    @std.Json(default: true, omit_empty: true) plugin: str
 }
 
 @derive(std.Json, Eq)
+@std.Json(deny_unknown_fields: true)
 pub struct PluginSpec {
     name: str
     run: Vec<str>
@@ -113,6 +117,27 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     .None
 }
 
+/// Replaces the entry for `k.key` on the profile called `profile`, keeping entries in key order. An
+/// entry with nothing in it is removed.
+pub fn Config.put_key(mut c: Config, profile: str, move k: Key) fails { Invalid } {
+    let blank = k.label.is_empty() && k.icon.is_empty() && k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty()
+    let number = k.key
+    for p in mut c.profiles {
+        if p.name != profile { continue }
+        p.keys.retain { old => old.key != number }
+        if !blank { p.keys.push(move k) }
+        p.keys.sort_by() { a, b => a.key.cmp(b.key) }
+        return
+    }
+    fail Invalid { reason: "the profile $profile no longer exists" }
+}
+
+/// What is wrong with JSON that doesn't fit the config.
+pub fn explain(bad: std.json.Bad) -> str {
+    if bad.field is .Some(name) { return "problem with \"$name\" at byte ${bad.at}" }
+    "bad JSON at byte ${bad.at}"
+}
+
 /// The config text, writing the example first when there is none.
 pub fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if !std.sys.Fs.exists(path)? {
@@ -120,6 +145,21 @@ pub fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.
         std.sys.write_text(path, EXAMPLE)?
     }
     std.sys.Fs.read_text(path)?
+}
+
+/// Replaces the config file in one step, keeping its permissions. A link stays a link: the file it
+/// points to is replaced.
+pub fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let real = std.sys.Fs.resolve(path)?
+    let mode = (std.sys.Fs.stat(real)?.mode & 0o777).to_u32()
+    let file = std.sys.AtomicFile.create(real, mode)?
+    file.write_all(std.bytes.of_str(text)) catch {
+        std.sys.IoError { path: at, kind } => {
+            std.sys.AtomicFile.abort(move file)
+            fail std.sys.IoError { path: at, kind }
+        }
+    }
+    std.sys.AtomicFile.commit(move file)?
 }
 
 /// The plugins in `a` that `b` lacks or starts differently.

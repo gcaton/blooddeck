@@ -51,3 +51,14 @@ test "only new or changed plugins differ" {
     assert start.len() == 1
     assert start[0].run.len() == 2
 }
+
+test "a misspelt field is named" {
+    let why = try {
+        let _ = parse(one_key("{\"key\":1,\"lable\":\"x\"}"))?
+        ""
+    } catch {
+        std.json.Bad { at, field, expected, found } => explain(std.json.Bad { at, field, expected, found })
+        Invalid { reason } => reason
+    }
+    assert why.contains("lable")
+}

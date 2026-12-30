@@ -1,0 +1,51 @@
+/// Turns a command line into program and arguments, and back. No shell is involved: quotes and
+/// backslashes only group words.
+namespace blooddeck.command
+
+/// A quote was never closed.
+@derive(Show, Copy)
+pub struct OpenQuote {}
+
+pub fn split(line: str) -> Vec<str> fails { OpenQuote } {
+    let words: Vec<str> = []
+    let word = std.bytes.Bytes.new()
+    let started = false
+    let escaped = false
+    let quote: u8 = 0
+    for b in std.bytes.of_str(line) {
+        if escaped {
+            word.push_byte(b)
+            escaped = false
+        } else if b == '\\' && quote != '\'' {
+            escaped = true
+            started = true
+        } else if quote != 0 {
+            if b == quote { quote = 0 } else { word.push_byte(b) }
+        } else if b == '"' || b == '\'' {
+            quote = b
+            started = true
+        } else if b == ' ' || b == '\t' {
+            if started { words.push(word.to_str() ?? "") }
+            word.clear()
+            started = false
+        } else {
+            word.push_byte(b)
+            started = true
+        }
+    }
+    if quote != 0 || escaped { fail OpenQuote {} }
+    if started { words.push(word.to_str() ?? "") }
+    words
+}
+
+pub fn join(words: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for w in words {
+        let plain = !w.is_empty() && !w.contains(" ") && !w.contains("\t") && !w.contains("\"") && !w.contains("'") && !w.contains("\\")
+        if plain { out.push(w.clone()) } else {
+            let safe = w.replace("\\", "\\\\").replace("\"", "\\\"")
+            out.push("\"$safe\"")
+        }
+    }
+    std.text.join(out, " ")
+}
