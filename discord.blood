@@ -1,0 +1,546 @@
+/// The plugin that mutes and deafens you in Discord, through the socket the Discord app opens for
+/// programs on the same computer. Discord wants to know which registered app is asking.
+namespace blooddeck.discord
+
+const SECOND: u64 = 1000000000
+const MAX_FRAME: u64 = 4194304
+const HELLO: u32 = 0
+const MESSAGE: u32 = 1
+const CLOSE: u32 = 2
+const PING: u32 = 3
+const PONG: u32 = 4
+const RETRY: u64 = 5
+/// Seconds Discord gets to answer when nobody has to click anything.
+const PATIENCE: u64 = 15
+const TOKEN_URL: str = "https://discord.com/api/oauth2/token"
+/// Must be listed among the app's redirects. Nothing is ever opened there.
+pub const REDIRECT: str = "http://localhost"
+/// Where the user makes that app.
+pub const PORTAL: str = "https://discord.com/developers/applications"
+
+/// blooddeck's own app in Discord's developer portal, a "Public Client". Its ID is no secret. While
+/// this is empty, users have to fill in an app of their own.
+pub const BUILT_IN: str = ""
+
+/// An app in Discord's developer portal. A Public Client has no secret here and signs in without.
+@derive(std.Json, Eq)
+pub struct App {
+    id: str
+    secret: str
+}
+
+/// What signing in gave us, and for which app.
+@derive(std.Json)
+struct Token {
+    app: str
+    access: str
+    refresh: str
+}
+
+/// One message from Discord.
+struct Frame {
+    op: u32
+    body: str
+}
+
+@derive(Copy, Eq, Show)
+enum Step {
+    /// The user hasn't filled in an app yet.
+    NoApp
+    /// Discord doesn't know the app.
+    BadApp
+    /// Discord isn't running.
+    Off
+    /// Discord is about to answer.
+    Waiting
+    /// Someone has to press the key to sign in.
+    SignedOut
+    /// Discord is asking the user for permission.
+    Asking
+    Ready
+}
+
+/// What the plugin has to do after a message.
+@derive(Eq, Show)
+enum Todo {
+    Send { body: str }
+    /// Trade the code for a token.
+    Trade { code: str }
+    /// Get a new token with the old one's refresh token.
+    Renew
+    /// The token is worthless.
+    Forget
+}
+
+/// The conversation with Discord, with no input or output of its own.
+struct Talk {
+    step: Step = .NoApp
+    app: App = App { id: "", secret: "" }
+    token: Option<Token> = .None
+    /// Whether the token was already renewed for this connection.
+    renewed: bool = false
+    /// Proves that whoever trades the code is who asked for it, which stands in for a secret.
+    verifier: str = ""
+    mute: bool = false
+    deaf: bool = false
+    /// The last problem, for the log.
+    problem: str = ""
+    pending: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+fn frame(op: u32, body: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(op)
+    out.push_u32_le(body.len().to_u32())
+    out.push_str(body)
+    out
+}
+
+fn number_at(bytes: [u8], at: u64) -> u64 {
+    bytes[at].to_u64() + bytes[at + 1].to_u64() * 256 + bytes[at + 2].to_u64() * 65536 + bytes[at + 3].to_u64() * 16777216
+}
+
+/// Adds received bytes and returns the complete frames.
+fn Talk.receive(mut t: Talk, bytes: [u8]) -> Vec<Frame> fails { std.Malformed } {
+    t.pending.push_bytes(bytes)
+    let out: Vec<Frame> = []
+    let at: u64 = 0
+    while t.pending.len() - at >= 8 {
+        let size = number_at(t.pending.view_of(), at + 4)
+        if size > MAX_FRAME { fail std.Malformed { at: 0 } }
+        if t.pending.len() - at - 8 < size { break }
+        let body = std.text.from_utf8_slice(t.pending.view_of()[at + 8..at + 8 + size])?
+        out.push(Frame { op: number_at(t.pending.view_of(), at).to_u32(), body: move body })
+        at += 8 + size
+    }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(t.pending.view_of()[at..t.pending.len()])
+    t.pending = move rest
+    out
+}
+
+fn text(s: str) -> std.json.Value { std.json.Value.Str { value: s.clone() } }
+
+fn hello(app: App) -> str {
+    let o = std.json.object()
+    o.push("v", std.json.Value.from_u64(1))
+    o.push("client_id", text(app.id))
+    o.finish().encode()
+}
+
+/// A command. Replies carry its name, so the nonce, which Discord insists on, needn't differ.
+fn command(name: str, event: str, args: std.json.Value) -> Todo {
+    let o = std.json.object()
+    o.push("cmd", text(name))
+    if !event.is_empty() { o.push("evt", text(event)) }
+    o.push("args", args)
+    o.push("nonce", text("blooddeck"))
+    .Send { body: o.finish().encode() }
+}
+
+/// What Discord is told about a verifier beforehand.
+fn challenge(verifier: str) -> str { std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(verifier)), .UrlNoPad) }
+
+fn Talk.sign_in(mut t: Talk) -> Todo {
+    t.step = .Asking
+    let o = std.json.object()
+    o.push("client_id", text(t.app.id))
+    o.push("scopes", std.json.Value.parse("[\"rpc\",\"rpc.voice.read\",\"rpc.voice.write\"]") ?? .Null)
+    if t.app.secret.is_empty() {
+        o.push("code_challenge", text(challenge(t.verifier)))
+        o.push("code_challenge_method", text("S256"))
+    }
+    command("AUTHORIZE", "", o.finish())
+}
+
+/// Shows Discord the token, or waits for a press if there is none.
+fn Talk.enter(mut t: Talk) -> Vec<Todo> {
+    if t.token is .Some(token) {
+        let o = std.json.object()
+        o.push("access_token", text(token.access))
+        t.step = .Waiting
+        return [command("AUTHENTICATE", "", o.finish())]
+    }
+    t.step = .SignedOut
+    []
+}
+
+fn string_in(v: std.json.Value, name: str) -> str {
+    if v.get_view(name) is .Some(found) { found.as_str() ?? "" } else { "" }
+}
+
+fn number_in(v: std.json.Value, name: str) -> u64 {
+    if v.get_view(name) is .Some(found) { found.as_u64() ?? 0 } else { 0 }
+}
+
+fn flag_in(v: std.json.Value, name: str) -> Option<bool> {
+    if v.get_view(name) is .Some(found) { found.as_bool() } else { .None }
+}
+
+/// Takes in one message and says what to do about it.
+fn Talk.hear(mut t: Talk, body: str) -> Vec<Todo> {
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return [] }
+    let cmd = string_in(v, "cmd")
+    let event = string_in(v, "evt")
+    let none = std.json.object().finish()
+    let data: std.json.Value = if v.get_view("data") is .Some(d) { d.to_owned() } else { none.clone() }
+    if event == "ERROR" {
+        t.problem = "$cmd: ${string_in(data, "message")} (${number_in(data, "code")})"
+        if cmd == "AUTHORIZE" { t.step = .SignedOut }
+        if cmd == "AUTHENTICATE" {
+            if t.renewed { return [.Forget] }
+            t.renewed = true
+            return [.Renew]
+        }
+        return []
+    }
+    if event == "READY" { return t.enter() }
+    if cmd == "AUTHORIZE" {
+        t.step = .Waiting
+        return [.Trade { code: string_in(data, "code") }]
+    }
+    if cmd == "AUTHENTICATE" {
+        // Ready once the settings arrive.
+        return [command("SUBSCRIBE", "VOICE_SETTINGS_UPDATE", none), command("GET_VOICE_SETTINGS", "", none)]
+    }
+    if cmd == "GET_VOICE_SETTINGS" || cmd == "SET_VOICE_SETTINGS" || event == "VOICE_SETTINGS_UPDATE" {
+        if flag_in(data, "mute") is .Some(mute) && flag_in(data, "deaf") is .Some(deaf) {
+            t.mute = mute
+            t.deaf = deaf
+            t.step = .Ready
+        } else if cmd == "DISPATCH" {
+            // Discord's documentation doesn't promise that the event says.
+            return [command("GET_VOICE_SETTINGS", "", none)]
+        }
+    }
+    []
+}
+
+/// Notes why Discord closed the connection.
+fn Talk.closed(mut t: Talk, body: str) {
+    let v: std.json.Value = std.json.Value.parse(body) ?? .Null
+    let code = number_in(v, "code")
+    t.problem = "Discord closed the connection: ${string_in(v, "message")} ($code)"
+    t.step = if code == 4000 { .BadApp } else { .Off }
+}
+
+/// What a press does. Like in Discord, the mute key also ends being deafened.
+fn Talk.press(mut t: Talk, deafen: bool) -> Option<Todo> {
+    if t.step == .SignedOut { return .Some(t.sign_in()) }
+    if t.step != .Ready { return .None }
+    let o = std.json.object()
+    if deafen { o.push("deaf", .Bool { value: !t.deaf }) } else {
+        o.push("mute", .Bool { value: !(t.mute || t.deaf) })
+        if t.deaf { o.push("deaf", .Bool { value: false }) }
+    }
+    .Some(command("SET_VOICE_SETTINGS", "", o.finish()))
+}
+
+fn Talk.label(t: Talk, deafen: bool) -> str {
+    match t.step {
+        .NoApp => "Set up"
+        .BadApp => "Bad app ID"
+        .Off => "No Discord"
+        .Waiting => "..."
+        .SignedOut => "Sign in"
+        .Asking => "Approve"
+        .Ready => if deafen { if t.deaf { "Deafened" } else { "Sound on" } } else if t.mute || t.deaf { "Muted" } else { "Mic on" }
+    }
+}
+
+fn Talk.icon(t: Talk, deafen: bool) -> str {
+    let shape = if deafen { if t.deaf { "headphones-off" } else { "headphones" } } else if t.mute || t.deaf { "mic-off" } else { "discord" }
+    "${blooddeck.glyphs.PREFIX}$shape"
+}
+
+fn form(fields: Vec<(str, str)>) -> str {
+    let out = ""
+    for f in fields {
+        if !out.is_empty() { out.push("&") }
+        out.push("${f.0}=")
+        std.enc.push_percent(mut out, f.1, .Form)
+    }
+    out
+}
+
+fn Talk.trade_form(t: Talk, code: str) -> str {
+    let proof = if t.app.secret.is_empty() { ("code_verifier", t.verifier.clone()) } else { ("client_secret", t.app.secret.clone()) }
+    form([("client_id", t.app.id.clone()), move proof, ("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", REDIRECT)])
+}
+
+fn Talk.renew_form(t: Talk) -> str {
+    let refresh = if t.token is .Some(token) { token.refresh.clone() } else { "" }
+    let fields: Vec<(str, str)> = [("client_id", t.app.id.clone()), ("grant_type", "refresh_token"), ("refresh_token", move refresh)]
+    if !t.app.secret.is_empty() { fields.push(("client_secret", t.app.secret.clone())) }
+    form(fields)
+}
+
+/// The answer to asking for a token.
+@derive(Eq, Show)
+enum Answer {
+    Token { access: str, refresh: str }
+    /// Discord said no, and would again.
+    Refused { why: str }
+    /// No usable answer, which may pass.
+    Nothing
+}
+
+fn read_answer(printed: str) -> Answer {
+    let v = std.json.Value.parse(printed) catch { std.json.Bad { .. } => return .Nothing }
+    let access = string_in(v, "access_token")
+    let refresh = string_in(v, "refresh_token")
+    if !access.is_empty() && !refresh.is_empty() { return .Token { access: move access, refresh: move refresh } }
+    let why = string_in(v, "error")
+    if why.starts_with("invalid_") || why == "unauthorized_client" { return .Refused { why: move why } }
+    .Nothing
+}
+
+/// Asks Discord for a token. curl does the encrypted connection, and gets the secrets through a
+/// pipe, since other users can see a program's arguments.
+fn ask(body: str) -> Answer needs { std.sys.Process } {
+    let c = std.sys.command("curl")
+    c.args = ["-q", "-sS", "--proto", "=https", "--max-time", "15", "--data-binary", "@-", TOKEN_URL]
+    c.timeout_ns = 20 * SECOND
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    try {
+        let child = std.sys.spawn_io(c, options)?
+        child.write_all(std.bytes.of_str(body)) catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.IoChild.abort(move child)
+                fail std.sys.IoError { path, kind }
+            }
+        }
+        child.close_stdin()
+        read_answer(std.sys.IoChild.close(move child)?.stdout)
+    } catch {
+        std.sys.IoError { .. } => .Nothing
+    }
+}
+
+fn place(name: str) -> str needs { std.sys.Env } {
+    std.path.join(std.sys.config_dir() ?? ".", "blooddeck/$name")
+}
+
+/// Writes a file that only the user can read.
+fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    file.write_all(std.bytes.of_str(text)) catch {
+        std.sys.IoError { path: at, kind } => {
+            std.sys.AtomicFile.abort(move file)
+            fail std.sys.IoError { path: at, kind }
+        }
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+/// The app the user filled in, if any.
+pub fn saved_app() -> Option<App> needs { std.sys.Env, std.sys.Fs } {
+    try { .Some(std.json.decode<App>(std.sys.Fs.read_text(place("discord.json"))?)?) } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+        std.json.Bad { .. } => .None
+    }
+}
+
+/// Keeps the user's app, apart from the config, which people share.
+pub fn save_app(app: App) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    write_private(place("discord.json"), std.json.encode(app))?
+}
+
+fn saved_token(app: App) -> Option<Token> needs { std.sys.Env, std.sys.Fs } {
+    let token = try { std.json.decode<Token>(std.sys.Fs.read_text(place("discord-token.json"))?)? } catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+        std.json.Bad { .. } => return .None
+    }
+    if token.app == app.id { .Some(move token) } else { .None }
+}
+
+/// Where Discord may listen: directly, or passed on by its Flatpak.
+fn sockets(run: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..10 {
+        out.push("$run/discord-ipc-$i")
+    }
+    out.push("$run/app/com.discordapp.Discord/discord-ipc-0")
+    out
+}
+
+struct Shown {
+    key: u64
+    deafen: bool
+    label: str = ""
+    icon: str = ""
+}
+
+struct Plugin {
+    talk: Talk = Talk {}
+    /// The connection to Discord, or -1.
+    fd: i32 = -1
+    /// When to give up on an answer, or to try again.
+    due: u64 = 0
+    logged: str = ""
+}
+
+fn Plugin.drop_link(mut p: Plugin, wait: u64) needs { std.sys.Net, std.sys.Clock } {
+    if p.fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(p.fd)) }
+    p.fd = -1
+    p.talk.pending = std.bytes.Bytes.new()
+    if p.talk.step != .BadApp && p.talk.step != .NoApp { p.talk.step = .Off }
+    p.talk.mute = false
+    p.talk.deaf = false
+    p.due = std.sys.Clock.now() + wait * SECOND
+}
+
+fn Plugin.send(mut p: Plugin, op: u32, body: str) needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
+    // One write: Discord wants a frame in one piece.
+    let bytes = frame(op, body)
+    let sent = std.os.Libc.write(p.fd, bytes.view_of()) catch { std.os.Errno { .. } => -1 }
+    if sent != bytes.len().to_i64() { p.drop_link(RETRY) }
+}
+
+fn Plugin.connect(mut p: Plugin) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    p.due = std.sys.Clock.now() + RETRY * SECOND
+    for path in sockets(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp") {
+        let got = try std.sys.Unix.connect(path)
+        if move got is .Ok(fd) {
+            p.fd = std.os.into_raw(move fd)
+            p.talk.token = saved_token(p.talk.app)
+            p.talk.renewed = false
+            p.talk.step = .Waiting
+            p.due = std.sys.Clock.now() + PATIENCE * SECOND
+            p.send(HELLO, hello(p.talk.app))
+            return
+        }
+    }
+    p.talk.step = .Off
+}
+
+/// Follows what the user filled in, and keeps the connection going.
+fn Plugin.tend(mut p: Plugin) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let app = saved_app() ?? App { id: BUILT_IN, secret: "" }
+    if app != p.talk.app {
+        p.talk.app = move app
+        p.talk.step = if p.talk.app.id.is_empty() { .NoApp } else { .Off }
+        p.drop_link(0)
+    }
+    if p.talk.step == .NoApp || p.talk.step == .BadApp || std.sys.Clock.now() < p.due { return }
+    if p.fd < 0 { p.connect() } else if p.talk.step == .Waiting { p.drop_link(RETRY) }
+}
+
+fn Plugin.act(mut p: Plugin, todo: Todo) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    if p.fd < 0 { return }
+    p.due = std.sys.Clock.now() + PATIENCE * SECOND
+    match todo {
+        .Send { body } => p.send(MESSAGE, body)
+        .Trade { code } => p.take(ask(p.talk.trade_form(code)))
+        .Renew => {
+            p.take(ask(p.talk.renew_form()))
+        }
+        .Forget => p.forget()
+    }
+}
+
+fn Plugin.forget(mut p: Plugin) needs { std.sys.Env, std.sys.Fs } {
+    p.talk.token = .None
+    p.talk.step = .SignedOut
+    std.sys.Fs.remove(place("discord-token.json")) catch {
+        std.sys.IoError { path, kind } => { if kind != .NotFound { p.talk.problem = "can't remove $path: $kind" } }
+    }
+}
+
+/// Goes on with the answer to a request for a token.
+fn Plugin.take(mut p: Plugin, answer: Answer) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    match answer {
+        .Token { access, refresh } => {
+            let token = Token { app: p.talk.app.id.clone(), access: access.clone(), refresh: refresh.clone() }
+            write_private(place("discord-token.json"), std.json.encode(token)) catch {
+                std.sys.IoError { path, kind } => { p.talk.problem = "can't keep the sign-in: $path: $kind" }
+            }
+            p.talk.token = .Some(move token)
+            p.talk.renewed = true
+            for next in p.talk.enter() {
+                p.act(next)
+            }
+        }
+        .Refused { why } => {
+            p.talk.problem = "Discord refused the sign-in: $why"
+            p.forget()
+        }
+        .Nothing => {
+            p.talk.problem = "could not reach discord.com to sign in"
+            // Without a token the key offers to sign in again; with one, trying later may do.
+            if p.talk.token.is_none() { p.talk.step = .SignedOut } else { p.drop_link(60) }
+        }
+    }
+}
+
+/// Reads what Discord sent.
+fn Plugin.listen(mut p: Plugin) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    let buf: Vec<u8> = Vec.filled(16384, 0u8)
+    let n = std.os.Libc.read(p.fd, mut buf) catch { std.os.Errno { .. } => 0 }
+    if n <= 0 { return p.drop_link(RETRY) }
+    let frames = p.talk.receive(buf.view_of()[0..n.to_u64()]) catch { std.Malformed { .. } => return p.drop_link(RETRY) }
+    for f in frames {
+        if p.fd < 0 { return }
+        if f.op == PING { p.send(PONG, f.body) }
+        if f.op == CLOSE {
+            p.talk.closed(f.body)
+            return p.drop_link(RETRY)
+        }
+        if f.op == MESSAGE {
+            for todo in p.talk.hear(f.body) {
+                p.act(todo)
+            }
+        }
+    }
+}
+
+/// Runs until the app closes the connection.
+pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Process.ignore_sigpipe()
+    let deck = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
+    defer std.sys.Net.close_quiet(move deck)
+    std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.hello("discord")))?
+    let p = Plugin {}
+    let keys: Vec<Shown> = []
+    let peer = blooddeck.plugins.Peer { fd: 0 }
+    loop {
+        p.tend()
+        for k in mut keys {
+            let icon = p.talk.icon(k.deafen)
+            if icon != k.icon {
+                std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.set_icon(k.key, icon)))?
+                k.icon = move icon
+            }
+            let label = p.talk.label(k.deafen)
+            if label == k.label { continue }
+            std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, label)))?
+            k.label = move label
+        }
+        if p.talk.problem != p.logged {
+            p.logged = p.talk.problem.clone()
+            std.sys.Stdio.eprintln("discord: ${p.logged}")
+        }
+        // A negative descriptor is skipped.
+        let batch = std.os.poll_batch(deck.borrow().raw_fd(), std.os.POLLIN)
+        batch.items[1] = std.os.PollFd { fd: p.fd, events: std.os.POLLIN, revents: 0 }
+        if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(2), 1000)? == 0 { continue }
+        if batch.items[1].revents != 0 { p.listen() }
+        if batch.items[0].revents == 0 { continue }
+        let chunk = std.bytes.Bytes.new()
+        if std.sys.Net.recv(deck, mut chunk)? == 0 { return }
+        for m in peer.receive(chunk.view_of()) {
+            if m.event == "appear" {
+                keys = [Shown { key: k.key, deafen: string_in(k.settings, "action") == "deafen" } for k in m.keys]
+            }
+            if m.event == "key_down" {
+                for k in keys {
+                    if k.key != m.key { continue }
+                    if p.talk.step == .SignedOut { p.talk.verifier = std.enc.hex_str(std.sys.Random.bytes(32)?) }
+                    if p.talk.press(k.deafen) is .Some(todo) { p.act(todo) }
+                }
+            }
+        }
+    }
+}

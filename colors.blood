@@ -1,0 +1,39 @@
+/// Background colours of keys, written as `#rrggbb`.
+namespace blooddeck.colors
+
+/// The colours offered in the window. The empty one is the usual grey.
+pub const PALETTE: [str; 8] = ["", "#7a2230", "#8a4b16", "#6b6414", "#1f6b3a", "#14606b", "#234a9c", "#5b2f91"]
+
+@derive(Copy, Eq, Show)
+pub struct Rgb {
+    r: u8
+    g: u8
+    b: u8
+}
+
+pub fn parse(text: str) -> Option<Rgb> {
+    if text.len() != 7 || !text.starts_with("#") { return .None }
+    let digits: Vec<u8> = []
+    for i in 1..7u64 {
+        let .Some(d) = std.enc.hex_nibble(text.byte(i)) else { return .None }
+        digits.push(d)
+    }
+    .Some(Rgb { r: digits[0] * 16 + digits[1], g: digits[2] * 16 + digits[3], b: digits[4] * 16 + digits[5] })
+}
+
+/// Whether white text would be hard to read on it.
+pub fn Rgb.is_light(c: Rgb) -> bool {
+    (c.r.to_u32() * 299 + c.g.to_u32() * 587 + c.b.to_u32() * 114) / 1000 > 150
+}
+
+/// The colour while the key is held: nearer to white, or to black if it is light already.
+pub fn Rgb.held(c: Rgb) -> Rgb {
+    let to: u32 = if c.is_light() { 0 } else { 255 }
+    Rgb { r: mix(c.r, to), g: mix(c.g, to), b: mix(c.b, to) }
+}
+
+fn mix(from: u8, to: u32) -> u8 { ((from.to_u32() * 7 + to * 3) / 10).to_u8() }
+
+pub fn is_light(text: str) -> bool {
+    if parse(text) is .Some(c) { c.is_light() } else { false }
+}

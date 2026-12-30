@@ -10,6 +10,9 @@ pub struct Entry {
     option: str = ""
     caption: str = ""
     start: u64 = 0
+    /// What the key can be set to do, saved as the setting `action` in lower case. Empty if it does
+    /// one thing.
+    choices: Vec<str> = []
 }
 
 pub fn all() -> Vec<Entry> {
@@ -26,6 +29,7 @@ pub fn all() -> Vec<Entry> {
         Entry { name: "previous-track", title: "Previous track", about: "Goes back to the last song or video." }
         Entry { name: "cpu", title: "Processor", about: "Shows how busy the processor is." }
         Entry { name: "memory", title: "Memory", about: "Shows how much memory is in use." }
+        Entry { name: "discord", title: "Discord", about: "Mutes your microphone or deafens you in Discord.", choices: ["Mute", "Deafen"] }
     ]
 }
 
@@ -37,7 +41,7 @@ pub fn find(name: str) -> Option<Entry> {
 }
 
 fn Entry.clone_entry(e: Entry) -> Entry {
-    Entry { name: e.name.clone(), title: e.title.clone(), about: e.about.clone(), option: e.option.clone(), caption: e.caption.clone(), start: e.start }
+    Entry { name: e.name.clone(), title: e.title.clone(), about: e.about.clone(), option: e.option.clone(), caption: e.caption.clone(), start: e.start, choices: e.choices.clone() }
 }
 
 /// The bundled plugin that `name` means in this config, which can name a program of its own instead.

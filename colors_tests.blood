@@ -1,0 +1,20 @@
+namespace blooddeck.colors
+
+test "colours are read" {
+    assert parse("#0aFf10") == .Some(Rgb { r: 10, g: 255, b: 16 })
+    for bad in ["", "red", "#12345", "#1234567", "#12345g", "0123456"] {
+        assert parse(bad).is_none()
+    }
+}
+
+test "the palette is valid and dark enough for white text" {
+    for c in PALETTE {
+        assert c.is_empty() || (parse(c).is_some() && !is_light(c))
+    }
+    assert is_light("#ffffff") && is_light("#ffd54a") && !is_light("")
+}
+
+test "a held key changes shade" {
+    assert Rgb { r: 0, g: 100, b: 200 }.held() == Rgb { r: 76, g: 146, b: 216 }
+    assert Rgb { r: 250, g: 250, b: 250 }.held() == Rgb { r: 175, g: 175, b: 175 }
+}

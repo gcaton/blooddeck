@@ -23,6 +23,8 @@ pub struct Key {
     @std.Json(default: true, omit_empty: true) label: str
     /// A picture file, or the name of an installed app's icon.
     @std.Json(default: true, omit_empty: true) icon: str
+    /// The background, as `#rrggbb`.
+    @std.Json(default: true, omit_empty: true) color: str
     @std.Json(default: true, omit_empty: true) run: Vec<str>
     @std.Json(default: true, omit_empty: true) profile: str
     @std.Json(default: true, omit_empty: true) hotkey: str
@@ -114,6 +116,7 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
         if k.plugin.is_empty() { fail Invalid { reason: "$place has settings but no plugin" } }
         if !v.is_object() { fail Invalid { reason: "$place: settings must look like {\"name\": value}" } }
     }
+    if !k.color.is_empty() && blooddeck.colors.parse(k.color).is_none() { fail Invalid { reason: "$place: a colour looks like #336699" } }
     if count > 1 { fail Invalid { reason: "$place has more than one action" } }
     if !k.run.is_empty() { return .Run { command: k.run.clone() } }
     if !k.hotkey.is_empty() {
@@ -135,10 +138,33 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     .None
 }
 
+fn Key.is_blank(k: Key) -> bool {
+    k.label.is_empty() && k.icon.is_empty() && k.color.is_empty() && k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty()
+}
+
+/// How a key looks apart from its label.
+pub struct KeyLook {
+    icon: str
+    color: str
+}
+
+/// Changes only the look of one key, which may have no entry yet.
+pub fn Config.put_look(mut c: Config, profile: str, key: u64, look: KeyLook) fails { Invalid } {
+    let place = c.find_profile(profile)?
+    for k in mut c.profiles[place].keys {
+        if k.key != key { continue }
+        k.icon = look.icon.clone()
+        k.color = look.color.clone()
+        if k.is_blank() { c.profiles[place].keys.retain { old => old.key != key } }
+        return
+    }
+    c.put_key(profile, Key { key, label: "", icon: look.icon.clone(), color: look.color.clone(), run: [], profile: "", hotkey: "", plugin: "", settings: .None })?
+}
+
 /// Replaces the entry for `k.key` on the profile called `profile`, keeping entries in key order. An
 /// entry with nothing in it is removed.
 pub fn Config.put_key(mut c: Config, profile: str, move k: Key) fails { Invalid } {
-    let blank = k.label.is_empty() && k.icon.is_empty() && k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty()
+    let blank = k.is_blank()
     let number = k.key
     for p in mut c.profiles {
         if p.name != profile { continue }

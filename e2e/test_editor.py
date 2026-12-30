@@ -4,9 +4,9 @@ import time
 
 from harness import Session, Window, until
 
-FIELD = (100, 290)
-SAVE, TRY = (47, 530), (103, 530)
-segment = lambda i: (52 + i * 59, 225)
+FIELD = (100, 354)
+SAVE, TRY = (47, 610), (103, 610)
+segment = lambda i: (52 + i * 59, 289)
 
 with Session() as s:
     one, two = s.folder / "one", s.folder / "two"

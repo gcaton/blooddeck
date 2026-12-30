@@ -115,3 +115,23 @@ test "changing the step keeps the count" {
     let saved = blooddeck.config.parse(e.apply(text)?)?
     assert saved.profiles[0].keys[0].settings is .Some(v) && v.encode() == "{\"count\":7,\"step\":3}"
 }
+
+test "a Discord key keeps what it does, and the app stays out of the config" {
+    let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}]}"
+    let c = blooddeck.config.parse(text)?
+    let e = Editor.open(c, 0, 2)
+    assert !e.wants_app()
+    e.use_plugin(c, "discord")
+    assert e.wants_app() && e.new_app()?.is_none()
+    e.choice = 1
+    e.app_id.value = "123"
+    assert e.new_app()? is .Some(app) && app.secret.is_empty()
+    e.secret.value = " hush "
+    assert e.new_app()? is .Some(app) && app.id == "123" && app.secret == "hush"
+    let saved = e.apply(text)?
+    assert !saved.contains("hush") && !saved.contains("123")
+    let again = Editor.open(blooddeck.config.parse(saved)?, 0, 2)
+    assert again.choice == 1
+    again.show_app("123")
+    assert again.new_app()?.is_none()
+}

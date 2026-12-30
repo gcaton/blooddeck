@@ -11,6 +11,7 @@ struct Shown {
     key: u64
     settings: std.json.Value
     label: str = ""
+    icon: str = ""
 }
 
 struct Plugin {
@@ -24,13 +25,13 @@ struct Plugin {
 }
 
 /// Runs the plugin until the app closes the connection.
-pub fn run(name: str) -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
+pub fn run(name: str) -> u8 needs { std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
     if blooddeck.catalog.find(name).is_none() {
         std.sys.Stdio.eprintln("there is no plugin called $name")
         return 2
     }
     try {
-        serve(name)?
+        if name == "discord" { blooddeck.discord.serve()? } else { serve(name)? }
         0
     } catch {
         std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$name: $path: $kind")
@@ -70,11 +71,22 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
         let same = p.shared_label()
         for i in 0..p.keys.len() {
             let label = if same is .Some(text) { text.clone() } else { p.key_label(p.keys[i], now) }
+            let icon = icon_for(name, label)
+            if icon != p.keys[i].icon {
+                std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(p.keys[i].key, icon)))?
+                p.keys[i].icon = move icon
+            }
             if label == p.keys[i].label { continue }
             std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(p.keys[i].key, label)))?
             p.keys[i].label = move label
         }
     }
+}
+
+/// The icon to go with a label.
+fn icon_for(name: str, label: str) -> str {
+    let shape = if name == "mute" && label == "Muted" { "mute-on" } else if name == "play-pause" && label == "Pause" { "pause" } else { name }
+    "${blooddeck.glyphs.PREFIX}$shape"
 }
 
 fn number(settings: std.json.Value, name: str, otherwise: u64) -> u64 {

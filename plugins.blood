@@ -79,6 +79,12 @@ pub fn set_label(key: u64, label: str) -> Message {
     m
 }
 
+pub fn set_icon(key: u64, icon: str) -> Message {
+    let m = message("set_icon", key)
+    m.icon = icon.clone()
+    m
+}
+
 pub fn set_settings(key: u64, move settings: std.json.Value) -> Message {
     let m = message("set_settings", key)
     m.settings = .Some(move settings)
@@ -87,13 +93,18 @@ pub fn set_settings(key: u64, move settings: std.json.Value) -> Message {
 
 /// The object `settings` with the number `name` set to `n` and everything else kept.
 pub fn with_number(settings: std.json.Value, name: str, n: u64) -> std.json.Value {
+    with_value(settings, name, std.json.Value.from_u64(n))
+}
+
+/// The object `settings` with `name` set to `value` and everything else kept.
+pub fn with_value(settings: std.json.Value, name: str, value: std.json.Value) -> std.json.Value {
     let out = std.json.object()
     if settings is .Object { keys, values } {
         for i in 0..keys.len() {
             if keys[i] != name { out.push(keys[i], values[i]) }
         }
     }
-    out.push(name, std.json.Value.from_u64(n))
+    out.push(name, value)
     out.finish()
 }
 

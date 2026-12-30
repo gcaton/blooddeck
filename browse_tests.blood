@@ -1,0 +1,28 @@
+namespace blooddeck.browse
+
+test "desktop files" {
+    assert read_entry("[Desktop Entry]\nName=Files\nName[de]=Dateien\nIcon=org.gnome.Nautilus\n[Desktop Action new]\nName=New\n") == .Some(("Files", "org.gnome.Nautilus"))
+    assert read_entry("[Desktop Entry]\nName=X\nIcon=x\nNoDisplay=true\n").is_none()
+    assert read_entry("[Desktop Entry]\nName=X\n").is_none()
+}
+
+test "pictures, own icons and apps are listed and searched" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cfg/icons")?
+        std.sys.Fs.make_dir_all("/mine/applications")?
+        std.sys.Fs.make_dir_all("/all/applications")?
+        std.sys.write_text("/cfg/config.json", "{}")?
+        std.sys.write_text("/cfg/icons/cat.png", "")?
+        std.sys.write_text("/all/applications/b.desktop", "[Desktop Entry]\nName=zebra\nIcon=z\n")?
+        std.sys.write_text("/all/applications/a.desktop", "[Desktop Entry]\nName=Old\nIcon=old\n")?
+        std.sys.write_text("/mine/applications/a.desktop", "[Desktop Entry]\nName=Apple\nIcon=apple\n")?
+        let list = scan("/cfg", ["/mine", "/all", "/none"])
+        assert list[0].icon == "icons/cat.png" && list[0].group == .Pictures
+        assert [c.title.clone() for c in list if c.group == .Apps] == ["Apple", "zebra"]
+        assert list.len() == blooddeck.glyphs.LIST.len() + 3
+        let hits = found(list, "MIC off")
+        assert hits.len() == 1 && list[hits[0]].icon == "blooddeck:mic-off"
+        list[0].broken = true
+        assert found(list, "cat").is_empty()
+    }
+}

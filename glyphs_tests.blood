@@ -1,0 +1,34 @@
+namespace blooddeck.glyphs
+
+test "every bundled plugin has an icon" {
+    for e in blooddeck.catalog.all() {
+        assert find("$PREFIX${e.name}").is_some()
+    }
+}
+
+test "every listed icon draws, in white and in black" {
+    for own in LIST {
+        let name = own.0.clone()
+        let black = blooddeck.icons.glyph("$PREFIX$name$DARK", 48)?
+        let white = blooddeck.icons.glyph("$PREFIX$name", 48)?
+        let darkest: u8 = 255
+        let lightest: u8 = 0
+        for i in 0..48u64 * 48 {
+            if black.pixels[i * 4 + 3] > 250 { darkest = std.num.min(darkest, black.pixels[i * 4]) }
+            if white.pixels[i * 4 + 3] > 250 { lightest = std.num.max(lightest, white.pixels[i * 4]) }
+        }
+        assert darkest < 40 && lightest > 230
+        let .Some(text) = find("$PREFIX$name") else { fail NotFound {} }
+        let picture = blooddeck.icons.glyph("$PREFIX$name", 48)?
+        assert picture.w == 48 && text.contains("<svg")
+        let inked: u64 = 0
+        for i in 0..48u64 * 48 {
+            if picture.pixels[i * 4 + 3] > 128 { inked += 1 }
+        }
+        assert inked > 100 && inked < 1500
+    }
+}
+
+test "other names are left to the icon search" {
+    assert find("mic").is_none() && find("blooddeck:nope").is_none() && find("").is_none()
+}

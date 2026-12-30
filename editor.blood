@@ -8,9 +8,12 @@ pub const KINDS: [str; 5] = ["None", "Run", "Profile", "Hotkey", "Plugin"]
 pub enum Field {
     Label
     Icon
+    Color
     Value
     Settings
     Option
+    AppId
+    Secret
 }
 
 pub struct Editor {
@@ -19,6 +22,7 @@ pub struct Editor {
     key: u64 = 0
     label: ui.TextField = ui.TextField {}
     icon: ui.TextField = ui.TextField {}
+    color: ui.TextField = ui.TextField {}
     /// Index into `KINDS`.
     kind: u64 = 0
     value: ui.TextField = ui.TextField {}
@@ -30,6 +34,14 @@ pub struct Editor {
     option: ui.TextField = ui.TextField {}
     option_name: str = ""
     option_caption: str = ""
+    /// For a bundled plugin that can do several things, what they are and which one is picked.
+    choices: Vec<str> = []
+    choice: u64 = 0
+    /// The user's Discord app. The secret is only here while it is being typed.
+    app_id: ui.TextField = ui.TextField {}
+    secret: ui.TextField = ui.TextField {}
+    /// The app id that is saved with a secret, or empty.
+    saved_app: str = ""
     error: str = ""
 }
 
@@ -41,6 +53,7 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor
         if k.key != key { continue }
         e.label.value = k.label.clone()
         e.icon.value = k.icon.clone()
+        e.color.value = k.color.clone()
         if !k.run.is_empty() {
             e.kind = 1
             e.value.value = blooddeck.command.join(k.run)
@@ -60,18 +73,25 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor
             e.first_settings = e.settings.value.clone()
             e.find_option(c)
             if k.settings is .Some(v) && v.get_view(e.option_name) is .Some(n) { e.option.value = n.encode() }
+            if k.settings is .Some(v) && v.get_view("action") is .Some(a) {
+                for i in 0..e.choices.len() {
+                    if std.text.lower(e.choices[i]) == (a.as_str() ?? "") { e.choice = i }
+                }
+            }
         }
     }
     e
 }
 
-/// Looks up which number the plugin takes and fills in its usual value.
+/// Looks up what can be set up about the plugin and fills in the usual values.
 fn Editor.find_option(mut e: Editor, c: blooddeck.config.Config) {
     let entry = blooddeck.catalog.meant(c, e.value.value)
     e.option = ui.TextField {}
     e.option_name = if entry is .Some(found) { found.option.clone() } else { "" }
     e.option_caption = if entry is .Some(found) { found.caption.clone() } else { "" }
     if entry is .Some(found) { e.option.value = "${found.start}" }
+    e.choices = if entry is .Some(found) { found.choices.clone() } else { [] }
+    e.choice = 0
 }
 
 /// Makes the key belong to plugin `name`. The caller saves.
@@ -82,6 +102,29 @@ pub fn Editor.use_plugin(mut e: Editor, c: blooddeck.config.Config, name: str) {
     e.settings = ui.TextField {}
     e.first_settings = ""
     e.find_option(c)
+}
+
+/// Whether the key needs the user's own Discord app.
+pub fn Editor.wants_app(e: Editor) -> bool { e.kind == 4 && e.value.value == "discord" && !e.choices.is_empty() && blooddeck.discord.BUILT_IN.is_empty() }
+
+/// Notes which Discord app is saved.
+pub fn Editor.show_app(mut e: Editor, id: str) {
+    e.saved_app = id.clone()
+    e.app_id = ui.TextField {}
+    e.app_id.value = id.clone()
+    e.secret = ui.TextField {}
+}
+
+/// The Discord app to save, or `.None` if nothing about it changed.
+pub fn Editor.new_app(e: Editor) -> Option<blooddeck.discord.App> fails { blooddeck.config.Invalid } {
+    let id = e.app_id.value.trim()
+    let secret = e.secret.value.trim()
+    if !e.wants_app() || (id == e.saved_app && secret.is_empty()) { return .None }
+    if id.is_empty() { fail blooddeck.config.Invalid { reason: "fill in: Application ID" } }
+    for b in std.bytes.of_str(id) {
+        if b < 48 || b > 57 { fail blooddeck.config.Invalid { reason: "the application ID is a long number" } }
+    }
+    .Some(blooddeck.discord.App { id: id.clone(), secret: secret.clone() })
 }
 
 /// The caption of the value field.
@@ -99,9 +142,12 @@ pub fn Editor.change(mut e: Editor, field: Field, change: ui.FieldChange) {
     match field {
         .Label => { let _ = e.label.apply_change(change) }
         .Icon => { let _ = e.icon.apply_change(change) }
+        .Color => { let _ = e.color.apply_change(change) }
         .Value => { let _ = e.value.apply_change(change) }
         .Settings => { let _ = e.settings.apply_change(change) }
         .Option => { let _ = e.option.apply_change(change) }
+        .AppId => { let _ = e.app_id.apply_change(change) }
+        .Secret => { let _ = e.secret.apply_change(change) }
     }
 }
 
@@ -130,12 +176,20 @@ fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Inv
         key: e.key
         label: e.label.value.trim()
         icon: e.icon.value.trim()
+        color: std.text.lower(e.color.value.trim())
         run: move run
         profile: if e.kind == 2 { value.clone() } else { "" }
         hotkey: if e.kind == 3 { value.clone() } else { "" }
         plugin: if e.kind == 4 { value.clone() } else { "" }
         settings: move settings
     }
+}
+
+/// Config text with only this key's icon and colour changed.
+pub fn Editor.apply_look(e: Editor, text: str) -> str fails { blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse_explained(text)?
+    c.put_look(e.profile, e.key, blooddeck.config.KeyLook { icon: e.icon.value.trim(), color: std.text.lower(e.color.value.trim()) })?
+    blooddeck.config.format(c)?
 }
 
 /// Config text with this key's entry replaced. An entry left blank is removed. Installs a bundled
@@ -160,6 +214,10 @@ pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invali
         }
         let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
         k.settings = .Some(blooddeck.plugins.with_number(old, e.option_name, number))
+    }
+    if e.kind == 4 && e.choice < e.choices.len() {
+        let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
+        k.settings = .Some(blooddeck.plugins.with_value(old, "action", std.json.Value.Str { value: std.text.lower(e.choices[e.choice]) }))
     }
     c.put_key(e.profile, move k)?
     blooddeck.config.format(c)?

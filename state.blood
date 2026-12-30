@@ -6,7 +6,14 @@ namespace blooddeck.state
 pub enum Panel {
     Plugins
     EditKey
+    PickIcon
     EditProfile
+}
+
+/// A bundled plugin's icon in the window.
+pub struct ListIcon {
+    name: str
+    id: ui.ImageId
 }
 
 pub struct State {
@@ -18,6 +25,10 @@ pub struct State {
     icon_names: Vec<str> = []
     /// Every icon the config uses that could be loaded.
     icons: Vec<blooddeck.icons.Icon> = []
+    /// The bundled plugins' icons for the list, once the window has them.
+    list_icons: Vec<ListIcon> = []
+    /// What the icon browser offers, while it is open.
+    choices: Vec<blooddeck.browse.Choice> = []
     /// Window pictures no longer needed.
     old_pictures: Vec<ui.ImageId> = []
     /// The open deck, or -1 while it is unplugged.
@@ -67,8 +78,39 @@ pub fn State.show_profile(mut s: State, index: u64) {
     s.icon_names = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
     for k in s.config.profiles[index].keys {
         s.labels[k.key] = k.label.clone()
-        s.icon_names[k.key] = k.icon.clone()
+        s.icon_names[k.key] = tinted(k.icon, k.color)
     }
+}
+
+/// The icon name to load for a key of that colour: the app's own icons turn black on light ones.
+pub fn tinted(icon: str, color: str) -> str {
+    if blooddeck.glyphs.find(icon).is_some() && blooddeck.colors.is_light(color) { "$icon${blooddeck.glyphs.DARK}" } else { icon.clone() }
+}
+
+/// The background colour of a key, or empty for the usual one.
+pub fn State.color_on(s: State, key: u64) -> str {
+    for k in s.config.profiles[s.profile].keys {
+        if k.key == key { return k.color.clone() }
+    }
+    ""
+}
+
+/// Empties the icon browser.
+pub fn State.drop_choices(mut s: State) {
+    for c in s.choices {
+        if c.picture is .Some(id) { s.old_pictures.push(id) }
+    }
+    s.choices = []
+}
+
+/// The next icons to load for the browser, by index.
+pub fn State.choices_to_load(s: State, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.choices.is_empty() { return out }
+    for i in blooddeck.browse.found(s.choices, s.search.value.trim()) {
+        if out.len() < most && s.choices[i].picture.is_none() { out.push(i) }
+    }
+    out
 }
 
 /// The name of the profile showing.
@@ -98,6 +140,7 @@ pub fn State.icon_on(s: State, key: u64) -> Option<u64> {
 
 /// Whether the window lacks an icon or holds one it no longer needs.
 pub fn State.pictures_stale(s: State) -> bool {
+    if s.list_icons.is_empty() || !s.choices_to_load(1).is_empty() { return true }
     for icon in s.icons {
         if icon.uploaded.is_none() { return true }
     }
@@ -171,7 +214,7 @@ pub fn State.reset_plugin_keys(mut s: State, name: str) {
     for k in s.config.profiles[s.profile].keys {
         if name.is_empty() || k.plugin != name { continue }
         s.labels[k.key] = k.label.clone()
-        s.icon_names[k.key] = k.icon.clone()
+        s.icon_names[k.key] = tinted(k.icon, k.color)
     }
 }
 

@@ -17,7 +17,7 @@ xkbcommon, FreeType, HarfBuzz and Fontconfig.
 The window app reads `~/.config/blooddeck/config.json` at start and writes an example if there is
 none. Saved changes apply within about a second; a file with mistakes is ignored and the window says
 why. Keys are numbered 0 to 14, left to right, top to bottom. Each key can have a
-`label`, an `icon` and at most one action:
+`label`, an `icon`, a background `color` such as `"#234a9c"` and at most one action:
 
 | Field | Example | Does |
 |---|---|---|
@@ -27,7 +27,8 @@ why. Keys are numbered 0 to 14, left to right, top to bottom. Each key can have 
 | `plugin` | `"counter"` | Hands the key to a plugin |
 
 `icon` is a picture file (PNG, JPEG, WebP or SVG; `~/` works, other paths are relative to the config
-folder) or the name of an installed app's icon, such as `"firefox"`.
+folder) or the name of an installed app's icon, such as `"firefox"`. **Browse** in the window lists the app's own icons, those of installed apps,
+and pictures in the config folder and its `icons` folder.
 
 Or edit keys in the window: click one, fill in the form, press Enter or Save. Saving rewrites
 `config.json` in a standard layout. Commands take quotes, but `~`, `$VAR` and pipes need
@@ -49,13 +50,37 @@ The keys grow and shrink with the window.
 
 ## Plugins
 
-Some plugins come with the app: clock, date, timer, counter, mute, volume, media keys, processor and
-memory. The list beside the keys searches them. **Install** adds one and **Remove** takes it away. Or
+Some plugins come with the app: clock, date, timer, counter, mute, volume, media keys, processor,
+memory and Discord. The list beside the keys searches them. **Install** adds one and **Remove** takes it away. Or
 click a key and press **Use** next to a plugin, which installs it too if need be. The sound plugins
 need `wpctl` (WirePlumber); the media keys need `busctl` and a player that supports MPRIS.
 
+Each has an icon that follows its state. An icon you set on the key wins. `glyphs.blood` has them all;
+any key or plugin can use one by name, such as `blooddeck:mic-off`.
+
 In the config such a plugin has only a name: `"plugins": [{ "name": "clock" }]`. It runs as a process
 of its own, from the app's program.
+
+### Discord
+
+Mutes or deafens you in Discord, and shows the state Discord has. Discord only answers registered
+apps. blooddeck has none of its own yet, so for now:
+
+1. Give a key the Discord plugin and press **Make a Discord app**. On the app's OAuth2 page, add the
+   redirect `http://localhost` and copy the client ID. Either turn on Public Client or copy the
+   secret too.
+2. Paste them and save.
+3. With Discord running, press the key when it says "Sign in" and approve in Discord.
+
+To spare users that, register one app as a Public Client and put its ID in `BUILT_IN` in
+`discord.blood`; the form then asks for nothing. Never put a secret there. Until Discord approves the
+app, its documentation allows only invited testers, up to 50.
+
+What you paste and the sign-in are kept in `discord.json` and `discord-token.json` beside
+`config.json`, unencrypted but readable only by you. To sign in, `curl` contacts discord.com; the rest
+goes through Discord's local socket, also when Discord is a Flatpak. Discord lets one program at a
+time control the voice settings, and puts them back as they were when that program, here blooddeck,
+quits.
 
 ### Writing one
 
@@ -131,10 +156,12 @@ pseudo-terminal there.
 | `editor.blood`, `command.blood` | The form that edits a key; splitting command lines |
 | `profiles.blood` | The form that adds, renames and deletes profiles |
 | `render.blood`, `art.blood` | Key pictures; the drop picture and JPEG |
-| `icons.blood` | Finding, loading and fitting icons |
+| `browse.blood`, `colors.blood` | What the icon browser lists; key colours |
+| `icons.blood`, `glyphs.blood` | Finding, loading and fitting icons; the app's own icons |
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
 | `plugins.blood`, `supervisor.blood`, `counter.blood` | Plugin messages; restarts; example plugin |
 | `catalog.blood`, `bundled.blood` | The plugin list and its search; the plugins that come with the app |
+| `discord.blood` | The Discord plugin: its socket, signing in |
 | `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
 | `titlebar.blood` | Uses X11 on GNOME, which then draws the title bar |
 | `main.blood`, `autostart.blood` | Command line; start at login |

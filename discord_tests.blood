@@ -1,0 +1,108 @@
+namespace blooddeck.discord
+
+fn talk(token: bool) -> Talk {
+    let t = Talk { step: .Waiting, app: App { id: "12", secret: "s" } }
+    if token { t.token = .Some(Token { app: "12", access: "a1", refresh: "r1" }) }
+    t
+}
+
+const READY: str = "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"data\":{\"v\":1}}"
+const NO_TOKEN: str = "{\"cmd\":\"AUTHENTICATE\",\"evt\":\"ERROR\",\"data\":{\"code\":4009,\"message\":\"Invalid token\"},\"nonce\":\"x\"}"
+
+priv fn voice(cmd: str, mute: bool, deaf: bool) -> str { "{\"cmd\":\"$cmd\",\"data\":{\"mute\":$mute,\"deaf\":$deaf}}" }
+
+fn sent(t: Todo) -> str { if t is .Send { body } { body.clone() } else { "" } }
+
+test "frames survive being cut up or stuck together" {
+    let bytes = frame(1, "{\"a\":1}")
+    bytes.push_bytes(frame(3, "").view_of())
+    assert bytes.view_of()[0] == 1 && bytes.view_of()[4] == 7
+    let t = Talk {}
+    assert t.receive(bytes.view_of()[0..10])?.is_empty()
+    let got = t.receive(bytes.view_of()[10..bytes.len()])?
+    assert got.len() == 2
+    assert got[0].op == 1 && got[0].body == "{\"a\":1}"
+    assert got[1].op == 3 && got[1].body == ""
+    assert t.pending.is_empty()
+}
+
+test "an absurd length is refused" {
+    let t = Talk {}
+    let bytes: Vec<u8> = [1, 0, 0, 0, 255, 255, 255, 255]
+    let refused = try { let _ = t.receive(bytes)?
+        false } catch { std.Malformed { .. } => true }
+    assert refused
+}
+
+test "signing in waits for a press, then asks once" {
+    let t = talk(false)
+    assert t.hear(READY).is_empty()
+    assert t.label(false) == "Sign in"
+    assert t.press(false) is .Some(todo) && sent(todo).contains("\"AUTHORIZE\"")
+    assert t.label(true) == "Approve"
+    assert t.press(false).is_none()
+    assert t.hear("{\"cmd\":\"AUTHORIZE\",\"data\":{\"code\":\"c9\"}}") == [.Trade { code: "c9" }]
+}
+
+test "refusing in Discord brings the sign-in back" {
+    let t = talk(false)
+    let _ = t.hear(READY)
+    let _ = t.press(false)
+    assert t.hear("{\"cmd\":\"AUTHORIZE\",\"evt\":\"ERROR\",\"data\":{\"code\":5000,\"message\":\"no\"}}").is_empty()
+    assert t.label(false) == "Sign in" && t.problem == "AUTHORIZE: no (5000)"
+}
+
+test "an old token is renewed once, then forgotten" {
+    let t = talk(true)
+    let first = t.hear(READY)
+    assert first.len() == 1 && sent(first[0]).contains("\"access_token\":\"a1\"")
+    assert t.hear(NO_TOKEN) == [.Renew]
+    assert t.hear(NO_TOKEN) == [.Forget]
+}
+
+test "keys follow Discord and change it" {
+    let t = talk(true)
+    let _ = t.hear(READY)
+    let next = t.hear("{\"cmd\":\"AUTHENTICATE\",\"data\":{}}")
+    assert next.len() == 2 && sent(next[0]).contains("\"SUBSCRIBE\"")
+    assert t.press(false).is_none()
+    let _ = t.hear(voice("GET_VOICE_SETTINGS", false, false))
+    assert t.label(false) == "Mic on" && t.label(true) == "Sound on"
+    assert t.press(false) is .Some(todo) && sent(todo).contains("{\"mute\":true}")
+    let _ = t.hear("{\"cmd\":\"DISPATCH\",\"evt\":\"VOICE_SETTINGS_UPDATE\",\"data\":{\"mute\":false,\"deaf\":true}}")
+    assert t.label(false) == "Muted" && t.label(true) == "Deafened"
+    assert t.press(false) is .Some(todo) && sent(todo).contains("{\"mute\":false,\"deaf\":false}")
+    assert t.press(true) is .Some(todo) && sent(todo).contains("{\"deaf\":false}")
+    // An event that leaves them out makes us ask.
+    let ask = t.hear("{\"cmd\":\"DISPATCH\",\"evt\":\"VOICE_SETTINGS_UPDATE\",\"data\":{\"qos\":true}}")
+    assert ask.len() == 1 && sent(ask[0]).contains("\"GET_VOICE_SETTINGS\"")
+    assert t.label(true) == "Deafened"
+}
+
+test "an unknown app is not tried again" {
+    let t = talk(false)
+    t.closed("{\"code\":4000,\"message\":\"Invalid Client ID\"}")
+    assert t.label(false) == "Bad app ID"
+    t.closed("{\"code\":1000,\"message\":\"\"}")
+    assert t.label(false) == "No Discord"
+}
+
+test "a public client proves itself without a secret" {
+    // The example in RFC 7636.
+    assert challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    let t = talk(true)
+    assert !sent(t.sign_in()).contains("code_challenge") && t.renew_form().contains("client_secret=s")
+    t.app.secret = ""
+    t.verifier = "v1"
+    assert sent(t.sign_in()).contains("\"code_challenge_method\":\"S256\"")
+    assert t.trade_form("c") == "client_id=12&code_verifier=v1&grant_type=authorization_code&code=c&redirect_uri=http%3A%2F%2Flocalhost"
+    assert t.renew_form() == "client_id=12&grant_type=refresh_token&refresh_token=r1"
+}
+
+test "forms and answers" {
+    assert form([("a", "x y&z"), ("redirect_uri", REDIRECT)]) == "a=x+y%26z&redirect_uri=http%3A%2F%2Flocalhost"
+    assert read_answer("{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":604800}") == .Token { access: "a", refresh: "r" }
+    assert read_answer("{\"error\": \"invalid_grant\"}") == .Refused { why: "invalid_grant" }
+    assert read_answer("{\"message\":\"You are being rate limited.\"}") == .Nothing
+    assert read_answer("") == .Nothing
+}

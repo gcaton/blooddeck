@@ -1,12 +1,15 @@
 """Finding, installing and using the plugins that come with the app, and resizing the window."""
+import io
 import time
+
+from PIL import Image
 
 from harness import Session, Window, until
 
 # In the side panel: the search field and the first plugin found, without and with a key open.
 SEARCH, FIRST = (100, 97), (-45, 145)
-KEY_SEARCH, KEY_FIRST = (100, 263), (-37, 311)
-OPTION, SAVE = (100, 329), (47, 530)
+KEY_SEARCH, KEY_FIRST = (100, 327), (-37, 375)
+OPTION, SAVE = (100, 393), (47, 610)
 
 with Session() as s:
     plugins = lambda: [p["name"] for p in s.load().get("plugins", [])]
@@ -41,6 +44,7 @@ with Session() as s:
     s.check("the deck shows it", until(lambda: deck.images[6] != blank))
     time.sleep(0.3)
     w.shot("used.png")
+    s.check("with its icon", sum(p > (200, 200, 200) for p in Image.open(io.BytesIO(deck.images[6])).convert("RGB").getdata()) > 200)
     w.in_side(*OPTION)
     w.clear()
     w.type("5")

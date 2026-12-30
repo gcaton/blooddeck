@@ -60,6 +60,36 @@ pub fn data_dirs() -> Vec<str> needs { std.sys.Env } {
     out
 }
 
+/// Loads what `icon` means: one of the app's own, a file, or an installed app's icon.
+pub fn open(icon: str, config_dir: str, home: str, data_dirs: Vec<str>) -> Icon needs { std.sys.Fs } fails { Unusable } {
+    if blooddeck.glyphs.find(icon) is .Some(text) {
+        return decode(icon, std.bytes.of_str(text), true) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Unusable { reason: "can't draw $icon" } }
+    }
+    load(icon, places(icon, config_dir, home, data_dirs))?
+}
+
+/// `icon` as one small picture, for the icon browser.
+pub fn preview(icon: str, side: u32, config_dir: str, home: str, data_dirs: Vec<str>) -> image.Image needs { std.sys.Fs } fails { Unusable } {
+    try {
+        if blooddeck.glyphs.find(icon).is_some() { return glyph(icon, side)? }
+        for path in places(icon, config_dir, home, data_dirs) {
+            if !std.sys.Fs.exists(path)? { continue }
+            let bytes = std.sys.Fs.read(path)?
+            return if path.ends_with(".svg") { draw_svg(bytes, side)? } else { fit(image.decode(bytes, image.Caps.default())?, side)? }
+        }
+    } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Unusable { reason: "can't use the picture for $icon" }
+        std.sys.IoError { .. } => fail Unusable { reason: "can't read the picture for $icon" }
+    }
+    fail Unusable { reason: "no icon found for $icon" }
+}
+
+/// One of the app's own icons as a square picture.
+pub fn glyph(icon: str, side: u32) -> image.Image fails { image.Error } {
+    let .Some(text) = blooddeck.glyphs.find(icon) else { fail image.Error.Malformed }
+    draw_svg(std.bytes.of_str(text), side)?
+}
+
 /// Loads the first of `paths` that exists.
 pub fn load(name: str, paths: Vec<str>) -> Icon needs { std.sys.Fs } fails { Unusable } {
     for path in paths {
@@ -72,19 +102,18 @@ pub fn load(name: str, paths: Vec<str>) -> Icon needs { std.sys.Fs } fails { Unu
 }
 
 pub fn decode(name: str, bytes: [u8], is_svg: bool) -> Icon fails { image.Error } {
-    let source = if is_svg { draw_svg(bytes)? } else { image.decode(bytes, image.Caps.default())? }
+    let source = if is_svg { draw_svg(bytes, WINDOW)? } else { image.decode(bytes, image.Caps.default())? }
     let window = fit(source, WINDOW)?
     let small = image.resample(window, SMALL, SMALL, .Lanczos)?
     let large = image.resample(window, LARGE, LARGE, .Lanczos)?
     Icon { name: name.clone(), small: move small, large: move large, window: move window }
 }
 
-fn draw_svg(bytes: [u8]) -> image.Image fails { image.Error } {
-    let side = WINDOW.to_u64()
-    let s = svg.render(bytes, side, side) catch {
+fn draw_svg(bytes: [u8], side: u32) -> image.Image fails { image.Error } {
+    let s = svg.render(bytes, side.to_u64(), side.to_u64()) catch {
         svg.Error.InvalidDimension | svg.Error.LimitExceeded | svg.Error.CanvasTooLarge { .. } => fail image.Error.Malformed
     }
-    image.Image { w: WINDOW, h: WINDOW, pixels: move s.pixels }
+    image.Image { w: side, h: side, pixels: move s.pixels }
 }
 
 /// Scales `source` to fit a square, centred, keeping its shape.

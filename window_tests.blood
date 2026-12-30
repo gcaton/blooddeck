@@ -1,7 +1,7 @@
 namespace blooddeck.window
 
 fn drawn(s: blooddeck.state.State, w: f32, h: f32) -> ui.Scene<Msg> {
-    let scene = ui.Scene.open<Msg>(512, w, h)
+    let scene = ui.Scene.open<Msg>(1024, w, h)
     scene.prefer(.Instant)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)

@@ -237,7 +237,7 @@ class Window:
     """The app's window, driven with made-up mouse and keyboard events."""
     SHIFT, CONTROL = 1, 4
     NAMES = {" ": "space", "-": "minus", "_": "underscore", "+": "plus", '"': "quotedbl", "/": "slash", ".": "period",
-             "{": "braceleft", "}": "braceright", ":": "colon"}
+             "{": "braceleft", "}": "braceright", ":": "colon", "#": "numbersign"}
 
     def __init__(self, session, app):
         self.session, self.app = session, app
@@ -315,7 +315,7 @@ class Window:
 
     def type(self, text):
         for ch in text:
-            self.press(self.NAMES.get(ch, ch), self.SHIFT if ch in '+"_{}:' or ch.isupper() else 0)
+            self.press(self.NAMES.get(ch, ch), self.SHIFT if ch in '+"_{}:#' or ch.isupper() else 0)
 
     def clear(self):
         self.press("a", self.CONTROL)
