@@ -39,9 +39,13 @@ just prereqs
 just flatpak
 ```
 
-Open **blooddeck** from your application menu or run `flatpak run io.github.gcaton.blooddeck`.
-Commands on keys and plugins you write run on the host. Once the window opens, try
-[setting up your first key](#your-first-key).
+`just flatpak` finishes after installing. Open **blooddeck** from your application menu or run
+`flatpak run io.github.gcaton.blooddeck`. If it was running during an update, choose **Quit**
+from its tray menu once, then open it again to use the new build.
+
+Commands on keys and plugins you write run on the host. Try
+[setting up your first key](#your-first-key). See [packaging](packaging/README.md) for
+build details and the [Flathub checklist](packaging/README.md#before-sending-it-to-flathub).
 
 ### Native build
 
@@ -61,10 +65,18 @@ packages for Wayland, XCB including RandR, xkbcommon, FreeType, HarfBuzz and Fon
 
 ### Device access and plugin tools
 
-If the deck stays disconnected or hotkeys don't work, check device permissions. To install
-[`60-blooddeck.rules`](packaging/60-blooddeck.rules), run `just prereqs --udev` for Flatpak or
-`just prereqs native --udev` for a native build. The rules give the active local user access to
-the deck, virtual input and monitor controls. Reconnect the deck or reboot for them to take effect.
+If the deck stays disconnected or hotkeys don't work, check device permissions. Skip this step
+if your system already provides access. [`60-blooddeck.rules`](packaging/60-blooddeck.rules)
+has separate rules for Elgato devices, virtual keyboard input and monitor controls.
+
+- **Already have the app?** You can install just the rules you need without any build tools.
+  An administrator can put the selected lines in
+  [`/etc/udev/rules.d/60-blooddeck.rules`](https://www.freedesktop.org/software/systemd/man/latest/udev.html),
+  keeping any existing rules. For the deck alone, use the `hidraw` line. Reload the rules with
+  [`sudo udevadm control --reload`](https://www.freedesktop.org/software/systemd/man/latest/udevadm.html)
+  and reconnect the deck, or reboot.
+- **Building from the checkout?** Run `just prereqs --udev` for Flatpak or `just prereqs native --udev`
+  for a native build to install all three rules. Reconnect the deck or reboot for them to take effect.
 
 | Command | What it checks and installs |
 |---|---|
@@ -134,8 +146,9 @@ work during a drag, including when dragging from the library.
 
 Open **Settings** from the window or tray to check the connected model and firmware, adjust brightness,
 choose a startup profile, open the config folder or check the app version. By default, closing the window
-hides it in the tray. Click the tray icon to bring it back. Choose **Quit** under **When I close the window**
-to exit instead. Without a tray icon, closing always quits.
+hides it in the tray. Open blooddeck again or choose **Show window** in the tray to return to
+the same window. Choose **Quit** under **When I close the window** to exit instead. Without
+a tray icon, closing always quits.
 
 For the native app, turn on **Start at login, in the tray** in Settings. The command-line
 equivalents are `just autostart-on` and `just autostart-off`. For Flatpak, add
@@ -681,8 +694,9 @@ config, profiles and keys so a misspelt field won't be lost on the next save.
 
 ## When it quits
 
-If the window disappears, check the tray first. A second copy of the app exits with
-`blooddeck is already running` while the first one is still running.
+If the window disappears, try opening blooddeck again. A normal launch asks the running
+copy to show its window. A second `--hidden` launch leaves it alone. If an older build
+reports `blooddeck is already running`, choose **Show window** or **Quit** in the tray.
 
 The app writes startup errors and its reason for quitting to the terminal. If it started at
 login, look for those messages with `journalctl --user | grep blooddeck`. If it reports a
@@ -711,6 +725,10 @@ and end-to-end tests.
 [test harness](tests/e2e/harness.py) runs the real app against a pretend deck on a hidden
 desktop with its own config and session bus. Hotkeys and macros type into a file through
 `BLOODDECK_UINPUT`. The tests leave your deck, config and running app alone.
+
+After `just flatpak`, run `just e2e-flatpak` to check the installed app separately. It starts
+with a temporary home and a private desktop, closes to the tray, opens the same window again
+and quits. This check disables host commands, network and access to the deck.
 
 The suites need GNOME's `mutter` with XWayland, `dbus-daemon`, `xprop`, ImageMagick, `curl`,
 `openssl` and Python with PyGObject, Pillow and `websocket-client`. Local HTTP, HTTPS and

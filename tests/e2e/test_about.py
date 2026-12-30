@@ -2,19 +2,36 @@
 import pathlib
 import re
 import time
+import xml.etree.ElementTree as ET
 
 from harness import GLib, Session, Window, until
 
+top = pathlib.Path(__file__).parents[2]
+packaging = top / "packaging"
+metadata = ET.parse(packaging / "io.github.gcaton.blooddeck.metainfo.xml")
+
+
 def versions():
     """The version in each place that has one."""
-    top = pathlib.Path(__file__).parents[2]
-    places = {"package.blood": r'version: "([^"]+)"', "src/app/about.blood": r'VERSION: str = "([^"]+)"',
-              "packaging/io.github.gcaton.blooddeck.metainfo.xml": r'<release version="([^"]+)"'}
-    return {place: re.search(pattern, (top / place).read_text())[1] for place, pattern in places.items()}
+    return {
+        "package.blood": re.search(r'version: "([^"]+)"', (top / "package.blood").read_text())[1],
+        "about.blood": re.search(r'VERSION: str = "([^"]+)"', (top / "src/app/about.blood").read_text())[1],
+        "metainfo": metadata.find("releases/release").get("version"),
+    }
 
 
 with Session() as s:
-    s.check("every file has the same version", len(set(versions().values())) == 1, versions())
+    version = versions()
+    s.check("every file has the same version", len(set(version.values())) == 1, version)
+    # Check the release links before the tag exists, without needing GitHub.
+    images = metadata.findall("screenshots/screenshot")
+    s.check("the listing has a default screenshot", images and images[0].get("type") == "default")
+    for shot in images:
+        url = shot.findtext("image")
+        name = pathlib.Path(url).name
+        s.check(f"{name} has a caption and ships in this release", shot.findtext("caption") and
+                url == f"https://raw.githubusercontent.com/gcaton/blooddeck/v{version['metainfo']}/packaging/{name}" and
+                (packaging / name).is_file())
     # Stands in for the real one, which would open a browser.
     tools, opened = s.folder / "tools", s.folder / "opened"
     tools.mkdir()
@@ -28,7 +45,7 @@ with Session() as s:
     w = Window(s, app)
     until(lambda: len(deck.drawn) == 15)
     s.check("nothing is saved unasked", "brightness" not in s.load())
-    launcher = pathlib.Path(__file__).parents[2] / "packaging/io.github.gcaton.blooddeck.desktop"
+    launcher = packaging / metadata.findtext("launchable")
     wm_class = w.xprop("-id", hex(w.id), "WM_CLASS").split('"')[-2]
     s.check("the launcher matches the mapped X window", f"StartupWMClass={wm_class}" in launcher.read_text().splitlines(), wm_class)
 

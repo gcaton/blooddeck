@@ -445,7 +445,8 @@ fn listed() -> Vec<Item> {
         Item { id: "volume-down", title: "Volume down", label: "Quieter", icon: "volume-down", group: 1, plugin: "volume-down" }
         Item { id: "next-track", title: "Next track", label: "Next", icon: "next-track", group: 1, plugin: "next-track" }
         Item { id: "previous-track", title: "Previous track", label: "Previous", icon: "previous-track", group: 1, plugin: "previous-track", extra: true }
-        Item { id: "microphone", title: "Microphone", label: "", icon: "microphone", group: 1, plugin: "microphone", extra: true }
+        // The microphone is listed under its original icon name in glyphs.LIST.
+        Item { id: "microphone", title: "Microphone", label: "", icon: "discord", group: 1, plugin: "microphone", extra: true }
         Item { id: "audio-device", title: "Audio device", label: "", icon: "audio-device", group: 1, plugin: "audio-device", extra: true }
         Item { id: "obs", title: "OBS Studio", label: "", icon: "obs", group: 1, plugin: "obs", extra: true }
         Item { id: "home-assistant", title: "Home Assistant", label: "Home", icon: "home-assistant", group: 0, plugin: "home-assistant", extra: true }

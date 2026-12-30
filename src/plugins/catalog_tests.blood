@@ -15,7 +15,9 @@ test "search looks at names, descriptions and groups, whatever the case" {
 }
 
 test "every item has an icon and settings that its plugin knows" {
+    let uploaded = [g.0.clone() for g in blooddeck.glyphs.LIST]
     for i in listed() {
+        assert uploaded.contains(i.icon)
         assert blooddeck.glyphs.find("${blooddeck.glyphs.PREFIX}${i.icon}").is_some()
         if i.plugin.is_empty() {
             assert i.press != 0 && !i.label.is_empty()

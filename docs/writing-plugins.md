@@ -37,8 +37,9 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
            send(event="set_label", key=message["key"], label="6")
    ```
 
-4. **List it in `~/.config/blooddeck/config.json`** and give it a key. `run` is the program and its arguments,
-   without a shell, so use full paths. The app picks this up within about a second.
+4. **List it in [your build's config.json](../README.md#config)** and give it a key. `run` is the program and
+   its arguments, without a shell. Custom plugins run on the host even with the Flatpak, so use host paths.
+   The app picks this up within about a second.
 
    ```json
    "plugins": [{ "name": "dice", "run": ["python3", "/home/you/blooddeck/examples/dice.py"] }]
@@ -63,6 +64,10 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
    `journalctl --user | grep blooddeck`. Start the app from a terminal while you work on it.
 
 ## Messages
+
+Plugins always start with `hello`. The launcher also uses this socket for a single
+`show_window` request before registration. That request ends the connection and is
+reserved for the launcher.
 
 | From the plugin | Meaning |
 |---|---|
@@ -196,7 +201,8 @@ Bundled plugins are part of the app's program, show in the library, and have opt
      one initial pick. Send `{"event":"set_devices","devices":[{"id":"lamp.local","title":"Desk"}]}` to replace
      the discovered choices. The form keeps the selected ID and anything being typed. A reading's optional
      `detail` appears beneath the picker. See `keylight.blood` and `bundled.blood`.
-2. **`src/looks/glyphs.blood`**: add an icon with the same name to `LIST` and its shapes, on a 24 by 24 grid, drawn in lines.
+2. **Use an icon from `LIST` in `src/looks/glyphs.blood`** for the item's `icon`. The library loads just those
+   names. To add an icon, give it a name in `LIST` and draw its shapes in lines on a 24 by 24 grid.
 3. **What it does:**
    - Shows an amount: add it to `measures` and `Meter.update` in `src/plugins/measuring.blood`. Its method ends with
      `m.put(name, value, label, amount, full)`, or `m.miss(name, why)`. All looks then work.

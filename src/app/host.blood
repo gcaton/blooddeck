@@ -345,6 +345,12 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
         for p in s.peers {
             if p.fd == fd { name = p.name.clone() }
         }
+        // A launcher uses the same private socket once, without joining as a plugin.
+        if name.is_empty() && m.event == "show_window" {
+            s.visible = true
+            let _ = std.os.Libc.write(fd, std.bytes.of_str("1")) catch { std.os.Errno { .. } => 0 }
+            return drop_peer(mut s, fd)
+        }
         if m.event == "complete" && m.ticket is .Some(ticket) {
             if s.completed(fd, ticket, m.label) { advance(mut s) }
             continue

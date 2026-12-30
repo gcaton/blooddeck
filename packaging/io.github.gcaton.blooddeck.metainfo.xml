@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.gcaton.blooddeck</id>
   <name>blooddeck</name>
-  <summary>Set up the keys of a Stream Deck</summary>
+  <summary>Set up your Stream Deck</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <developer id="io.github.gcaton">
@@ -10,29 +10,38 @@
   </developer>
   <description>
     <p>
-      blooddeck runs a Stream Deck: click a key in the window, give it a label, an icon and a colour,
-      and pick what it does.
+      Drag an action onto a key to launch an app, send a shortcut or mute your microphone.
+      See the volume, a countdown or memory use change on the keys. Give each profile
+      its own colours and switch layouts with a single press.
     </p>
-    <ul>
-      <li>Keys start programs, type key combinations or switch to another profile</li>
-      <li>Plugins for the clock, timers, volume, microphone, media players, Discord and the state of the computer</li>
-      <li>Write your own plugins in any language</li>
-      <li>One readable config file</li>
-    </ul>
     <p>
-      Your computer has to let you use the deck, which takes a udev rule that a Flatpak can't install.
-      The project's page has it. Only the Stream Deck MK.2 has been tried on real hardware so far.
+      You can edit layouts without a deck. To use the hardware you may need to install
+      udev rules on your computer. See the device access instructions on the project page.
+      Only the Stream Deck MK.2 has been tested on real hardware.
     </p>
-    <p>Not affiliated with Elgato.</p>
+    <p>
+      Commands and custom plugins run outside the sandbox with your user permissions.
+      Only import setups you trust. Some plugins need additional programs on your computer.
+    </p>
+    <p>blooddeck is an independent project unaffiliated with Elgato.</p>
   </description>
   <launchable type="desktop-id">io.github.gcaton.blooddeck.desktop</launchable>
   <url type="homepage">https://github.com/gcaton/blooddeck</url>
+  <url type="help">https://github.com/gcaton/blooddeck#device-access-and-plugin-tools</url>
   <url type="bugtracker">https://github.com/gcaton/blooddeck/issues</url>
   <url type="vcs-browser">https://github.com/gcaton/blooddeck</url>
   <screenshots>
     <screenshot type="default">
-      <caption>The deck's keys, and the plugins to give them</caption>
+      <caption>Drag actions from the library onto your deck</caption>
       <image>https://raw.githubusercontent.com/gcaton/blooddeck/v0.1.0/packaging/screenshot.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Choose a microphone key colour for each mute state</caption>
+      <image>https://raw.githubusercontent.com/gcaton/blooddeck/v0.1.0/packaging/screenshot-microphone.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Choose how a key shows memory use</caption>
+      <image>https://raw.githubusercontent.com/gcaton/blooddeck/v0.1.0/packaging/screenshot-memory.png</image>
     </screenshot>
   </screenshots>
   <branding>
@@ -43,7 +52,11 @@
   <releases>
     <release version="0.1.0" date="2026-12-30">
       <description>
-        <p>First release.</p>
+        <p>
+          Create profiles, customise keys and follow live readings on the deck.
+          Closing the window keeps your keys working when a tray is available.
+          Open blooddeck again to return to the same layout.
+        </p>
       </description>
     </release>
   </releases>

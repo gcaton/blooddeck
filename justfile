@@ -32,6 +32,11 @@ flatpak: (prereqs "--check")
     flatpak-builder --user --install --force-clean \
         --state-dir={{quote(cache_directory() / "blooddeck-flatpak/state")}} \
         {{quote(cache_directory() / "blooddeck-flatpak/build")}} packaging/io.github.gcaton.blooddeck.yml
+    @flatpak ps --columns=application,commit | awk '\
+        $1 == "io.github.gcaton.blooddeck" && $2 ~ /^[[:xdigit:]]+$/ { \
+            print "blooddeck is still running. Choose Quit in its tray menu before starting the new build."; exit \
+        }'
+    @echo "Open blooddeck from the application menu or run 'flatpak run io.github.gcaton.blooddeck'."
 
 # Add the native launcher after `just build-window`
 [group('setup')]
@@ -140,6 +145,11 @@ e2e *ARGS:
     {{blood}} build blooddeck.window.main -o {{e2e_builds}}/blooddeck-window & \
     {{blood}} build blooddeck.counter.main -o {{e2e_builds}}/blooddeck-counter && wait $!
     BLOODDECK_E2E_BUILDS={{e2e_builds}} python3 tests/e2e/run.py {{ARGS}}
+
+# Check the installed Flatpak on a private desktop without a deck
+[group('checks')]
+e2e-flatpak:
+    BLOODDECK_E2E_BUILDS={{quote(e2e_builds)}} python3 tests/e2e/flatpak.py
 
 # Check, lint, test and build the CLI and counter
 [group('checks')]

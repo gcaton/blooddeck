@@ -241,6 +241,21 @@ fn tell_places(mut r: ui.app.Runner<ui.app.Main, Msg>, file: str, form: str) nee
     } catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("could not write $path") }
 }
 
+/// Only the second process waits. Older hosts ignore the request and close on EOF.
+fn request_window(fd: std.os.Fd) -> bool needs { std.sys.Net, std.os.Libc } {
+    try {
+        std.sys.Net.send(fd, "{\"event\":\"show_window\"}\n")?
+        std.sys.Net.shutdown_write(fd)?
+        let ready = std.os.poll_batch_fd(fd.borrow(), std.os.POLLIN)
+        if std.os.Libc.poll(mut ready, std.ffi.CNfds.from_u64(1), 2000)? == 0 { return false }
+        let reply = [0u8; 1]
+        std.os.Libc.read(fd.borrow().raw_fd(), mut reply)? == 1 && reply[0] == '1'
+    } catch {
+        std.sys.IoError { .. } => false
+        std.os.Errno { .. } => false
+    }
+}
+
 fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
     let at = Places {
@@ -248,27 +263,37 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
         socket: blooddeck.sandbox.socket(std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp", std.sys.Env.var("FLATPAK_ID") ?? "")
         config: move config_path
     }
-    let config_text = blooddeck.config.read(at.config)?
-    let s = blooddeck.state.State.new(blooddeck.config.parse(config_text)?)
-
-    s.child_env = blooddeck.titlebar.prepare()
-    s.sandboxed = blooddeck.sandbox.is_inside()
-
-    if std.sys.Fs.exists(at.socket)? {
-        let other = try std.sys.Unix.connect(at.socket)
-        if move other is .Ok(fd) {
-            std.sys.Net.close_quiet(move fd)
-            std.sys.Stdio.eprintln("blooddeck is already running")
+    // A launcher should reach the current session even while its config is being edited.
+    std.sys.Process.ignore_sigpipe()
+    let other = try std.os.unix_connect_nonblocking(at.socket)
+    match move other {
+        .Ok(fd) => {
+            defer std.sys.Net.close_quiet(move fd)
+            if hidden {
+                std.sys.Stdio.eprintln("blooddeck is already running")
+                return 1
+            }
+            if request_window(fd) { return 0 }
+            std.sys.Stdio.eprintln("blooddeck is already running but didn't answer. Choose Show window in the tray, or Quit there to start the new version.")
             return 1
         }
-        std.sys.Fs.remove(at.socket)?
+        .Err(std.os.Errno { code }) => {
+            // Only a refused connection means the previous process left a stale socket.
+            if code == std.os.ECONNREFUSED && (std.sys.Fs.lstat(at.socket)?.mode & 0o170000) == 0o140000 {
+                std.sys.Fs.remove(at.socket)?
+            } else if code != std.os.ENOENT { fail std.sys.io_of(code, at.socket) }
+        }
     }
-    std.sys.Process.ignore_sigpipe()
     let listener = std.sys.Unix.listen_with_mode(at.socket, 8, 0o600)?
     defer {
         std.sys.Net.close_quiet(move listener)
         std.sys.Fs.remove(at.socket) catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("could not remove $path") }
     }
+
+    let config_text = blooddeck.config.read(at.config)?
+    let s = blooddeck.state.State.new(blooddeck.config.parse(config_text)?)
+    s.child_env = blooddeck.titlebar.prepare()
+    s.sandboxed = blooddeck.sandbox.is_inside()
 
     // Opened before anything starts a thread, since threads must inherit the blocked signals.
     let signals = std.sys.Signals.open([.Term, .Int])?

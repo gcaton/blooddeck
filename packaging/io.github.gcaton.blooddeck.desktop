@@ -2,7 +2,7 @@
 Type=Application
 Name=blooddeck
 GenericName=Stream Deck controller
-Comment=Set up the keys of a Stream Deck
+Comment=Set up your Stream Deck
 Exec=blooddeck-window
 Icon=io.github.gcaton.blooddeck
 Categories=Utility;
