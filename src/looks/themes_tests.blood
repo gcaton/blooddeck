@@ -1,0 +1,55 @@
+namespace blooddeck.themes
+
+test "a palette fits every deck and keeps its text light" {
+    for p in PALETTES {
+        assert Theme { palette: p.id.clone() }.problem().is_empty()
+        assert blooddeck.colors.parse(p.crest).is_some() && blooddeck.colors.parse(p.trail).is_some()
+        for stop in p.stops { assert blooddeck.colors.parse(stop).is_some() }
+        for m in blooddeck.devices.all() {
+            for key in 0..m.keys() {
+                let c = p.background(m, key)
+                if p.id == "classic" { assert c.is_empty() }
+                else { assert blooddeck.colors.parse(c).is_some() && !blooddeck.colors.is_light(c) }
+            }
+            if p.id != "classic" && m.rows > 1 {
+                assert p.background(m, 0) == p.stops[0]
+                assert p.background(m, m.keys() - 1) == p.stops[4]
+            }
+        }
+    }
+}
+
+test "a delayed frame skips ahead and a resting effect wakes once for the next pass" {
+    let p = Playback {}
+    let t = Theme { effect: "wave", interval: 6 }
+    let start: u64 = 2112
+    p.advance(t, start)
+    assert p.phase == .Some(0) && p.next == start + FRAME_MS * 1_000_000
+    p.advance(t, start + 1_600_000_000)
+    assert p.phase == .Some(127)
+    p.advance(t, start + DURATION_MS * 1_000_000)
+    assert p.phase.is_none() && p.next == start + 6_000_000_000
+    p.advance(t, start + 13_600_000_000)
+    assert p.phase == .Some(127)
+    p.advance(t, start + 17_000_000_000)
+    assert p.phase.is_none() && p.next == start + 18_000_000_000
+}
+
+test "a sweep advances across pixels and a ripple starts in the middle" {
+    let m = blooddeck.devices.usual()
+    let first = pattern("sweep", m, 0)
+    let last = pattern("sweep", m, 14)
+    assert first.first < first.last && first.last + WIDTH < last.first
+    assert first.delay[0] < first.delay[71] && first.delay[0] < first.delay[71 * 72]
+    let frame = first.pixels(first.first + 17, PALETTES[1], (1, 2, 3), [])
+    assert frame.len() == 72 * 72 * 4 && frame[1] > 100 && frame[3] == 255
+    assert frame[frame.len() - 4] == 1 && frame[frame.len() - 3] == 2
+    let rim = first.pixels(first.first + 17, PALETTES[1], (244, 184, 200), edge_mask(72))
+    assert rim[0] < 160 && rim[(12 * 72 + 12) * 4] == 244
+    let centre = pattern("ripple", m, 7)
+    let corner = pattern("ripple", m, 0)
+    assert centre.first == 0 && corner.first > centre.last
+    assert corner.first == pattern("ripple", m, 14).first
+    let wave = pattern("wave", m, 0)
+    assert wave.delay != first.delay && wave.delay != corner.delay
+}

@@ -68,6 +68,44 @@ test "settings belong to plugin keys" {
     assert reason("{\"profiles\":[{\"name\":\"m\",\"keys\":[{\"key\":1,\"plugin\":\"p\",\"settings\":3}]}],\"plugins\":[{\"name\":\"p\",\"run\":[\"p\"]}]}").contains("settings must look like")
 }
 
+test "on and off backgrounds are optional colours owned by a plugin key" {
+    assert reason(one_key("{\"key\":1,\"color_on\":\"#ffffff\"}")).contains("no plugin")
+    assert reason(one_key("{\"key\":1,\"color_off\":\"#122GG4\"}")).contains("colour")
+    let c = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":3,\"plugin\":\"mute\",\"color_on\":\"#aB11cC\"}]}],\"plugins\":[{\"name\":\"mute\"}]}")?
+    let text = format(c)?
+    assert text.contains("color_on") && !text.contains("color_off")
+    let k = parse(text)?.profiles[0].keys[0]
+    assert k.color_on == "#aB11cC" && k.color_off == ""
+}
+
+test "profiles can follow the default theme or explicitly keep Classic" {
+    let c = parse(EXAMPLE)?
+    assert c.theme.is_none() && c.profiles[0].theme.is_none() && c.theme_for(0) == blooddeck.themes.Theme {}
+    let deck = blooddeck.themes.Theme { palette: "forest", effect: "sweep", interval: 30 }
+    c.set_theme(.None, .Some(deck.clone()))?
+    c.set_theme(.Some("main"), .Some(blooddeck.themes.Theme {}))?
+    c.rename_profile("main", "Work")?
+    c.add_profile("Studio", "more")?
+    let again = parse(format(c)?)?
+    assert again.theme_for(0) == blooddeck.themes.Theme {}
+    assert again.theme_for(1) == deck && again.theme_for(2) == deck
+    again.use_deck_theme()
+    assert again.theme_for(0) == deck && again.profiles[0].theme.is_none()
+    again.set_theme(.None, .Some(blooddeck.themes.Theme {}))?
+    assert !format(again)?.contains("theme")
+}
+
+test "a typo in a deck or profile theme is explained" {
+    let text = """
+    {"theme":{"palette":"forest"},"profiles":[{"name":"Work","keys":[],"theme":{"effect":"wave","interval":6}}]}
+    """
+    assert reason(text) == "ok"
+    assert reason(text.replace("forest", "mist")).contains("unknown palette: mist")
+    assert reason(text.replace("wave", "typo")).contains("profile Work theme: unknown effect: typo")
+    assert reason(text.replace("6", "0")).contains("interval")
+    assert reason(text.replace("interval", "speed")) == "bad json"
+}
+
 test "a plugin that comes with the app needs no program" {
     let c = parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[{\"key\":3,\"plugin\":\"clock\"}]}],\"plugins\":[{\"name\":\"clock\"}]}")?
     c.add_plugin("clock")

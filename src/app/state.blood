@@ -20,6 +20,7 @@ pub struct ListIcon {
 /// How a key would look with one of the picks of its style.
 pub struct Look {
     drawing: str
+    color: str
     picture: Option<ui.ImageId> = .None
 }
 
@@ -104,6 +105,7 @@ pub struct State {
     old_pictures: Vec<ui.ImageId> = []
     /// The kind of deck that is connected, or was last.
     model: blooddeck.devices.Model = blooddeck.devices.usual()
+    surface: Surface = Surface {}
     /// Its firmware version, or empty if it wouldn't say.
     firmware: str = ""
     /// The brightness it was last told, if any.
@@ -193,7 +195,9 @@ pub fn State.new(move config: blooddeck.config.Config) -> State {
 
 /// Switches profile and resets every label to the one in the config.
 pub fn State.show_profile(mut s: State, index: u64) {
+    let turning = s.profile != index
     s.profile = index
+    s.prepare_surface(turning)
     s.sequence = Sequence {}
     s.readings = []
     s.labels = Vec.filled(blooddeck.devices.MOST_KEYS, "")
@@ -326,8 +330,10 @@ pub fn State.remember(mut s: State, text: str, field: str) {
 /// Notes the amount that plugin `name` drew on one of its keys.
 pub fn State.put_reading(mut s: State, name: str, key: u64, reading: blooddeck.meters.Reading) {
     if !s.plugin_keys(name).contains(key) { return }
+    let before = s.color_on(key)
     s.readings.retain { m => m.key != key }
     s.readings.push(Measured { key, reading: reading.clone() })
+    s.recolor(key, before)
 }
 
 pub fn State.reading(s: State, key: u64) -> Option<blooddeck.meters.Reading> {
@@ -371,12 +377,82 @@ pub fn State.list_icon(s: State, name: str) -> Option<ui.ImageId> {
     .None
 }
 
-/// The background colour of a key, or empty for the usual one.
+/// A missing or unavailable reading doesn't mean the switch is off.
+pub fn State.switch_on(s: State, key: u64) -> Option<bool> {
+    for m in s.readings {
+        if m.key == key { return m.reading.on }
+    }
+    .None
+}
+
+/// Show the selected state's colour in the editor, leaving the live key alone.
+pub fn State.preview_color(s: State) -> str {
+    let e = s.editor
+    let state: Option<bool> = match e.editing_color {
+        .Base => .None
+        .On => if e.states().is_some() { .Some(true) } else { .None }
+        .Off => if e.states().is_some() { .Some(false) } else { .None }
+    }
+    let color = blooddeck.colors.background(e.color.value.trim(), e.color_on.value.trim(), e.color_off.value.trim(), state)
+    if color.is_empty() { s.editor_theme() } else { color }
+}
+
+pub fn State.editor_theme(s: State) -> str {
+    let .Some(i) = s.profile_called(s.editor.profile) else { return "" }
+    if i == s.profile { return s.themed(s.editor.key) }
+    blooddeck.themes.PALETTES[s.config.theme_for(i).palette_index()].background(s.model, s.editor.key)
+}
+
+/// Individual and status colours take priority over the profile palette.
 pub fn State.color_on(s: State, key: u64) -> str {
+    let color = s.own_color(key)
+    if color.is_empty() { s.themed(key) } else { color }
+}
+
+pub fn State.own_color(s: State, key: u64) -> str {
     for k in s.config.profiles[s.profile].keys {
-        if k.key == key { return k.color.clone() }
+        if k.key != key { continue }
+        let state = s.switch_on(key)
+        if state == .Some(true) && k.color_on.is_empty() && k.plugin == "hue" && k.settings is .Some(settings) && blooddeck.measuring.text(settings, "kind") == "sensor" {
+            return blooddeck.colors.MOTION.clone()
+        }
+        return blooddeck.colors.background(k.color, k.color_on, k.color_off, state)
     }
     ""
+}
+
+/// The window has already mixed full-key pictures with their background.
+/// Keep a drawing that hasn't changed, but mix it again and change its ink
+/// if the background crossed from light to dark or back.
+fn State.recolor(mut s: State, key: u64, before: str) {
+    let color = s.color_on(key)
+    if color == before { return }
+    let contrast = blooddeck.colors.is_light(color) != blooddeck.colors.is_light(before)
+    if s.icon_names[key] != plugin_icon_name(key) {
+        for k in s.config.profiles[s.profile].keys {
+            if k.key == key { s.icon_names[key] = tinted(k.icon, color) }
+        }
+        return
+    }
+    let .Some(i) = s.icon_on(key) else { return }
+    if !s.icons[i].whole && (!contrast || s.icons[i].source.is_empty()) { return }
+    if s.icons[i].uploaded is .Some(id) {
+        s.old_pictures.push(id)
+        s.icons[i].uploaded = .None
+    }
+    if !contrast { return }
+    let source = s.icons[i].source.clone()
+    let name = s.icons[i].name.clone()
+    try {
+        if s.icons[i].whole {
+            s.icons[i] = blooddeck.icons.picture(name, source, blooddeck.colors.ink_on(color))?
+        } else if blooddeck.glyphs.find(tinted(source, color)) is .Some(svg) {
+            s.icons[i] = blooddeck.icons.decode(name, std.bytes.of_str(svg), true)?
+            s.icons[i].source = move source
+        }
+    } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+        s.status = "Could not recolour the picture on ${s.place(key)}"
+    } }
 }
 
 /// Empties the icon browser.
@@ -407,19 +483,24 @@ pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show
     for i in 0..config.profiles.len() {
         if config.profiles[i].name == show { index = i }
     }
-    // What a bundled plugin drew stays until it draws again, so that keys don't flash.
+    // Keep a live reading through a colour or theme edit, even when a
+    // plugin only reports changes. A different action must start afresh.
     let stay: Vec<Shown> = []
-    if s.profile_name() == show {
+    if s.profile_name() == show && config.profiles[index].name == show {
+        let same_programs = [p.name.clone() for p in config.plugins if s.config.plugins.contains(p) && s.has_peer(p.name)]
         for k in config.profiles[index].keys {
-            if blooddeck.catalog.meant(config, k.plugin).is_none() || !s.plugin_keys(k.plugin).contains(k.key) || !s.has_peer(k.plugin) { continue }
-            if s.context(k.plugin, k.key) == 0 { continue }
+            if !same_programs.contains(k.plugin) || s.context(k.plugin, k.key) == 0 { continue }
             let old = s.config.lookup(blooddeck.config.Step { profile: show.clone(), key: k.key }) ?? continue
-            let same = std.json.encode(old.settings) == std.json.encode(k.settings)
-            let own = s.icon_names[k.key] == plugin_icon_name(k.key)
-            stay.push(Shown { key: k.key, keep_reading: same, label: s.labels[k.key].clone(), icon: if own { s.icon_names[k.key].clone() } else { tinted(k.icon, k.color) } })
+            if old.plugin != k.plugin { continue }
+            let same = old.settings == k.settings
+            if (!same || k.label != old.label || k.icon != old.icon) && blooddeck.catalog.meant(config, k.plugin).is_none() { continue }
+            stay.push(Shown {
+                key: k.key, label: s.labels[k.key].clone(), color: s.color_on(k.key)
+                drawing: s.icon_names[k.key] == plugin_icon_name(k.key)
+                reading: if same { s.reading(k.key) } else { .None }
+            })
         }
     }
-    let readings = std.mem.take(mut s.readings)
     s.config = move config
     s.bind_keys()
     s.unsaved = matching(s.unsaved, s.bindings)
@@ -429,20 +510,20 @@ pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show
     s.show_profile(index)
     for k in stay {
         s.labels[k.key] = k.label.clone()
-        s.icon_names[k.key] = k.icon.clone()
-        if !k.keep_reading { continue }
-        for m in readings {
-            if m.key == k.key { s.readings.push(Measured { key: m.key, reading: m.reading.clone() }) }
-        }
+        let before = if k.drawing { k.color.clone() } else { s.color_on(k.key) }
+        if k.drawing { s.icon_names[k.key] = plugin_icon_name(k.key) }
+        if k.reading is .Some(r) { s.readings.push(Measured { key: k.key, reading: r.clone() }) }
+        s.recolor(k.key, before)
     }
 }
 
 /// What a key showed before the config changed.
 struct Shown {
     key: u64
-    keep_reading: bool
+    reading: Option<blooddeck.meters.Reading>
+    color: str
     label: str
-    icon: str
+    drawing: bool
 }
 
 /// The index in `icons` of the icon on `key`.
@@ -545,6 +626,7 @@ pub fn State.has_peer(s: State, name: str) -> bool {
 pub fn State.reset_plugin_keys(mut s: State, name: str) {
     for k in s.config.profiles[s.profile].keys {
         if name.is_empty() || k.plugin != name { continue }
+        s.readings.retain { m => m.key != k.key }
         s.labels[k.key] = k.label.clone()
         s.icon_names[k.key] = tinted(k.icon, k.color)
     }

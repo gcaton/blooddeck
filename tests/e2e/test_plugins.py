@@ -18,7 +18,7 @@ with Session() as s:
     config = {
         "profiles": [{"name": "main", "keys": [
             {"key": 0, "label": "C", "plugin": "counter", "settings": {"step": 5}},
-            {"key": 1, "plugin": "icon", "icon": "orange.png", "settings": {"a": [1]}},
+            {"key": 1, "plugin": "icon", "icon": "orange.png", "settings": {"a": [1]}, "color_on": "#ffffff", "color_off": "#240015"},
             {"key": 2, "plugin": "garbage"},
             {"key": 3, "label": "no"}]}],
         "plugins": [
@@ -57,6 +57,10 @@ with Session() as s:
     s.check("a drawing fills the key, in white on a dark one", min(corner) > 215, corner)
     ask(event="set_icon", key=1, icon="<svg oops")
     s.check("a broken drawing changes nothing", close_to(1, (245, 245, 245)) and app.alive(), deck.middle(1))
+    ask(event="set_reading", key=1, reading=dict(name="Power", value="On", percent=0, on=True))
+    s.check("a state message alone retints an existing drawing", close_to(1, (24, 24, 27)), deck.middle(1))
+    ask(event="set_reading", key=1, reading=dict(name="Power", value="Off", percent=0, on=False))
+    s.check("an external plugin can report both states", close_to(1, (245, 245, 245)), deck.middle(1))
     ask(event="set_icon", key=1, icon=str(green))
 
     deck.tap(0)

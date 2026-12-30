@@ -10,8 +10,16 @@ pub const PROFILE: u64 = 4
 pub const SEQUENCE: u64 = 5
 
 @derive(Copy, Eq, Show)
+pub enum Background {
+    Base
+    On
+    Off
+}
+
+@derive(Copy, Eq, Show)
 pub enum Field {
     Label
+    Color { part: Background }
     Target
     Settings
     /// One of `options`, by index.
@@ -41,7 +49,11 @@ pub struct Editor {
     usual_icon: str = ""
     label: ui.TextField = ui.TextField {}
     icon: str = ""
-    color: str = ""
+    color: ui.TextField = ui.TextField {}
+    color_on: ui.TextField = ui.TextField {}
+    color_off: ui.TextField = ui.TextField {}
+    editing_color: Background = .Base
+    more_colors: bool = false
     /// The plugin that draws it, or empty.
     plugin: str = ""
     /// Whether what a press does is up to the user, and what it does.
@@ -59,13 +71,15 @@ pub struct Editor {
     lamps: Vec<Lamp> = []
     /// The apps there are, to open.
     apps: Vec<blooddeck.browse.App> = []
+    /// An explicit selection disambiguates launchers with the same name.
+    selected_app: Option<u64> = .None
     /// Discord application ID or service address. Never load a stored secret here.
     app_id: ui.TextField = ui.TextField {}
     secret: ui.TextField = ui.TextField {}
     /// The app id that is saved with a secret, or empty.
     saved_app: str = ""
     /// What the fields held when they were last the same as the config.
-    kept: Vec<str> = []
+    kept: Option<Fields> = .None
     error: str = ""
 }
 
@@ -84,11 +98,14 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64, around: A
         let entry = blooddeck.catalog.meant(c, k.plugin)
         let e = Editor {
             profile: p.name.clone(), key, title: item.title.clone(), usual_label: item.label.clone(), usual_icon: item.icon.clone()
-            has_label: item.takes_label(), icon: k.icon.clone(), color: k.color.clone(), plugin: k.plugin.clone()
+            has_label: item.takes_label(), icon: k.icon.clone(), plugin: k.plugin.clone()
             presses: k.plugin.is_empty() || (if entry is .Some(found) { !found.presses } else { false })
             apps: around.apps.clone()
         }
         e.label.value = k.label.clone()
+        e.color.value = k.color.clone()
+        e.color_on.value = k.color_on.clone()
+        e.color_off.value = k.color_off.clone()
         e.read_press(k)
         if entry is .Some(found) { e.find_options(found, around.found) }
         if k.settings is .Some(v) {
@@ -97,7 +114,7 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64, around: A
             if e.plugin == "keylight" { e.read_lamps(v) }
         }
         e.first_settings = e.settings.value.clone()
-        e.kept = e.fields()
+        e.keep_all()
         return .Some(move e)
     }
     .None
@@ -112,10 +129,11 @@ fn Editor.read_press(mut e: Editor, k: blooddeck.config.Key) {
         e.press = COMMAND
         e.target.value = blooddeck.command.join(k.run)
         if k.run.len() == 2 && k.run[0] == "gtk-launch" {
-            for a in e.apps {
-                if a.id != k.run[1] { continue }
+            for i in 0..e.apps.len() {
+                if e.apps[i].id != k.run[1] && "${e.apps[i].id}.desktop" != k.run[1] { continue }
                 e.press = APP
-                e.target.value = a.title.clone()
+                e.choose_app(i)
+                break
             }
         }
     }
@@ -130,23 +148,90 @@ fn Editor.read_press(mut e: Editor, k: blooddeck.config.Key) {
 }
 
 /// Everything that can change in the form.
-pub fn Editor.fields(e: Editor) -> Vec<str> {
+@derive(Eq)
+pub struct Fields {
+    colors: (str, str, str)
+    other: Vec<str>
+}
+
+pub fn Editor.fields(e: Editor) -> Fields {
     // Discovery can move a pick without changing the choice.
     let options = [if o.setting.picks.is_empty() { o.number.value.trim().clone() } else { o.setting.picks[o.pick].value.clone() } for o in e.options]
     let target = e.target.value.trim()
-    [
-        e.icon.clone(), e.color.clone(), e.label.value.trim()
+    let other: Vec<str> = [
+        e.icon.clone(), e.label.value.trim()
         // A press that isn't filled in yet does nothing.
-        if target.is_empty() { "" } else { "${e.press} $target" }
+        if target.is_empty() { "" } else if e.press == APP && e.selected_app is .Some(i) { "app ${e.apps[i].id}" } else { "${e.press} $target" }
         e.settings.value.trim(), std.text.join(options, "\n"), if e.wants_hue() { "" } else { e.app_id.value.trim() }, e.secret.value.trim(), e.lamp_fields(), if e.press == SEQUENCE { std.json.encode(e.sequence) } else { "" }
     ]
+    Fields { colors: (e.color.value.trim(), e.color_on.value.trim(), e.color_off.value.trim()), other }
 }
 
 /// Notes that the fields are now the same as what is saved.
-pub fn Editor.keep_all(mut e: Editor) { e.kept = e.fields() }
+pub fn Editor.keep_all(mut e: Editor) { e.kept = .Some(e.fields()) }
 
 /// Whether leaving the form would lose something.
-pub fn Editor.is_changed(e: Editor) -> bool { !e.kept.is_empty() && e.fields() != e.kept }
+pub fn Editor.is_changed(e: Editor) -> bool { e.kept.is_some() && e.kept != .Some(e.fields()) }
+
+/// Name the states the user sees, even when the key says what a press
+/// will do next (for example, Pause while a song is playing).
+pub fn Editor.states(e: Editor) -> Option<(str, str)> {
+    if e.plugin.is_empty() { return .None }
+    if e.options.is_empty() {
+        return if !e.color_on.value.is_empty() || !e.color_off.value.is_empty() { .Some(("On", "Off")) } else { .None }
+    }
+    match e.plugin {
+        "mute" => if e.picked("press") == "\"\"" { .Some(("Sound on", "Muted")) } else { .None }
+        "microphone" => .Some(("Mic on", "Muted"))
+        "discord" => if e.picked("action") == "\"deafen\"" { .Some(("Sound on", "Deafened")) } else { .Some(("Mic on", "Muted")) }
+        "play-pause" => if e.picked("press") == "\"\"" { .Some(("Playing", "Paused")) } else { .None }
+        "audio-device" => if e.picked("device") != "\"\"" && e.picked("device") != "\"@inputs\"" { .Some(("Selected", "Other")) } else { .None }
+        "timer" | "stopwatch" => .Some(("Running", "Stopped"))
+        "macro" => if e.picked("repeat") != "\"\"" { .Some(("Playing", "Stopped")) } else { .None }
+        "keylight" => .Some(("On", "Off"))
+        "desktop" => match e.picked("does") {
+            "\"brightness\"" => if e.picked("way") == "\"pair\"" { .Some(("Day", "Evening")) } else { .None }
+            "\"awake\"" => .Some(("Awake", "Off"))
+            _ => .Some(("Quiet", "Alerts on"))
+        }
+        "monitor" => match e.picked("does") {
+            "\"power\"" => .Some(("On", "Off"))
+            "\"input\"" => .Some(("Selected", "Other"))
+            _ => if e.picked("way") == "\"pair\"" { .Some(("Day", "Evening")) } else { .None }
+        }
+        "hue" => match e.picked("kind") {
+            "\"scene\"" => .Some(("Active", "Inactive"))
+            "\"sensor\"" => match e.picked("shows") {
+                "\"motion\"" => .Some(("Motion", "Clear"))
+                "\"contact\"" => .Some(("Open", "Closed"))
+                "\"summary\"" => .Some(("Active", "Inactive"))
+                _ => .None
+            }
+            _ => .Some(("On", "Off"))
+        }
+        "obs" => match e.picked("action") {
+            "\"record\"" => .Some(("Recording", "Stopped"))
+            "\"scene\"" => .Some(("Active", "Inactive"))
+            _ => .Some(("Live", "Offline"))
+        }
+        "home-assistant" => {
+            for o in e.options {
+                if o.setting.name == "entity" && blooddeck.remote.switchable(o.number.value.trim()) { return .Some(("On", "Off")) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn Editor.paint(mut e: Editor, part: Background, value: str) {
+    let field = ui.TextField { value: value.clone() }
+    match part {
+        .Base => { e.color = move field }
+        .On => { e.color_on = move field }
+        .Off => { e.color_off = move field }
+    }
+}
 
 /// Fills in what can be set up about the plugin, at its usual values.
 fn Editor.find_options(mut e: Editor, entry: blooddeck.catalog.Entry, around: Vec<blooddeck.catalog.Found>) {
@@ -357,7 +442,16 @@ pub fn Editor.new_app(e: Editor) -> Option<blooddeck.discord.App> fails { bloodd
 pub fn Editor.change(mut e: Editor, field: Field, change: ui.FieldChange) {
     match field {
         .Label => { let _ = e.label.apply_change(change) }
-        .Target => { let _ = e.target.apply_change(change) }
+        .Color { part } => match part {
+            .Base => { let _ = e.color.apply_change(change) }
+            .On => { let _ = e.color_on.apply_change(change) }
+            .Off => { let _ = e.color_off.apply_change(change) }
+        }
+        .Target => {
+            let before = e.target.value.clone()
+            let _ = e.target.apply_change(change)
+            if e.target.value != before { e.selected_app = .None }
+        }
         .Settings => { let _ = e.settings.apply_change(change) }
         .Option { index } => { if index < e.options.len() { let _ = e.options[index].number.apply_change(change) } }
         .AppId => { let _ = e.app_id.apply_change(change) }
@@ -378,17 +472,32 @@ pub fn Editor.pick(mut e: Editor, press: u64) {
 
 /// Fills in what a press is about.
 pub fn Editor.aim(mut e: Editor, target: str) {
+    e.selected_app = .None
     e.target = ui.TextField {}
     e.target.value = target.clone()
 }
 
-/// The app that is called what was typed, whatever the case.
-pub fn Editor.app(e: Editor) -> Option<str> {
-    let wanted = std.text.lower(e.target.value.trim())
+pub fn Editor.choose_app(mut e: Editor, index: u64) {
+    if index >= e.apps.len() { return }
+    e.target = ui.TextField { value: e.apps[index].title.clone() }
+    e.selected_app = .Some(index)
+}
+
+/// A typed name or desktop ID must select a single launcher. Do not
+/// guess if one application's name is also another application's ID.
+fn Editor.app(e: Editor) -> str fails { blooddeck.config.Invalid } {
+    if e.selected_app is .Some(i) { return e.apps[i].id.clone() }
+    let target = e.target.value.trim()
+    let wanted = std.text.lower(target)
+    let found: Option<str> = .None
     for a in e.apps {
-        if std.text.lower(a.title) == wanted { return .Some(a.id.clone()) }
+        let id = std.text.lower(a.id)
+        if std.text.lower(a.title) != wanted && id != wanted && "${id}.desktop" != wanted { continue }
+        if found.is_some() { fail blooddeck.config.Invalid { reason: "Several apps match. Pick one from the list." } }
+        found = .Some(a.id.clone())
     }
-    .None
+    let .Some(id) = found else { fail blooddeck.config.Invalid { reason: "There is no app called $target. Pick one from the list." } }
+    id
 }
 
 /// Whether what a press is about is still being typed, going by what it is so far.
@@ -397,7 +506,8 @@ pub fn Editor.is_unfinished(e: Editor) -> bool {
     if e.plugin == "command-status" || e.plugin == "weather" || e.wants_service() { return true }
     let target = e.target.value.trim()
     if !e.presses || target.is_empty() { return false }
-    (e.press == APP && e.app().is_none()) || (e.press == HOTKEY && blooddeck.hotkey.codes(target).is_none())
+    if e.press == APP { return (try e.app()) is .Err(_) }
+    e.press == HOTKEY && blooddeck.hotkey.codes(target).is_none()
 }
 
 /// Puts what a press does in `k`.
@@ -413,10 +523,7 @@ fn Editor.write_press(e: Editor, mut k: blooddeck.config.Key) fails { blooddeck.
     let target = e.target.value.trim()
     if target.is_empty() { return }
     match e.press {
-        1 => {
-            let .Some(id) = e.app() else { fail blooddeck.config.Invalid { reason: "There is no app called $target. Pick one from the list." } }
-            k.run = ["gtk-launch", id]
-        }
+        1 => { k.run = ["gtk-launch", e.app()?] }
         2 => { k.run = blooddeck.command.split(target) catch { blooddeck.command.OpenQuote { .. } => fail blooddeck.config.Invalid { reason: "The command has a quote that never ends." } } }
         3 => {
             if blooddeck.hotkey.codes(target).is_none() { fail blooddeck.config.Invalid { reason: "$target is not a hotkey. Write it like Ctrl+Shift+M." } }
@@ -459,17 +566,31 @@ fn Chosen.value(o: Chosen) -> std.json.Value fails { blooddeck.config.Invalid } 
 /// Config text with this key's entry changed to what the form says.
 pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invalid } {
     let c = blooddeck.config.parse_explained(text)?
+    let fields = e.fields()
+    let repaint = e.kept is .Some(before) && before.other == fields.other
     let k = blooddeck.config.Key { key: e.key, label: "", icon: "", color: "", run: [], profile: "", hotkey: "", plugin: e.plugin.clone(), settings: .None }
-    for p in c.profiles {
+    for p in mut c.profiles {
         if p.name != e.profile { continue }
-        for old in p.keys {
+        for old in mut p.keys {
             // The plugin may have saved newer settings since the form opened.
-            if old.key == e.key && old.plugin == e.plugin { k = old.clone() }
+            if old.key != e.key || old.plugin != e.plugin { continue }
+            if repaint {
+                // A swatch alone mustn't rewrite settings, fill in plugin
+                // defaults or change the order of keys in a hand-written file.
+                old.color = fields.colors.0.clone()
+                old.color_on = fields.colors.1.clone()
+                old.color_off = fields.colors.2.clone()
+                if old.is_blank() { c.clear_key(e.profile, e.key)? }
+                return blooddeck.config.format(c)?
+            }
+            k = old.clone()
         }
     }
+    k.color = fields.colors.0.clone()
+    k.color_on = fields.colors.1.clone()
+    k.color_off = fields.colors.2.clone()
     k.label = e.label.value.trim().clone()
     k.icon = e.icon.clone()
-    k.color = e.color.clone()
     if e.presses { e.write_press(mut k)? }
     if e.settings.value != e.first_settings {
         let written = e.settings.value.trim()

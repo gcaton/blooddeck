@@ -14,6 +14,8 @@ pub struct Icon {
     window: image.Image
     /// Whether it fills the key and stands for the label too.
     whole: bool = false
+    /// Original SVG or glyph for a plugin icon that can change ink with its background.
+    source: str = ""
     /// The window's copy, once uploaded.
     uploaded: Option<ui.ImageId> = .None
 }
@@ -55,13 +57,21 @@ pub fn places(icon: str, config_dir: str, home: str, data_dirs: Vec<str>) -> Vec
 pub fn data_dirs() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? ""
     let out: Vec<str> = [std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(home, ".local/share")]
+    let inside = blooddeck.sandbox.is_inside()
+    if inside {
+        // Flatpak redirects XDG_DATA_HOME. The manifest also grants read
+        // access to the host's user launchers, icons and Flatpak exports.
+        let host = std.sys.Env.var_non_empty("HOST_XDG_DATA_HOME") ?? std.path.join(home, ".local/share")
+        if !out.contains(host) { out.push(host.clone()) }
+        out.push(std.path.join(host, "flatpak/exports/share"))
+    }
     let system = std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
     for dir in system.split(":") {
-        if dir.starts_with("/") { out.push(dir.clone()) }
+        if dir.starts_with("/") && !out.contains(dir) { out.push(dir.clone()) }
     }
-    if blooddeck.sandbox.is_inside() {
+    if inside {
         for dir in blooddeck.sandbox.data_dirs() {
-            out.push(dir.clone())
+            if !out.contains(dir) { out.push(dir.clone()) }
         }
     }
     out
@@ -123,8 +133,9 @@ pub fn is_drawing(icon: str) -> bool { icon.starts_with("<svg") }
 pub fn picture(name: str, drawing: str, ink: str) -> Icon fails { image.Error } {
     // The renderer would show the start of a cut-off one, or nothing.
     if !drawing.trim().ends_with("</svg>") { fail image.Error.Malformed }
-    let icon = decode(name, std.bytes.of_str(drawing.replace("currentColor", ink)), true)?
+    let icon = decode(name, std.bytes.of_str(blooddeck.colors.with_ink(drawing, ink)), true)?
     icon.whole = true
+    icon.source = drawing.clone()
     icon
 }
 

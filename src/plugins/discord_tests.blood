@@ -68,9 +68,11 @@ test "keys follow Discord and change it" {
     assert t.press(false).is_none()
     let _ = t.hear(voice("GET_VOICE_SETTINGS", false, false))
     assert t.label(false) == "Mic on" && t.label(true) == "Sound on"
+    assert t.on(false) == .Some(true) && t.on(true) == .Some(true)
     assert t.press(false) is .Some(todo) && sent(todo).contains("{\"mute\":true}")
     let _ = t.hear("{\"cmd\":\"DISPATCH\",\"evt\":\"VOICE_SETTINGS_UPDATE\",\"data\":{\"mute\":false,\"deaf\":true}}")
     assert t.label(false) == "Muted" && t.label(true) == "Deafened"
+    assert t.on(false) == .Some(false) && t.on(true) == .Some(false)
     assert t.press(false) is .Some(todo) && sent(todo).contains("{\"mute\":false,\"deaf\":false}")
     assert t.press(true) is .Some(todo) && sent(todo).contains("{\"deaf\":false}")
     // An event that leaves them out makes us ask.

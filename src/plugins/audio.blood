@@ -143,8 +143,15 @@ fn Plugin.volumes(mut p: Plugin) -> Vec<blooddeck.plugins.Device> needs { std.sy
     let levels: Map<str, str> = Map.new()
     for k in mut p.keys {
         let device = text(k.settings, "device")
+        k.on = .None
         if p.name == "audio-device" {
             k.heard = default_label(nodes, device, text(k.settings, "other"))
+            for n in nodes {
+                if n.name != device { continue }
+                for current in nodes {
+                    if current.input == n.input && current.current { k.on = .Some(current.name == device) }
+                }
+            }
             continue
         }
         let id = audio_id(nodes, device, input)
@@ -153,6 +160,9 @@ fn Plugin.volumes(mut p: Plugin) -> Vec<blooddeck.plugins.Device> needs { std.sy
         if (try levels.get(id)) is .Ok(value) { k.heard = value.clone() } else {
             k.heard = ask("wpctl", ["get-volume", id.clone()]) ?? ""
             let _ = levels.insert(id.clone(), k.heard.clone())
+        }
+        if (input || (p.name == "mute" && text(k.settings, "press") != "set")) && k.heard.starts_with("Volume:") {
+            k.on = .Some(!k.heard.contains("MUTED"))
         }
     }
     [blooddeck.plugins.Device { id: n.name.clone(), title: "${if n.input { "Input" } else { "Output" }} · ${n.title}" } for n in nodes]
@@ -224,10 +234,12 @@ fn Plugin.music(mut p: Plugin) -> Vec<blooddeck.plugins.Device> needs { std.sys.
     let list = players(metadata)
     if choose_player(list, "", p.last_player) is .Some(auto) { p.last_player = auto.name.clone() }
     for k in mut p.keys {
+        k.on = .None
         let .Some(target) = choose_player(list, text(k.settings, "player"), p.last_player) else {
             k.heard = "No player"
             continue
         }
+        if p.name == "play-pause" && text(k.settings, "press").is_empty() { k.on = .Some(target.playing) }
         let title = if text(k.settings, "shows") == "artist" && !target.artist.is_empty() { "${target.artist} · ${target.title}" } else { target.title.clone() }
         k.heard = "${if target.playing { "Pause" } else { "Play" }}\n$title"
     }

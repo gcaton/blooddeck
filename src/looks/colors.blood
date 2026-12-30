@@ -1,11 +1,32 @@
 /// Background colours of keys, written as `#rrggbb`.
 namespace blooddeck.colors
 
+/// The original background for a Hue motion or open contact alert.
+pub const MOTION: str = "#ffcc55"
+
 /// The colours offered in the window, and what to call them. The empty one is the usual grey.
 pub const PALETTE: [(str, str); 8] = [
     ("", "Plain"), ("#7d1f30", "Crimson"), ("#8a4310", "Rust"), ("#655a12", "Olive")
     ("#1f6136", "Green"), ("#12606b", "Teal"), ("#27458f", "Blue"), ("#5a2e86", "Purple")
 ]
+
+/// More saturated and lighter alternatives, in the same hue order.
+pub const BRIGHT: [(str, str); 8] = [
+    ("#08070a", "Black"), ("#d7263d", "Red"), ("#ed7523", "Orange"), ("#ffcc55", "Amber")
+    ("#2fc66b", "Emerald"), ("#16bcc7", "Turquoise"), ("#3379eb", "Cobalt"), ("#9954d9", "Violet")
+]
+
+pub const LIGHT: [(str, str); 8] = [
+    ("#ffffff", "White"), ("#ff98ac", "Pink"), ("#ffc598", "Peach"), ("#ffec91", "Lemon")
+    ("#95e9b5", "Mint"), ("#8ee9ee", "Aqua"), ("#a3caff", "Sky"), ("#dbb5ff", "Lilac")
+]
+
+/// Keep the default for a missing state or an unset override.
+pub fn background(base: str, on: str, off: str, state: Option<bool>) -> str {
+    if state == .Some(true) && !on.is_empty() { return on.clone() }
+    if state == .Some(false) && !off.is_empty() { return off.clone() }
+    base.clone()
+}
 
 /// Presets for the colour a Hue lamp emits, separate from the key's background.
 pub const LIGHTS: [(str, str); 8] = [
@@ -25,6 +46,13 @@ pub fn swatch(color: str) -> Option<u64> {
     .None
 }
 
+pub fn index_of(palette: [(str, str); 8], color: str) -> Option<u64> {
+    for i in 0..palette.len() {
+        if palette[i].0 == color { return .Some(i) }
+    }
+    .None
+}
+
 @derive(Copy, Eq, Show)
 pub struct Rgb {
     r: u8
@@ -34,17 +62,23 @@ pub struct Rgb {
 
 pub fn parse(text: str) -> Option<Rgb> {
     if text.len() != 7 || !text.starts_with("#") { return .None }
-    let digits: Vec<u8> = []
+    let digits = [0u8; 6]
     for i in 1..7u64 {
         let .Some(d) = std.enc.hex_nibble(text.byte(i)) else { return .None }
-        digits.push(d)
+        digits[i - 1] = d
     }
     .Some(Rgb { r: digits[0] * 16 + digits[1], g: digits[2] * 16 + digits[3], b: digits[4] * 16 + digits[5] })
 }
 
-/// Whether white text would be hard to read on it.
+fn linear_light(component: u8) -> f64 {
+    let c = component.to_f64() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+/// Choose whichever of our two inks has the higher contrast. Their
+/// contrast ratios cross at a relative luminance of about 0.19.
 pub fn Rgb.is_light(c: Rgb) -> bool {
-    (c.r.to_u32() * 299 + c.g.to_u32() * 587 + c.b.to_u32() * 114) / 1000 > 150
+    0.2126 * linear_light(c.r) + 0.7152 * linear_light(c.g) + 0.0722 * linear_light(c.b) > 0.19
 }
 
 /// The colour while the key is held: nearer to white, or to black if it is light already.
@@ -57,6 +91,29 @@ fn mix(from: u8, to: u32) -> u8 { ((from.to_u32() * 7 + to * 3) / 10).to_u8() }
 
 /// The colour of text and drawings on a key with that background.
 pub fn ink_on(text: str) -> str { if is_light(text) { "#18181b" } else { "#f5f5f5" } }
+
+/// Resolve the two colour choices the SVG renderer doesn't know about.
+/// Meter artwork uses light-dark(#rrggbb,#rrggbb) so its strokes and
+/// fills can switch contrast along with its text without another message.
+pub fn with_ink(drawing: str, ink: str) -> str {
+    let painted = drawing.replace("currentColor", ink)
+    let start = "light-dark("
+    if !painted.contains(start) { return painted }
+    let light = ink == "#18181b"
+    let parts = painted.split(start)
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let tail = parts[i]
+        if tail.len() >= 16 && tail.byte(7) == ',' && tail.byte(15) == ')' && parse(tail[0..7]).is_some() && parse(tail[8..15]).is_some() {
+            out.push(if light { tail[0..7] } else { tail[8..15] })
+            out.push(tail[16..tail.len()])
+        } else {
+            out.push(start)
+            out.push(tail)
+        }
+    }
+    out
+}
 
 pub fn is_light(text: str) -> bool {
     if parse(text) is .Some(c) { c.is_light() } else { false }

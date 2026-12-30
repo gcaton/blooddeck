@@ -27,3 +27,24 @@ test "pictures, own icons and apps are listed and searched" {
         assert found(list, "cat").is_empty()
     }
 }
+
+test "all matching apps are reachable by title or desktop ID, including nested launchers" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/mine/applications")?
+        std.sys.Fs.make_dir_all("/all/applications/games")?
+        for i in 0..12u64 {
+            std.sys.write_text("/all/applications/a$i.desktop", "[Desktop Entry]\nName=App $i\n")?
+        }
+        std.sys.write_text("/mine/applications/a3.desktop", "[Desktop Entry]\nHidden=true\n")?
+        std.sys.write_text("/all/applications/games/org.demo.desktop", "[Desktop Entry]\nName=Last App\n")?
+        std.sys.write_text("/mine/applications/demo.desktop", "[Desktop Entry]\nName=Last App\n")?
+        let list = apps(["/mine", "/all"])
+        assert list.len() == 13 && apps_like(list, "").len() == 13
+        assert apps_like(list, "app").len() == 13 && apps_like(list, "app 3").is_empty()
+        assert apps_like(list, "last") == [11, 12] && list[11].duplicate && list[12].duplicate
+        assert list[12].id == "games-org.demo" && apps_like(list, "DEMO last games") == [12]
+        assert apps_like(list, "games-ORG.demo.desktop") == [12]
+        assert apps_like(list, "a1") == [1, 2, 3]
+        assert apps_like(list, "not found").is_empty()
+    }
+}

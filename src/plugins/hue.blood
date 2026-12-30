@@ -93,7 +93,7 @@ struct Resource {
     white: bool = false
     color: bool = false
     mirek: u64 = 0
-    active: bool = false
+    active: Option<bool> = .None
     plug: bool = false
     offline: bool = false
     sensor: Sample = Sample {}
@@ -126,7 +126,11 @@ fn Resource.update(mut r: Resource, v: std.json.Value) {
     if v.get_view("color") is .Some(color) { r.color = color.is_object() }
     if v.get_view("status") is .Some(status) && status.get_view("active").is_some() {
         let state = text(status, "active")
-        r.active = state == "static" || state == "dynamic_palette" || state == "active"
+        r.active = match state {
+            "static" | "dynamic_palette" | "active" => .Some(true)
+            "inactive" => .Some(false)
+            _ => .None
+        }
     }
 }
 
@@ -298,9 +302,11 @@ fn Home.reading(h: Home, s: std.json.Value) -> blooddeck.meters.Reading {
     let why = r.unsupported(s)
     if !why.is_empty() { return status("Unavailable", why) }
     if what == "scene" {
-        let scene = status(brief(r.name, 20), if r.active { "$name · Active" } else { name })
-        scene.icon = if r.active { "check" } else { "star" }
-        scene.percent = if r.active { 100 } else { 0 }
+        let active = r.active ?? false
+        let scene = status(brief(r.name, 20), if active { "$name · Active" } else { name })
+        scene.on = r.active
+        scene.icon = if active { "check" } else { "star" }
+        scene.percent = if active { 100 } else { 0 }
         scene.name = "Scene"
         return scene
     }
@@ -309,6 +315,7 @@ fn Home.reading(h: Home, s: std.json.Value) -> blooddeck.meters.Reading {
     let detail = "$name · $state"
     if on && r.mirek >= 153 && r.mirek <= 500 { detail.push(" · ${(1000000 + r.mirek / 2) / r.mirek} K") }
     let reading = status(state, detail)
+    reading.on = r.on
     reading.name = brief(r.name, 18)
     if reading.name.is_empty() { reading.name = brief(name.replace("Room · ", "").replace("Zone · ", ""), 18) }
     reading.percent = if on { r.brightness ?? 100 } else { 0 }

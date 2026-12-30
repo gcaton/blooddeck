@@ -126,10 +126,10 @@ fn Studio.display(s: Studio, k: Key) -> Display {
         let .Some(on) = active else { return Display { label: "Checking", icon: "obs", detail: "Waiting for OBS status." } }
         let label = if record { if s.paused { "Paused" } else if on { "Recording" } else { "Stopped" } } else if on { "Live" } else { "Offline" }
         let icon = if record && s.paused { "pause" } else if on { "record" } else { "obs" }
-        return Display { label: label.clone(), icon, detail: "OBS · $label · $status" }
+        return Display { label: label.clone(), icon, detail: "OBS · $label · $status", on: active }
     }
     if k.target.is_empty() { return Display { label: "Pick scene", icon: "obs", detail: status } }
     if !s.has(k.target) { return Display { label: "No scene", icon: "cross", detail: "Scene not found. $status" } }
     let title = if k.name.is_empty() { brief(k.target, 24) } else { brief(k.name, 24) }
-    Display { label: move title, icon: if k.target == s.current { "check" } else { "obs" }, detail: status }
+    Display { label: move title, icon: if k.target == s.current { "check" } else { "obs" }, detail: status, on: if s.current.is_empty() { .None } else { .Some(k.target == s.current) } }
 }

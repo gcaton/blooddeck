@@ -24,8 +24,10 @@ test "OBS authentication and actual output state" {
     p.press(1)
     assert p.outbox.len() == 5 && p.outbox[4].contains("ToggleRecord")
     assert p.obs.display(p.keys[0]).label == "Stopped"
+    assert p.obs.display(p.keys[0]).on == .Some(false)
     p.hear_obs(std.json.Value.parse("{\"op\":5,\"d\":{\"eventType\":\"RecordStateChanged\",\"eventData\":{\"outputActive\":true}}}")?, "pwd")
     assert p.obs.display(p.keys[0]).label == "Recording"
+    assert p.obs.display(p.keys[0]).on == .Some(true)
     assert p.obs.press(remote_key("", "live"), 6).is_empty()
     assert p.obs.press(remote_key("missing", "scene"), 6).is_empty()
 }
@@ -68,4 +70,19 @@ test "Home Assistant only issues actions for supported entities" {
     assert home_press(k, 5).contains("toggle")
     k.value = "unavailable"
     assert home_press(k, 6).is_empty()
+}
+
+test "Home Assistant reports binary state only for devices and sensors that have it" {
+    for id in ["light.office", "switch.office", "input_boolean.office", "binary_sensor.office"] {
+        let k = remote_key(id, "show")
+        k.value = "on"
+        assert home_display(k).on == .Some(true)
+        k.value = "off"
+        assert home_display(k).on == .Some(false)
+        k.value = "unknown"
+        assert home_display(k).on.is_none()
+    }
+    let k = remote_key("sensor.weather", "show")
+    k.value = "on"
+    assert home_display(k).on.is_none()
 }

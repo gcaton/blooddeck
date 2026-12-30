@@ -15,6 +15,10 @@ test "Key Light power toggles the group together and leaves other settings alone
     assert change(key("\"action\":\"on\"")?, lit, true) == "\"on\":1"
     assert change(key("\"action\":\"off\"")?, dark, false) == "\"on\":0"
     assert reading(.Null, [dark, lit], 2).value == "1/2 on"
+    assert reading(.Null, [dark, lit], 2).on == .Some(true)
+    assert reading(.Null, [dark], 1).on == .Some(false)
+    assert reading(.Null, [dark], 2).on.is_none()
+    assert reading(.Null, [lit], 2).on == .Some(true)
     assert reading(.Null, [dark], 1).icon == "keylight-off"
     assert reading(.Null, [lit, lamp(1, 40, 200)], 2).value == "50%"
     assert reading(.Null, [lit], 2).value == "1 offline"

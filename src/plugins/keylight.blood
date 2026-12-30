@@ -232,6 +232,8 @@ fn reading(s: std.json.Value, states: Vec<blooddeck.elgato.Light>, expected: u64
     let detail = "$power  ·  ${span(low, high)}%  ·  ${span(warm, cool)} K"
     let value = if missing > 0 { "$missing offline" } else if on == 0 { "Off" } else if on != count { "$on/$count on" } else { "$level%" }
     let r = status(value, detail)
+    // The group toggle turns off if any lamp is on. Only say off if all replied.
+    if on != 0 || missing == 0 { r.on = .Some(on != 0) }
     r.percent = if on == 0 { 0 } else { level }
     if on != 0 { r.icon = "keylight" }
     let action = text(s, "action", "toggle")

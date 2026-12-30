@@ -37,6 +37,17 @@ test "the key fills up as far as the amount says" {
     assert half > 110 && half < 146
 }
 
+test "on light backgrounds a meter darkens its strokes and lightens the fill under text" {
+    let blue = level(0)
+    let chart = draw("chart", some(50), "blue") ?? ""
+    let day = blooddeck.colors.with_ink(chart, blooddeck.colors.ink_on("#ffffff"))
+    let night = blooddeck.colors.with_ink(chart, blooddeck.colors.ink_on("#000000"))
+    assert !day.contains("light-dark") && !night.contains("light-dark")
+    assert day.contains("stroke='${blue.deep}'") && day.contains("fill='${blue.ink}'")
+    assert night.contains("stroke='${blue.ink}'") && night.contains("fill='${blue.deep}'")
+    assert swatches("#ffffff")[6].0 == blue.deep && swatches("#000000")[6].0 == blue.ink
+}
+
 test "more is worse, except where it is scarce" {
     let r = some(90)
     assert r.tone_at("levels", 95) == level(99) && r.tone_at("levels", 80) == level(75) && r.tone_at("levels", 10) == level(0)

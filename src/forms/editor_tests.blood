@@ -44,6 +44,35 @@ test "opening then saving changes nothing" {
     assert Editor.open(blooddeck.config.parse(TEXT)?, 0, 3, Around {}).is_none()
 }
 
+test "state controls follow the action and save the three backgrounds independently" {
+    let text = one("\"plugin\":\"mute\",\"color\":\"#010203\"", "mute")
+    let e = opened(text, 2)?
+    assert e.states() == .Some(("Sound on", "Muted"))
+    e.paint(.On, "#005522")
+    e.paint(.Off, "#ffffff")
+    let result = e.apply(text)?
+    assert saved(e, text)?.settings.is_none()
+    let again = opened(result, 2)?
+    assert again.color.value == "#010203" && again.color_on.value == "#005522" && again.color_off.value == "#ffffff"
+    again.paint(.On, "")
+    assert saved(again, result)?.color_on == "" && saved(again, result)?.color_off == "#ffffff"
+    again.choose(option(again, "press")?, 1)
+    assert again.states().is_none()
+    assert opened(one("\"plugin\":\"timer\"", "timer"), 2)?.states() == .Some(("Running", "Stopped"))
+    assert opened(one("\"plugin\":\"cpu\"", "cpu"), 2)?.states().is_none()
+}
+
+test "choosing a colour leaves the order alone and clearing a colour-only key removes it" {
+    let e = opened(TEXT, 5)?
+    e.paint(.Base, "#e8ff88")
+    let c = blooddeck.config.parse(e.apply(TEXT)?)?
+    assert c.profiles[0].keys[0].key == 5 && c.profiles[0].keys[0].color == "#e8ff88"
+    let text = one("\"color\":\"#e8ff88\"", "clock")
+    let empty = opened(text, 2)?
+    empty.paint(.Base, "")
+    assert blooddeck.config.parse(empty.apply(text)?)?.profiles[0].keys.is_empty()
+}
+
 test "another kind of press drops the old target, and none is needed" {
     let e = opened(TEXT, 5)?
     e.pick(HOTKEY)
@@ -77,8 +106,38 @@ test "apps are known by name" {
     assert saved(e, TEXT)?.run == ["gtk-launch", "org.mozilla.firefox"]
     let again = open_with(next, 5, around)?
     assert again.press == APP && again.target.value == "Firefox"
+    for name in ["org.mozilla.firefox", "ORG.mozilla.Firefox.desktop"] {
+        e.aim(name)
+        assert !e.is_unfinished() && saved(e, TEXT)?.run == ["gtk-launch", "org.mozilla.firefox"]
+    }
     // Without the app it is still a command.
     assert opened(next, 5)?.press == COMMAND
+}
+
+test "picking a second launcher of the same name survives a label change and reopening" {
+    let around = Around { apps: [blooddeck.browse.App { id: id.clone(), title: "Editor", duplicate: true } for id in ["first", "second"]] }
+    let e = open_with(TEXT, 5, around)?
+    e.pick(APP)
+    e.aim("Editor")
+    assert e.is_unfinished() && reason(e, TEXT).contains("Several apps")
+    e.choose_app(1)
+    let next = e.apply(TEXT)?
+    let again = open_with(next, 5, around)?
+    again.label.value = "Edit"
+    assert saved(again, next)?.run == ["gtk-launch", "second"]
+    again.keep_all()
+    again.choose_app(0)
+    assert again.is_changed() && saved(again, next)?.run == ["gtk-launch", "first"]
+}
+
+test "a desktop ID conflicting with another app name needs a selection" {
+    let around = Around { apps: [blooddeck.browse.App { id: "files", title: "Explorer" }, blooddeck.browse.App { id: "other", title: "Files" }] }
+    let e = open_with(TEXT, 5, around)?
+    e.pick(APP)
+    e.aim("files")
+    assert e.is_unfinished() && reason(e, TEXT).contains("Several apps")
+    e.aim("files.desktop")
+    assert saved(e, TEXT)?.run == ["gtk-launch", "files"]
 }
 
 test "a user's own plugin keeps its settings, and newer ones it saved" {

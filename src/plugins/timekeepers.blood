@@ -93,11 +93,11 @@ fn Timepiece.timer_face(t: Timepiece, now: u64) -> Face {
     let icon = icon_for("timer", value)
     if t.done && text(t.settings, "then") == "blink" {
         let lit = blooddeck.meters.Reading { name: "Time is", value: "up", percent: if now / 500000000 % 2 == 0 { 100 } else { 0 } }
-        return Face { label: move value, icon: blooddeck.meters.draw("fill", lit, "red") ?? icon }
+        return Face { label: move value, icon: blooddeck.meters.draw("fill", lit, "red") ?? icon, reading: .Some(blooddeck.meters.switch("Timer", "Done", .Some(false))) }
     }
     let phase = if t.paused != 0 { "Paused" } else if t.resting { "Break" } else if text(t.settings, "then") == "focus" { "Focus" } else { "" }
     let label = if phase.is_empty() { value.clone() } else { "$phase $value" }
-    let r = blooddeck.meters.Reading { name: if phase.is_empty() { "Timer" } else { phase.clone() }, value: move value, percent: std.num.min(left, length) * 100 / length, scarce: true, icon: "timer" }
+    let r = blooddeck.meters.Reading { name: if phase.is_empty() { "Timer" } else { phase.clone() }, value: move value, percent: std.num.min(left, length) * 100 / length, scarce: true, icon: "timer", on: .Some(t.end != 0 && !t.done) }
     look(t.settings, if phase.is_empty() { t.name.clone() } else { "" }, Face { label: move label, icon: move icon }, move r)
 }
 
@@ -118,6 +118,6 @@ fn Timepiece.watch_face(t: Timepiece, now: u64) -> Face {
     let tenths = if text(t.settings, "shows") == "tenths" { ".${shown / 100000000 % 10}" } else { "" }
     let value = "${countdown(shown / SECOND)}$tenths"
     let title = if lap { "Lap" } else if t.since != 0 { "Running" } else if shown == 0 { "Ready" } else { "Stopped" }
-    let r = blooddeck.meters.Reading { name: title, value: value.clone(), percent: shown / SECOND % 60 * 100 / 60, calm: true, icon: "stopwatch" }
+    let r = blooddeck.meters.Reading { name: title, value: value.clone(), percent: shown / SECOND % 60 * 100 / 60, calm: true, icon: "stopwatch", on: .Some(t.since != 0) }
     look(t.settings, if lap { "" } else { t.name.clone() }, usual("stopwatch", if lap { "Lap $value" } else { value.clone() }), move r)
 }

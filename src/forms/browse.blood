@@ -1,4 +1,4 @@
-/// Everything the icon browser offers.
+/// Pictures and applications offered by the key editor.
 namespace blooddeck.browse
 
 /// The most shown at once.
@@ -56,26 +56,11 @@ pub fn scan(config_dir: str, data_dirs: Vec<str>) -> Vec<Choice> needs { std.sys
     for own in blooddeck.glyphs.LIST {
         out.push(Choice { group: .Own, icon: "${blooddeck.glyphs.PREFIX}${own.0}", title: own.1.clone() })
     }
-    let apps: Vec<Choice> = []
-    // The user's own folder comes first, and hides an entry of the same name elsewhere.
-    let files: Set<str> = Set.new()
     let icons: Set<str> = Set.new()
-    for dir in data_dirs {
-        let folder = std.path.join(dir, "applications")
-        for name in names_in(folder) {
-            if !name.ends_with(".desktop") || !files.insert(name.clone()) { continue }
-            let text = std.sys.Fs.read_text(std.path.join(folder, name)) catch {
-                std.sys.IoError { .. } => continue
-                std.Malformed { .. } => continue
-            }
-            if read_entry(text) is .Some(entry) && !entry.1.is_empty() && icons.insert(entry.1.clone()) {
-                apps.push(Choice { group: .Apps, icon: entry.1.clone(), title: entry.0.clone() })
-            }
+    for a in apps(data_dirs) {
+        if !a.icon.is_empty() && icons.insert(a.icon.clone()) {
+            out.push(Choice { group: .Apps, icon: a.icon.clone(), title: a.title.clone() })
         }
-    }
-    apps.sort_by() { a, b => std.text.lower(a.title).cmp(std.text.lower(b.title)) }
-    for a in apps {
-        out.push(Choice { group: .Apps, icon: a.icon.clone(), title: a.title.clone() })
     }
     out
 }
@@ -100,36 +85,76 @@ pub fn found(list: Vec<Choice>, query: str) -> Vec<u64> {
 pub struct App {
     id: str
     title: str
+    icon: str = ""
+    duplicate: bool = false
 }
 
-/// Every app that menus show, by name.
+/// A file in a subdirectory has dashes in its desktop ID in place of slashes.
+/// Follow individual exported launchers, but don't descend through links.
+fn launchers(folder: str, prefix: str, mut files: Set<str>, mut out: Vec<App>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return }
+    for file in entries {
+        let name = file.name
+        if name.starts_with(".") { continue }
+        let path = std.path.join(folder, name)
+        if file.kind == .Dir {
+            launchers(path, "$prefix$name-", mut files, mut out)
+            continue
+        }
+        if !name.ends_with(".desktop") || (file.kind != .File && file.kind != .Symlink) { continue }
+        let id = "$prefix${name[0..name.len() - ".desktop".len()]}"
+        // A hidden entry in the user's folder still masks a system entry.
+        if !files.insert(id.clone()) { continue }
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => continue
+            std.Malformed { .. } => continue
+        }
+        if read_entry(text) is .Some(entry) { out.push(App { id, title: entry.0.clone(), icon: entry.1.clone() }) }
+    }
+}
+
+/// Every visible launcher, even those with no icon or sharing a name or icon.
 pub fn apps(data_dirs: Vec<str>) -> Vec<App> needs { std.sys.Fs } {
     let out: Vec<App> = []
     let files: Set<str> = Set.new()
     for dir in data_dirs {
-        let folder = std.path.join(dir, "applications")
-        for name in names_in(folder) {
-            if !name.ends_with(".desktop") || !files.insert(name.clone()) { continue }
-            let text = std.sys.Fs.read_text(std.path.join(folder, name)) catch {
-                std.sys.IoError { .. } => continue
-                std.Malformed { .. } => continue
-            }
-            if read_entry(text) is .Some(entry) { out.push(App { id: name[0..name.len() - ".desktop".len()].clone(), title: entry.0.clone() }) }
+        launchers(std.path.join(dir, "applications"), "", mut files, mut out)
+    }
+    out.sort_by() { a, b =>
+        let x = std.text.lower(a.title)
+        let y = std.text.lower(b.title)
+        if x == y { a.id.cmp(b.id) } else { x.cmp(y) }
+    }
+    for i in 1..out.len() {
+        if std.text.lower(out[i].title) == std.text.lower(out[i - 1].title) {
+            out[i].duplicate = true
+            out[i - 1].duplicate = true
         }
     }
-    out.sort_by() { a, b => std.text.lower(a.title).cmp(std.text.lower(b.title)) }
     out
 }
 
-/// The apps that a search means, by index: those that start with it first.
-pub fn apps_like(list: Vec<App>, query: str, most: u64) -> Vec<u64> {
-    let wanted = std.text.lower(query)
+/// Search the whole list by name and desktop ID, with name prefixes first.
+pub fn apps_like(list: Vec<App>, query: str) -> Vec<u64> {
+    let wanted = std.text.lower(query.trim())
+    if wanted.is_empty() { return [i for i in 0..list.len()] }
+    let words = wanted.split(" ")
     let out: Vec<u64> = []
-    for start in [true, false] {
-        for i in 0..list.len() {
-            let title = std.text.lower(list[i].title)
-            if out.len() < most && title.starts_with(wanted) == start && title.contains(wanted) { out.push(i) }
+    let others: Vec<u64> = []
+    for i in 0..list.len() {
+        let title = std.text.lower(list[i].title)
+        if title.starts_with(wanted) {
+            out.push(i)
+            continue
         }
+        let id = std.text.lower(list[i].id)
+        if wanted.ends_with(".desktop") { id.push(".desktop") }
+        let matches = true
+        for word in words {
+            if !title.contains(word) && !id.contains(word) { matches = false }
+        }
+        if matches { others.push(i) }
     }
+    out.append_move(move others)
     out
 }

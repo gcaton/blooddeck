@@ -19,6 +19,8 @@ pub struct Reading {
     value: str
     /// How much, from 0 to 100.
     percent: u64
+    /// A switch's actual state. A missing reading uses the key's default colour.
+    @std.Json(omit_empty: true) on: Option<bool> = .None
     /// A preset the form can capture without making a second network request.
     @std.Json(omit_empty: true) lights: Vec<blooddeck.keylight.Sample> = []
     /// Seconds east of UTC for clock and date previews.
@@ -43,6 +45,11 @@ pub struct Reading {
     @std.Json(omit_empty: true) bridge: str = ""
 }
 
+/// A switch can report its state without measuring an amount.
+pub fn switch(name: str, value: str, on: Option<bool>) -> Reading {
+    Reading { name: name.clone(), value: value.clone(), percent: 0, on }
+}
+
 /// Every look: what it's called in the settings, and in the window.
 pub const LOOKS: [(str, str); 12] = [
     ("fill", "Fill"),
@@ -60,7 +67,10 @@ pub const LOOKS: [(str, str); 12] = [
 ]
 
 /// Every way to colour them. The first follows the amount.
-pub const COLORS: [(str, str); 4] = [("levels", "Follows the amount"), ("plain", "White"), ("red", "Red"), ("blue", "Blue")]
+pub const COLORS: [(str, str); 9] = [
+    ("levels", "Automatic"), ("plain", "Match text"), ("red", "Red"), ("orange", "Orange"), ("yellow", "Yellow")
+    ("green", "Green"), ("teal", "Teal"), ("blue", "Blue"), ("purple", "Purple")
+]
 
 /// The picture for a look, or `.None` if there is no such look.
 pub fn draw(look: str, r: Reading, picked: str) -> Option<str> {
@@ -96,12 +106,35 @@ fn Reading.tone(r: Reading, color: str) -> Tone { r.tone_at(color, r.percent) }
 
 fn Reading.tone_at(r: Reading, color: str, percent: u64) -> Tone {
     if r.alert { return level(100) }
+    if fixed(color) is .Some(t) { return t.clone() }
+    level(if r.calm { 0 } else if r.scarce { 100 - std.num.min(percent, 100) } else { percent })
+}
+
+fn fixed(color: str) -> Option<Tone> {
     match color {
-        "plain" => Tone { ink: "currentColor", deep: "currentColor" }
-        "red" => Tone { ink: "#ff6b70", deep: "#a3182d" }
-        "blue" => Tone { ink: "#8fc1e3", deep: "#2b5876" }
-        _ => level(if r.calm { 0 } else if r.scarce { 100 - std.num.min(percent, 100) } else { percent })
+        "plain" => .Some(Tone { ink: "currentColor", deep: "currentColor" })
+        "red" => .Some(level(100))
+        "orange" => .Some(level(75))
+        "yellow" => .Some(Tone { ink: "#ffe059", deep: "#75620e" })
+        "green" => .Some(Tone { ink: "#63e491", deep: "#186638" })
+        "teal" => .Some(Tone { ink: "#53ddd6", deep: "#126266" })
+        "blue" => .Some(level(0))
+        "purple" => .Some(Tone { ink: "#c79dff", deep: "#653794" })
+        _ => .None
     }
+}
+
+/// The palette uses the very same ink as the selected meter.
+pub fn swatches(background: str) -> [(str, str); 8] {
+    let palette = blooddeck.colors.PALETTE
+    for i in 0..palette.len() {
+        let (name, title) = COLORS[i + 1]
+        if fixed(name) is .Some(t) {
+            let ink = blooddeck.colors.with_ink(t.line(), blooddeck.colors.ink_on(background))
+            palette[i] = (move ink, title.clone())
+        }
+    }
+    palette
 }
 
 /// Blue while all is well, then amber, then red.
@@ -110,7 +143,14 @@ fn level(bad: u64) -> Tone {
 }
 
 /// A large area in the deep colour. The colour of text needs to let the text show.
-fn Tone.area(t: Tone) -> str { if t.deep == "currentColor" { "stroke='none' fill='currentColor' fill-opacity='0.3'" } else { "stroke='none' fill='${t.deep}'" } }
+fn Tone.area(t: Tone) -> str {
+    if t.deep == "currentColor" { "stroke='none' fill='currentColor' fill-opacity='0.3'" }
+    else { "stroke='none' fill='light-dark(${t.ink},${t.deep})'" }
+}
+
+fn Tone.line(t: Tone) -> str {
+    if t.ink == "currentColor" { "currentColor" } else { "light-dark(${t.deep},${t.ink})" }
+}
 
 fn n(x: f64) -> str { blooddeck.lettering.n(x) }
 
@@ -151,7 +191,7 @@ fn drop_path(top: f64) -> str {
 }
 
 fn drop(r: Reading, color: str) -> str {
-    let blood = if color == "levels" { BLOOD } else { r.tone(color).ink }
+    let blood = if color == "levels" { BLOOD } else { r.tone(color).line() }
     let full = if r.percent == 0 { "" } else { "<path stroke='none' fill='$blood' d='${drop_path(66.0 - share(r.percent) * 56.0)}'/>" }
     let words = "${r.name} ${r.value}"
     "$full<path stroke-width='2.5' stroke-opacity='0.55' d='${drop_path(8.0)}'/>${value(words, 50.0, 89.0, if words.len() > 9 { 16.0 } else { 21.0 })}"
@@ -171,7 +211,7 @@ fn chart(r: Reading, t: Tone) -> str {
         if i == skip { start = x }
         line.push("${if i == skip { "M" } else { "L" }}${n(x)} ${n(97.0 - share(r.history[i]) * 36.0)}")
     }
-    "<path ${t.area()} d='${line}V102H${n(start)}z'/><path stroke='${t.ink}' stroke-width='2.5' d='$line'/>"
+    "<path ${t.area()} d='${line}V102H${n(start)}z'/><path stroke='${t.line()}' stroke-width='2.5' d='$line'/>"
 }
 
 /// The last measurements as columns.
@@ -184,21 +224,21 @@ fn bars(r: Reading, t: Tone) -> str {
             out.push("<path stroke-linecap='butt' stroke-width='5' stroke-opacity='$UNLIT' d='M${n(x)} 93v-1.5'/>")
             continue
         }
-        out.push("<path stroke-linecap='butt' stroke='${t.ink}' stroke-width='5' d='M${n(x)} 93V${n(91.5 - share(r.history[skip + i - first]) * 32.0)}'/>")
+        out.push("<path stroke-linecap='butt' stroke='${t.line()}' stroke-width='5' d='M${n(x)} 93V${n(91.5 - share(r.history[skip + i - first]) * 32.0)}'/>")
     }
     out
 }
 
 fn ring(r: Reading, t: Tone) -> str {
     let lit = blooddeck.lettering.arc(50.0, 50.0, 40.0, 0.0, share(r.percent))
-    let on = if lit.is_empty() { "" } else { "<path stroke-linecap='butt' stroke='${t.ink}' stroke-width='8' d='$lit'/>" }
+    let on = if lit.is_empty() { "" } else { "<path stroke-linecap='butt' stroke='${t.line()}' stroke-width='8' d='$lit'/>" }
     "<circle cx='50' cy='50' r='40' stroke-width='8' stroke-opacity='$UNLIT'/>$on${blooddeck.lettering.text(r.name, 50.0, 40.0, 15.0, 52.0, .Semibold)}${blooddeck.lettering.text(r.value, 50.0, 67.0, 28.0, 64.0, .Bold)}"
 }
 
 /// Half a ring, from the left over the top to the right.
 fn gauge(r: Reading, t: Tone) -> str {
     let lit = blooddeck.lettering.arc(50.0, 56.0, 38.0, -0.25, share(r.percent) / 2.0 - 0.25)
-    let on = if lit.is_empty() { "" } else { "<path stroke-linecap='butt' stroke='${t.ink}' stroke-width='9' d='$lit'/>" }
+    let on = if lit.is_empty() { "" } else { "<path stroke-linecap='butt' stroke='${t.line()}' stroke-width='9' d='$lit'/>" }
     "<path stroke-linecap='butt' stroke-width='9' stroke-opacity='$UNLIT' d='${blooddeck.lettering.arc(50.0, 56.0, 38.0, -0.25, 0.25)}'/>$on${blooddeck.lettering.text(r.value, 50.0, 60.0, 26.0, 62.0, .Bold)}${label(r.name, 50.0, 84.0, 18.0)}"
 }
 
@@ -207,7 +247,7 @@ fn blocks(r: Reading, t: Tone) -> str {
     let out = ""
     let lit = (std.num.min(r.percent, 100) + 5) / 10
     for i in 0..10u64 {
-        let shade = if i < lit { "stroke='${t.ink}'" } else { "stroke-opacity='$UNLIT'" }
+        let shade = if i < lit { "stroke='${t.line()}'" } else { "stroke-opacity='$UNLIT'" }
         out.push("<path stroke-linecap='butt' $shade stroke-width='5' d='M72 ${n(88.0 - i.to_f64() * 8.4)}H91'/>")
     }
     "$out${blooddeck.lettering.text(r.name, 37.0, 42.0, 17.0, 60.0, .Semibold)}${blooddeck.lettering.text(r.value, 37.0, 72.0, if r.value.len() > 3 { 25.0 } else { 30.0 }, 62.0, .Bold)}"
@@ -222,7 +262,7 @@ fn cores(r: Reading, color: str) -> str {
     for i in 0..count {
         let amount = if r.parts.is_empty() { r.percent } else { r.parts[i] }
         let x = 6.0 + step * (i.to_f64() + 0.5)
-        out.push("<path stroke-linecap='butt' stroke-width='$weight' stroke-opacity='$UNLIT' d='M${n(x)} 93V32'/><path stroke-linecap='butt' stroke='${r.tone_at(color, amount).ink}' stroke-width='$weight' d='M${n(x)} 93V${n(92.0 - share(amount) * 60.0)}'/>")
+        out.push("<path stroke-linecap='butt' stroke-width='$weight' stroke-opacity='$UNLIT' d='M${n(x)} 93V32'/><path stroke-linecap='butt' stroke='${r.tone_at(color, amount).line()}' stroke-width='$weight' d='M${n(x)} 93V${n(92.0 - share(amount) * 60.0)}'/>")
     }
     out
 }
@@ -230,7 +270,7 @@ fn cores(r: Reading, color: str) -> str {
 fn thermometer(r: Reading, t: Tone) -> str {
     let top = 46.0 - share(r.percent) * 35.0
     let glass = "M12 46V13a6 6 0 0 1 12 0V46a10 10 0 1 1-12 0z"
-    "<path stroke-width='2' d='$glass'/><circle cx='18' cy='54' r='6.6' stroke='none' fill='${t.ink}'/><path stroke='${t.ink}' stroke-width='5.4' d='M18 54V${n(top)}'/><path stroke-width='1.4' stroke-opacity='0.6' d='M28 15h4M28 25h4M28 35h4'/>${blooddeck.lettering.line(r.name, 50.0, 41.0, 7.5, 32.0)}${blooddeck.lettering.line(r.value, 50.0, 54.0, 12.0, 34.0)}"
+    "<path stroke-width='2' d='$glass'/><circle cx='18' cy='54' r='6.6' stroke='none' fill='${t.line()}'/><path stroke='${t.line()}' stroke-width='5.4' d='M18 54V${n(top)}'/><path stroke-width='1.4' stroke-opacity='0.6' d='M28 15h4M28 25h4M28 35h4'/>${blooddeck.lettering.line(r.name, 50.0, 41.0, 7.5, 32.0)}${blooddeck.lettering.line(r.value, 50.0, 54.0, 12.0, 34.0)}"
 }
 
 /// A battery lying down.
@@ -250,7 +290,7 @@ pub fn list(items: Vec<Reading>) -> str {
     for i in 0..count {
         let base = 8.0 + step * (i.to_f64() + 0.5) + size * 0.34
         out.push(blooddeck.lettering.text(items[i].name, 28.0, base, size, 40.0, .Semibold))
-        let ink = if items[i].percent < 75 { "currentColor" } else { level(items[i].percent).ink }
+        let ink = if items[i].percent < 75 { "currentColor" } else { level(items[i].percent).line() }
         out.push(blooddeck.lettering.text_in(ink, items[i].value, 74.0, base, size, 40.0, .Bold))
     }
     blooddeck.lettering.wide_sheet(out)

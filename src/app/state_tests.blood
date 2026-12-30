@@ -103,6 +103,92 @@ test "what a bundled plugin drew stays through a change of the config" {
     assert s.labels[2] == "" && s.labels[3] == "" && s.reading(2).is_none()
 }
 
+test "state colours follow readings from the owner and fall back after a disconnect" {
+    let text = """
+    {"profiles":[{"name":"a","keys":[{"key":2,"plugin":"mute","icon":"blooddeck:mute",
+        "color":"#223344","color_off":"#ffffff","color_on":"#105533"}]}],"plugins":[{"name":"mute"}]}
+    """
+    let s = State.new(blooddeck.config.parse(text)?)
+    s.peers.push(blooddeck.plugins.Peer { fd: 9, name: "mute" })
+    let muted = blooddeck.meters.switch("Sound", "Muted", .Some(false))
+    assert std.json.decode<blooddeck.meters.Reading>(std.json.encode(muted))?.on == .Some(false)
+    s.put_reading("other", 2, muted)
+    assert s.color_on(2) == "#223344" && s.switch_on(2).is_none()
+    s.put_reading("mute", 2, muted)
+    assert s.color_on(2) == "#ffffff" && s.icon_names[2].ends_with(blooddeck.glyphs.DARK)
+    s.set_config(blooddeck.config.parse(text.replace("#ffffff", "#eeeeee"))?, "a")
+    assert s.color_on(2) == "#eeeeee" && s.icon_names[2].ends_with(blooddeck.glyphs.DARK)
+    s.put_reading("mute", 2, blooddeck.meters.switch("Sound", "On", .Some(true)))
+    assert s.color_on(2) == "#105533" && s.icon_names[2] == "blooddeck:mute"
+    s.reset_plugin_keys("mute")
+    assert s.color_on(2) == "#223344" && s.switch_on(2).is_none()
+}
+
+test "light crosses empty and populated keys but holds and state colours take priority" {
+    let c = blooddeck.config.parse(TEXT)?
+    c.set_theme(.None, .Some(blooddeck.themes.Theme { palette: "aurora", effect: "sweep" }))?
+    c.set_theme(.Some("b"), .Some(blooddeck.themes.Theme {}))?
+    c.profiles[0].keys[1].color_on = "#ed7523"
+    let s = State.new(move c)
+    assert s.color_on(0) == "#502477" && s.color_on(14) == "#07543e"
+    assert !s.advance_surface(0)
+    assert s.advance_surface(800_000_000) && s.surface.lights[0].phase.is_some() && s.surface.lights[1].phase.is_some()
+    assert !s.advance_surface(800_000_001)
+    s.held[0] = true
+    assert s.advance_surface(800_000_002) && s.surface.lights[0].phase.is_none()
+    s.put_reading("p", 2, blooddeck.meters.switch("Power", "On", .Some(true)))
+    assert s.advance_surface(1_200_000_000) && s.surface.lights[2].phase.is_none() && s.color_on(2) == "#ed7523"
+    s.put_reading("p", 2, blooddeck.meters.switch("Power", "Off", .Some(false)))
+    assert s.advance_surface(1_200_000_001) && s.surface.lights[2].phase.is_some() && s.color_on(2) == s.themed(2)
+    s.show_profile(1)
+    assert !s.show_effects() && s.surface.lights.is_empty() && s.color_on(14).is_empty()
+}
+
+test "changing an external key colour keeps the state but replacing its program clears it" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    s.peers.push(blooddeck.plugins.Peer { fd: 9, name: "p" })
+    s.put_reading("p", 2, blooddeck.meters.switch("Lamp", "Off", .Some(false)))
+    let c = blooddeck.config.parse(TEXT)?
+    c.profiles[0].keys[1].color_off = "#990011"
+    s.set_config(c.clone(), "a")
+    assert s.color_on(2) == "#990011" && s.switch_on(2) == .Some(false)
+    c.plugins[0].run = ["other"]
+    s.set_config(move c, "a")
+    assert s.color_on(2).is_empty() && s.switch_on(2).is_none()
+}
+
+test "a pure colour edit keeps a running key but a changed action needs a new plugin view" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    let id = s.context("p", 2)
+    s.held[2] = true
+    s.put_reading("p", 2, blooddeck.meters.switch("Lamp", "On", .Some(true)))
+    assert s.plugin_label("p", 2, "Playing")
+    let c = blooddeck.config.parse(TEXT)?
+    c.profiles[0].keys[1].color_on = "#ffeedd"
+    c.theme = .Some(blooddeck.themes.Theme { palette: "aurora" })
+    assert s.restyle(c)
+    assert s.labels[2] == "Playing" && s.context("p", 2) == id && s.held[2]
+    assert s.color_on(0) == "#502477" && s.color_on(2) == "#ffeedd"
+    c.profiles[0].keys[1].settings = .Some(std.json.Value.parse("{}")?)
+    c.theme = .None
+    assert !s.restyle(c) && s.color_on(0) == "#502477"
+    c.profiles[0].keys[1].settings = .None
+    c.profiles[1].keys[0].label = "Home"
+    assert !s.restyle(c) && s.config.profiles[1].keys[0].label == "Back"
+}
+
+test "a theme can change while a count and brightness are waiting to be saved" {
+    let c = blooddeck.config.parse(TEXT)?
+    let s = State.new(c.clone())
+    s.config.brightness = .Some(63)
+    s.brightness_unsaved = true
+    assert s.save_reply("p", 2, 0, std.json.Value.parse("{\"count\":7}")?)
+    c.theme = .Some(blooddeck.themes.Theme { palette: "ocean" })
+    assert s.restyle(c) && s.color_on(0) == "#121d51"
+    assert s.brightness_unsaved && s.config.brightness == .Some(63)
+    assert s.unsaved.len() == 1 && s.plugin_view("p")[0].settings.encode() == "{\"count\":7}"
+}
+
 test "places and free keys" {
     let s = State.new(blooddeck.config.parse(TEXT)?)
     assert s.place(7) == "row 2, key 3" && !s.is_free(2) && s.first_free() == .Some(1)

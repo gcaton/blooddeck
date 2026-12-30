@@ -1,11 +1,14 @@
 """Two local WebSocket peers, with a real client. No Discord, OBS or home needed."""
 import base64
 import hashlib
+import io
 import json
 import socket
 import struct
 import threading
 import time
+
+from PIL import Image
 
 from harness import Session, Window, until
 
@@ -106,10 +109,11 @@ with Session() as s:
     obs, home = Server(True), Server(False)
     obs_file = s.config.with_name("obs.json")
     s.config.with_name("home-assistant.json").write_text(json.dumps(dict(url=home.url, secret="homeTestToken")))
-    keys = [dict(key=0, plugin="obs", settings=dict(action="record")),
-            dict(key=1, plugin="obs", settings=dict(action="scene", scene="Slides")),
+    colors = dict(color_on="#cc3355", color_off="#12606b")
+    keys = [dict(key=0, plugin="obs", settings=dict(action="record"), **colors),
+            dict(key=1, plugin="obs", settings=dict(action="scene", scene="Slides"), **colors),
             dict(key=2, plugin="obs", settings=dict(action="live")),
-            dict(key=3, plugin="home-assistant", settings=dict(entity="light.desk", action="toggle")),
+            dict(key=3, plugin="home-assistant", settings=dict(entity="light.desk", action="toggle"), **colors),
             dict(key=4, plugin="home-assistant", settings=dict(entity="sensor.temp", action="toggle")),
             dict(key=5, plugin="home-assistant", settings=dict(entity="scene.work", action="on")),
             dict(key=6, profile="away")]
@@ -131,10 +135,18 @@ with Session() as s:
     assert until(lambda: len(obs.seen) >= 4), (obs.errors, len(obs.seen), obs.connections)
     s.check("all three OBS keys share an authenticated link", obs.connections == 1 and not obs.errors, obs.errors)
     s.check("no credentials in arguments", not s.processes("studio123") and not s.processes("homeTestToken"))
-    time.sleep(.6)
+
+    def state_color(i, on):
+        pixel = Image.open(io.BytesIO(deck.images[i])).convert("RGB").getpixel((3, 3))
+        expected = bytes.fromhex(colors["color_on" if on else "color_off"][1:])
+        return max(abs(a - b) for a, b in zip(pixel, expected)) < 15
+
+    # The server seeing a request doesn't mean the client has its reply yet.
+    s.check("stopped, inactive and off use their off colours", until(lambda: all(state_color(i, False) for i in (0, 1, 3))))
     w.click_key(1)
     w.click_on("side/form/option1/list1")
-    s.check("OBS scene choices appear in the form", w.place("side/form/option1/picks/pick2") is not None)
+    w.shot("scenes.png")
+    s.check("OBS scene choices appear in the form", until(lambda: w.place("side/form/option1/picks/pick2") is not None, 3))
     w.press("Escape")
     time.sleep(.3)
 
@@ -147,9 +159,11 @@ with Session() as s:
 
     s.check("program scene changes on press", changes(1, lambda: deck.tap(1)) and obs.current == "Slides")
     s.check("recording updates after the server replies", changes(0, lambda: deck.tap(0)) and obs.recording)
+    s.check("the active scene and recording are lit", until(lambda: state_color(1, True) and state_color(0, True)))
     obs.recording = False
     s.check("stopping recording externally changes the key", changes(0, lambda: obs.send(
         dict(op=5, d=dict(eventType="RecordStateChanged", eventData=dict(outputActive=False))))))
+    s.check("an external stop clears the recording colour", until(lambda: state_color(0, False)))
     deck.tap(2)
     deck.tap(4)
     time.sleep(.4)
@@ -162,6 +176,9 @@ with Session() as s:
     s.check("toggle light and activate scene", until(lambda: len(home.seen) >= 4) and [
         (m["service"], m["target"]["entity_id"]) for m in home.seen[2:]] == [
         ("toggle", "light.desk"), ("turn_on", "scene.work")])
+    s.check("a press alone cannot change the light colour", state_color(3, False))
+    home.send(dict(type="event", id=1, event=dict(c={"light.desk": {"+": dict(s="on")}})))
+    s.check("the confirmed light state changes its colour", until(lambda: state_color(3, True)))
     before = len(obs.seen)
     obs.conn.shutdown(socket.SHUT_RDWR)
     s.check("OBS reconnects and asks for all state without replaying a press", until(lambda: len(obs.seen) >= before + 4, 10)

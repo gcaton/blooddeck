@@ -18,6 +18,7 @@ fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs, std.sys.Env, std.
         if blooddeck.hid.find()? is .Some(found) {
             s.deck = std.os.into_raw(std.sys.Fs.open(found.path, .ReadWrite)?)
             s.model = blooddeck.devices.by_product(found.model.product) ?? blooddeck.devices.usual()
+            s.prepare_surface(true)
             s.forget_drawn()
             s.firmware = blooddeck.hid.firmware(s.deck, s.model) catch { std.os.Errno { code } => "unknown (errno $code)" }
             s.dimmed = .None
@@ -76,14 +77,24 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc
 
 /// Draws every deck key whose picture is out of date.
 fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.os.Libc, ui.WindowHost } {
-    if s.deck < 0 { return }
+    if s.deck < 0 || s.model.pixels == 0 { return }
     r.fit(s.model.side())
     for key in 0..s.model.keys() {
         let paint = blooddeck.render.Paint { look: s.look(key), color: s.color_on(key) }
         let want = "${s.held[key]} ${paint.color} ${s.icon_names[key]} ${s.labels[key]}"
-        if s.drawn[key] == want { continue }
+        let animated = key < s.surface.lights.len()
+        if s.drawn[key] == want {
+            if !animated || !s.surface.lights[key].changed { continue }
+        } else if animated { s.surface.lights[key].foreground = .None }
         try {
-            let pixels = if s.icon_on(key) is .Some(i) { r.icon_pixels(s.labels[key], paint, s.icons[i])? } else { r.pixels(s.labels[key], paint) }
+            let pixels: Vec<u8> = []
+            if animated && s.surface.lights[key].phase.is_some() {
+                if s.surface.lights[key].foreground.is_none() {
+                    let f = r.foreground(s.labels[key], s.icons, s.icon_on(key), blooddeck.colors.is_light(paint.color))?
+                    s.surface.lights[key].foreground = .Some(move f)
+                }
+                if s.surface.lights[key].foreground is .Some(f) { pixels = f.over(r.side, s.surface.lights[key].pixels) }
+            } else if s.icon_on(key) is .Some(i) { pixels = r.icon_pixels(s.labels[key], paint, s.icons[i])? } else { pixels = r.pixels(s.labels[key], paint) }
             blooddeck.hid.draw(s.deck, s.model, key, blooddeck.art.key_picture(s.model, pixels)?)?
         } catch {
             std.os.Errno { .. } => {

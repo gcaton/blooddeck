@@ -71,12 +71,29 @@ fn Desk.face(d: Desk, k: blooddeck.plugins.PluginKey) -> (str, str) {
     }
 }
 
+fn Desk.state(d: Desk, k: blooddeck.plugins.PluginKey) -> Option<bool> {
+    match action(k) {
+        "awake" => if d.failed { .None } else { .Some(d.blocked) }
+        "brightness" => {
+            if blooddeck.measuring.text(k.settings, "way") != "pair" { return .None }
+            let day = d.bright == .Some(level(k.settings, "percent", 80))
+            let evening = d.bright == .Some(level(k.settings, "evening", 25))
+            if day != evening { .Some(day) } else { .None }
+        }
+        _ => d.quiet
+    }
+}
+
 fn Desk.paint(mut d: Desk, deck: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
     for i in 0..d.keys.len() {
         let face = d.face(d.keys[i])
-        if d.shown[i] == face.0 { continue }
-        d.shown[i] = face.0.clone()
         let k = d.keys[i]
+        let on = d.state(k)
+        let stamp = "$on ${face.0}"
+        if d.shown[i] == stamp { continue }
+        d.shown[i] = move stamp
+        let reading = blooddeck.meters.switch("Desktop", face.0, on)
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, reading), k.context ?? 0))?
         std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, face.0), k.context ?? 0))?
         std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}${face.1}"), k.context ?? 0))?
     }

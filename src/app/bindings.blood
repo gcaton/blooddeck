@@ -1,6 +1,7 @@
 /// Runtime identities belong to configured actions. They never go in config.json.
 namespace blooddeck.state
 
+@derive(Eq)
 pub struct Binding {
     id: u64
     plugin: str

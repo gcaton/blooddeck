@@ -13,6 +13,12 @@ struct Places {
 /// Switches to edited config text, showing the profile called `show` if there is one. Text with
 /// mistakes leaves the running config alone.
 fn use_config(mut s: blooddeck.state.State, text: str, show: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    load_config(mut s, text, show, at, false)
+}
+
+/// An edit in place may only change colours. Moves, imports, replacements
+/// and external reloads always establish the new view with the plugins.
+fn load_config(mut s: blooddeck.state.State, text: str, show: str, at: Places, editing: bool) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     let config = blooddeck.config.parse_explained(text) catch {
         blooddeck.config.Invalid { reason } => {
             s.config_error = "config.json: $reason"
@@ -21,6 +27,10 @@ fn use_config(mut s: blooddeck.state.State, text: str, show: str, at: Places) ne
     }
     s.config_error = ""
     s.status = ""
+    if editing && s.restyle(config) {
+        load_icons(mut s, at.config_dir)
+        return
+    }
     let stop = blooddeck.config.plugins_missing(s.config, config)
     let start = blooddeck.config.plugins_missing(config, s.config)
     s.set_config(move config, show)
@@ -60,7 +70,7 @@ fn commit(mut s: blooddeck.state.State, mut text: str, next: str, field: str, at
     if next == text { return }
     s.remember(text, field)
     text = next.clone()
-    use_config(mut s, text, s.profile_name(), at)
+    load_config(mut s, text, s.profile_name(), at, true)
 }
 
 /// Changes the config with `edit`, or says why not.
@@ -99,7 +109,9 @@ fn save_form(mut s: blooddeck.state.State, mut text: str, field: str, at: Places
             return false
         }
     }
-    if field.is_empty() { s.editor.keep_all() }
+    // A later colour edit must compare with the last saved fields, even
+    // if those were saved by the typing timer. Credentials wait for Enter.
+    if field.is_empty() || (!s.editor.wants_app() && !s.editor.wants_service()) { s.editor.keep_all() }
     commit(mut s, mut text, next, field, at)
     true
 }
@@ -131,7 +143,13 @@ fn show_key(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs, std.s
     s.drop_choices()
     s.panel = .Library
     let .Some(key) = s.chosen else { return }
-    let around = blooddeck.editor.Around { found: blooddeck.catalog.look_around(), apps: blooddeck.browse.apps(blooddeck.icons.data_dirs()) }
+    let around = blooddeck.editor.Around { found: blooddeck.catalog.look_around() }
+    // Only a saved launcher needs the app list to recognise its target.
+    for k in s.config.profiles[s.profile].keys {
+        if k.key == key && k.run.len() == 2 && k.run[0] == "gtk-launch" {
+            around.apps = blooddeck.browse.apps(blooddeck.icons.data_dirs())
+        }
+    }
     for f in s.discovered {
         around.found.push(f.clone())
     }
@@ -141,6 +159,15 @@ fn show_key(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs, std.s
     if s.editor.wants_service() && blooddeck.accounts.saved(s.editor.plugin) is .Some(login) { s.editor.show_app(login.url) }
     if s.editor.wants_app() && blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
     s.panel = .EditKey
+}
+
+/// Read the application folders when the picker opens, so editing a
+/// colour or browsing other plugins needn't scan installed applications.
+fn pick_press(mut e: blooddeck.editor.Editor, press: u64) needs { std.sys.Env, std.sys.Fs } {
+    e.pick(press)
+    if press == blooddeck.editor.APP && e.selected_app.is_none() {
+        e.apps = blooddeck.browse.apps(blooddeck.icons.data_dirs())
+    }
 }
 
 /// Chooses a key that was clicked, or no key if it was chosen already.
@@ -177,7 +204,7 @@ fn put_item(mut s: blooddeck.state.State, id: str, key: Option<u64>, mut text: s
     s.chosen = .Some(to)
     show_key(mut s)
     // Whoever takes a hotkey wants to say which.
-    if item.plugin.is_empty() && s.panel == .EditKey { s.editor.press = item.press }
+    if item.plugin.is_empty() && s.panel == .EditKey { pick_press(mut s.editor, item.press) }
 }
 
 /// Opens the profile that something was held over, to drop it there.
@@ -360,6 +387,7 @@ fn undo(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys
             return
         }
     }
+    let same_bindings = s.bindings == before.bindings
     s.bindings = before.bindings.clone()
     text = next
     if before.restore_profile is .Some(profile) {
@@ -367,7 +395,7 @@ fn undo(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys
         s.forget_drawn()
         use_config(mut s, text, profile, at)
         s.transfer.note = "Restored the previous configuration."
-    } else { use_config(mut s, text, s.profile_name(), at) }
+    } else { load_config(mut s, text, s.profile_name(), at, same_bindings) }
     refresh(mut s)
 }
 

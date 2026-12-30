@@ -68,6 +68,7 @@ struct Display {
     label: str
     icon: str
     detail: str
+    on: Option<bool> = .None
 }
 
 fn Board.paint(mut p: Board, deck: std.os.Fd, label: str, detail: str) needs { std.sys.Net } fails { std.sys.IoError } {
@@ -79,12 +80,12 @@ fn Board.paint(mut p: Board, deck: std.os.Fd, label: str, detail: str) needs { s
         let face = if !p.online { Display { label: label.clone(), icon: p.name.clone(), detail: detail.clone() } }
             else if p.name == "obs" { p.obs.display(k) } else { home_display(k) }
         if !p.warning.is_empty() { face.detail = p.warning.clone() }
-        let stamp = "${face.icon}\n${face.label}\n${face.detail}"
+        let stamp = "${face.on}\n${face.icon}\n${face.label}\n${face.detail}"
         if stamp == k.painted { continue }
         k.painted = move stamp
-        let r = blooddeck.meters.Reading { name: p.name.clone(), value: face.label.clone(), percent: 0, detail: face.detail.clone() }
+        let r = blooddeck.meters.Reading { name: p.name.clone(), value: face.label.clone(), percent: 0, detail: face.detail.clone(), on: face.on }
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, r), k.context))?
         std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, face.label), k.context))?
         std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}${face.icon}"), k.context))?
-        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, r), k.context))?
     }
 }

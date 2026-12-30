@@ -51,3 +51,15 @@ with Session(model) as s:
     w.rename("new")
     s.check(f"{name}: the last key can be edited in the window", until(lambda: s.entry(last)["label"] == "new"), s.load())
     s.check(f"{name}: keys it doesn't have are kept", s.entry(35) == {"key": 35, "label": "far"})
+    # Reload an animated theme, including on the decks that take BMPs.
+    before = deck.drawn.copy()
+    themed = s.load()
+    themed["theme"] = {"palette": "ocean", "effect": "ripple" if model.rows > 2 else "wave"}
+    s.save(themed)
+    if model.pixels:
+        s.check(f"{name}: moving light reaches the last key", until(lambda: deck.drawn[last] > before[last] + 3), deck.drawn)
+        w.shot("effect.png")
+        s.check(f"{name}: colour overrides survive the effect", deck.middle(0)[0] > 200)
+    else:
+        time.sleep(1.5)
+        s.check(f"{name}: themes don't try to draw on the pedal", app.alive() and not deck.drawn)

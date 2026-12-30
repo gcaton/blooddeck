@@ -14,6 +14,8 @@ struct Shown {
     down: u64 = 0
     talking: str = ""
     heard: str = ""
+    /// Audio state is independent of the song title or user-supplied label.
+    on: Option<bool> = .None
     failure: str = ""
     failure_until: u64 = 0
     target: str = ""
@@ -142,9 +144,9 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
             let face = p.face(i, now)
             let label = face.label.clone()
             let icon = face.icon.clone()
-            if icon != p.keys[i].icon {
-                std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_icon(p.keys[i].key, icon), p.keys[i].context)))?
-                p.keys[i].icon = move icon
+            if face.reading.is_none() && (name == "microphone" || name == "audio-device" || name == "play-pause" || name == "mute") {
+                let on: Option<bool> = if p.keys[i].failure.is_empty() { p.keys[i].on } else { .None }
+                face.reading = .Some(blooddeck.meters.switch(name, label, on))
             }
             if face.reading is .Some(r) {
                 let old = if p.keys[i].reading is .Some(was) { was == r } else { false }
@@ -152,6 +154,10 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
                     std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_reading(p.keys[i].key, r), p.keys[i].context)))?
                     p.keys[i].reading = .Some(r.clone())
                 }
+            }
+            if icon != p.keys[i].icon {
+                std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_icon(p.keys[i].key, icon), p.keys[i].context)))?
+                p.keys[i].icon = move icon
             }
             if label == p.keys[i].label { continue }
             std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_label(p.keys[i].key, label), p.keys[i].context)))?
@@ -418,7 +424,7 @@ fn Plugin.face(mut p: Plugin, i: u64, now: u64) -> Face needs { std.sys.Process,
             if heard.is_empty() && !text(settings, "device").is_empty() { return usual(name, "Missing") }
             let value = volume_label(heard)
             let percent = std.num.parse_u64(value.replace("%", "")) ?? 0
-            let r = blooddeck.meters.Reading { name: "Volume", value: value.clone(), percent: std.num.min(percent, 100), calm: true, icon: name.clone() }
+            let r = blooddeck.meters.Reading { name: "Volume", value: value.clone(), percent: std.num.min(percent, 100), calm: true, icon: name.clone(), on: p.keys[i].on }
             if name == "mute" { return look(settings, own, usual(name, value), move r) }
             // Under an icon, these say what they do.
             let face = look(settings, "", titled(name, own, if name == "volume-up" { "Louder" } else { "Quieter" }), r.clone())

@@ -40,7 +40,11 @@ test "day and evening alternate and the reading matches the real levels" {
     let first = Known { bus: "one", code: blooddeck.ddc.BRIGHTNESS, level: blooddeck.ddc.Level { now: 37, full: 50 } }
     let other = Known { bus: "two", code: blooddeck.ddc.BRIGHTNESS, level: blooddeck.ddc.Level { now: 22, full: 100 } }
     assert face(settings, "", [first.clone()]).2.percent == 74
+    assert face(settings, "", [first.clone()]).2.on == .Some(true)
+    assert face(settings, "", [first.clone(), other.clone()]).2.on.is_none()
     assert face(settings, "", [first.clone(), other.clone()]).2.percent == 48
+    first.level.now = 9
+    assert face(settings, "", [first.clone()]).2.on == .Some(false)
     other.trouble = "No answer"
     assert face(settings, "", [first, other]).1 == "1 offline"
 }

@@ -94,6 +94,7 @@ test "Hue sensor joins motion, light, battery and temperature across partial eve
     assert before.value == "Clear\n21.5°C  1000 lx" && before.percent == 0 && before.detail.contains("49%")
     assert h.hear(json("{\"type\":\"update\",\"data\":[{\"type\":\"motion\",\"id\":\"$DESK\",\"motion\":{\"motion_report\":{\"motion\":true}}}]}")?)
     let active = h.reading(s)
+    assert before.on == .Some(false) && active.on == .Some(true)
     assert active.value == "Motion\n21.5°C  1000 lx" && active.percent == 100 && sensor_face(active) != sensor_face(before)
     let _ = blooddeck.icons.picture("motion", sensor_face(active), "#ffffff")?
     assert h.hear(json("""
@@ -105,6 +106,7 @@ test "Hue sensor joins motion, light, battery and temperature across partial eve
     assert h.reading(json("{\"kind\":\"sensor\",\"sensor\":\"$OFFICE\",\"unit\":\"f\",\"shows\":\"temperature\"}")?).value == "68.0°F"
     assert h.hear(json("{\"type\":\"update\",\"data\":[{\"type\":\"motion\",\"id\":\"$DESK\",\"enabled\":false}]}")?)
     assert h.reading(s).percent == 0 && h.reading(s).value.starts_with("Disabled")
+    assert h.reading(s).on.is_none()
     assert h.hear(json("{\"type\":\"update\",\"data\":[{\"type\":\"motion\",\"id\":\"$DESK\",\"enabled\":true}]}")?)
     assert h.reading(s).percent == 0 && h.reading(s).value.starts_with("Unknown")
     assert lux(0.0) == "0 lx" && lux(1.0) == "1.0 lx" && lux(99999.0).is_empty()
@@ -140,18 +142,21 @@ test "Hue contacts light on open, clear on close and stop showing stale state wh
 """)?)
     let s = json("{\"kind\":\"sensor\",\"sensor\":\"$OFFICE\"}")?
     assert h.reading(s).percent == 100 && h.reading(s).value == "Open"
+    assert h.reading(s).on == .Some(true)
     assert h.choices("sensor")[0].supports == ["summary", "contact"]
     h.lists_changed = false
     assert h.hear(json("""
 {"type":"update","data":[{"id":"00000000-0000-0000-0000-222222222222","type":"zigbee_connectivity","status":"disconnected"}]}
 """)?)
     assert !h.lists_changed && h.reading(s).percent == 0 && h.reading(s).value == "Offline"
+    assert h.reading(s).on.is_none()
     assert h.hear(json("""
 {"type":"update","data":[
 {"id":"00000000-0000-0000-0000-222222222222","type":"zigbee_connectivity","status":"connected"},
 {"id":"$DESK","type":"contact","contact_report":{"state":"contact"}}]}
 """)?)
     assert h.reading(s).percent == 0 && h.reading(s).value == "Closed"
+    assert h.reading(s).on == .Some(false)
     assert h.hear(json("{\"type\":\"update\",\"data\":[{\"id\":\"$OFFICE\",\"type\":\"device\",\"metadata\":{\"name\":\"Garage\"}}]}")?)
     assert h.lists_changed && h.choices("sensor")[0].title == "Garage"
 }

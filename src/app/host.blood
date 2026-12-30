@@ -268,7 +268,7 @@ fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, con
     if !s.plugin_keys(name).contains(key) { return }
     if icon.is_empty() {
         for k in s.config.profiles[s.profile].keys {
-            if k.key == key { s.icon_names[key] = blooddeck.state.tinted(k.icon, k.color) }
+            if k.key == key { s.icon_names[key] = blooddeck.state.tinted(k.icon, s.color_on(key)) }
         }
         return
     }
@@ -276,7 +276,7 @@ fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, con
         // The user's own icon beats one that is only there to have one.
         for k in s.config.profiles[s.profile].keys {
             if k.key == key && !k.icon.is_empty() {
-                s.icon_names[key] = blooddeck.state.tinted(k.icon, k.color)
+                s.icon_names[key] = blooddeck.state.tinted(k.icon, s.color_on(key))
                 return
             }
         }
@@ -292,6 +292,7 @@ fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, con
     try {
         let loaded = blooddeck.icons.open(blooddeck.state.tinted(icon, s.color_on(key)), config_dir, std.sys.Env.var("HOME") ?? "", blooddeck.icons.data_dirs())?
         loaded.name = blooddeck.state.plugin_icon_name(key)
+        if blooddeck.glyphs.find(icon).is_some() { loaded.source = icon.clone() }
         s.put_plugin_icon(key, move loaded)
     } catch {
         blooddeck.icons.Unusable { .. } => { s.status = "Plugin $name: can't use the icon $icon" }

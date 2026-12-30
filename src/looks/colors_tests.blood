@@ -21,3 +21,14 @@ test "a held key changes shade" {
     assert Rgb { r: 0, g: 100, b: 200 }.held() == Rgb { r: 76, g: 146, b: 216 }
     assert Rgb { r: 250, g: 250, b: 250 }.held() == Rgb { r: 175, g: 175, b: 175 }
 }
+
+test "bright orange and turquoise use dark ink while crimson keeps light ink" {
+    assert is_light("#ed7523") && is_light("#16bcc7") && !is_light("#7d1f30")
+    for swatch in LIGHT { assert is_light(swatch.0) }
+}
+
+test "ink follows the background and leaves unrelated artwork alone" {
+    let source = "currentColor light-dark(#112233,#ffeedd) light-dark(other) light-dark(#ff,😄) end"
+    assert with_ink(source, ink_on("#ffffff")) == "#18181b #112233 light-dark(other) light-dark(#ff,😄) end"
+    assert with_ink(source, ink_on("#000000")) == "#f5f5f5 #ffeedd light-dark(other) light-dark(#ff,😄) end"
+}

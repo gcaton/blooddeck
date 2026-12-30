@@ -89,22 +89,66 @@ pub fn Renderer.is_open(r: Renderer) -> bool { r.window.is_open() }
 
 pub fn Renderer.close(mut r: Renderer) needs { ui.WindowHost } { r.window.close() }
 
-/// The key picture with an icon, above the label if there is one.
-pub fn Renderer.icon_pixels(mut r: Renderer, label: str, paint: Paint, icon: blooddeck.icons.Icon) -> Vec<u8> needs { ui.WindowHost } fails { image.Error } {
-    if icon.whole {
-        let bytes = r.pixels_at("", paint, TEXT_PT, 0.0)
-        blooddeck.icons.paint(mut bytes, r.side, image.resample(icon.window, r.side, r.side, .Lanczos)?, 0, 0)
-        return bytes
-    }
-    let grow = r.side.to_f32() / BASE
-    let bytes = if label.is_empty() { r.pixels_at("", paint, TEXT_PT, 0.0) } else { r.pixels_at(label, paint, SMALL_TEXT_PT * grow, SMALL_TEXT_TOP * grow) }
+/// The position and size of the picture on a key, in deck pixels.
+struct Badge {
+    picture: image.Image
+    left: u32
+    top: u32
+}
+
+fn badge(side: u32, label: str, icon: blooddeck.icons.Icon) -> Badge fails { image.Error } {
+    if icon.whole { return Badge { picture: image.resample(icon.window, side, side, .Lanczos)?, left: 0, top: 0 } }
+    let grow = side.to_f32() / BASE
     let usual = if label.is_empty() { blooddeck.icons.LARGE } else { blooddeck.icons.SMALL }
     let size = (usual.to_f32() * grow).to_u32()
-    let left = (r.side - size) / 2
+    let left = (side - size) / 2
     let top = if label.is_empty() { left } else { (ICON_TOP * grow).to_u32() }
-    if size == blooddeck.icons.LARGE { blooddeck.icons.paint(mut bytes, r.side, icon.large, left, top) } else if size == blooddeck.icons.SMALL {
-        blooddeck.icons.paint(mut bytes, r.side, icon.small, left, top)
-    } else { blooddeck.icons.paint(mut bytes, r.side, image.resample(icon.window, size, size, .Lanczos)?, left, top) }
+    let picture = if size == blooddeck.icons.LARGE { icon.large.clone() } else if size == blooddeck.icons.SMALL { icon.small.clone() } else { image.resample(icon.window, size, size, .Lanczos)? }
+    Badge { picture, left, top }
+}
+
+/// The key picture with an icon, above the label if there is one.
+pub fn Renderer.icon_pixels(mut r: Renderer, label: str, paint: Paint, icon: blooddeck.icons.Icon) -> Vec<u8> needs { ui.WindowHost } fails { image.Error } {
+    let grow = r.side.to_f32() / BASE
+    let bytes = r.pixels_at(if icon.whole { "" } else { label }, paint, SMALL_TEXT_PT * grow, SMALL_TEXT_TOP * grow)
+    let b = badge(r.side, label, icon)?
+    blooddeck.icons.paint(mut bytes, r.side, b.picture, b.left, b.top)
+    bytes
+}
+
+/// During a pass of light, render type and scale pictures only when they
+/// change. These layers keep their alpha on every frame of the background.
+pub struct Foreground {
+    text: Option<image.Image> = .None
+    icon: Option<Badge> = .None
+}
+
+pub fn Renderer.foreground(mut r: Renderer, label: str, icons: Vec<blooddeck.icons.Icon>, index: Option<u64>, dark: bool) -> Foreground needs { ui.WindowHost } fails { image.Error } {
+    let f = Foreground {}
+    if index is .Some(i) {
+        f.icon = .Some(badge(r.side, label, icons[i])?)
+        if icons[i].whole { return f }
+    }
+    if label.is_empty() { return f }
+    // Light ink on a black ground gives the antialiasing mask for the
+    // label. Apply the key's real ink to that mask.
+    let black = Paint { look: .Idle, color: "#000000" }
+    let grow = r.side.to_f32() / BASE
+    let pixels = if index.is_some() { r.pixels_at(label, black, SMALL_TEXT_PT * grow, SMALL_TEXT_TOP * grow) } else { r.pixels(label, black) }
+    for i in 0..pixels.len() / 4 {
+        pixels[i * 4 + 3] = std.num.min(255, (pixels[i * 4].to_u32() * 255 + 122) / 245).to_u8()
+        pixels[i * 4] = if dark { 24 } else { 245 }
+        pixels[i * 4 + 1] = if dark { 24 } else { 245 }
+        pixels[i * 4 + 2] = if dark { 27 } else { 245 }
+    }
+    f.text = .Some(image.Image { w: r.side, h: r.side, pixels })
+    f
+}
+
+pub fn Foreground.over(f: Foreground, side: u32, background: Vec<u8>) -> Vec<u8> {
+    let bytes = background.clone()
+    if f.text is .Some(text) { blooddeck.icons.paint(mut bytes, side, text, 0, 0) }
+    if f.icon is .Some(b) { blooddeck.icons.paint(mut bytes, side, b.picture, b.left, b.top) }
     bytes
 }
 
@@ -116,6 +160,16 @@ pub fn Renderer.pixels(mut r: Renderer, label: str, paint: Paint) -> Vec<u8> nee
 
 /// Upright RGBA pixels with the label's line at `top`. Long labels shrink to fit.
 fn Renderer.pixels_at(mut r: Renderer, label: str, paint: Paint, size: f32, top: f32) -> Vec<u8> needs { ui.WindowHost } {
+    if label.is_empty() {
+        let c = shade(paint.look, paint.color)
+        let pixels = Vec.filled(r.side.to_u64() * r.side.to_u64() * 4, 255u8)
+        for i in 0..pixels.len() / 4 {
+            pixels[i * 4] = c.0
+            pixels[i * 4 + 1] = c.1
+            pixels[i * 4 + 2] = c.2
+        }
+        return pixels
+    }
     let side = r.side.to_f32()
     let widest = MAX_TEXT_WIDTH * side / BASE
     let pt = size

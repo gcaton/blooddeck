@@ -254,6 +254,11 @@ fn Talk.icon(t: Talk, deafen: bool) -> str {
     "${blooddeck.glyphs.PREFIX}$shape"
 }
 
+fn Talk.on(t: Talk, deafen: bool) -> Option<bool> {
+    if t.step != .Ready { return .None }
+    .Some(!t.deaf && (deafen || !t.mute))
+}
+
 fn form(fields: Vec<(str, str)>) -> str {
     let out = ""
     for f in fields {
@@ -509,17 +514,17 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
     loop {
         p.tend()
         for k in mut keys {
+            let label = p.talk.label(k.deafen)
+            let detail = p.talk.detail()
+            if detail != k.detail || label != k.label {
+                let r = blooddeck.meters.Reading { name: "Discord", value: label.clone(), percent: 0, detail: detail.clone(), on: p.talk.on(k.deafen) }
+                std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, r), k.context))?
+                k.detail = move detail
+            }
             let icon = p.talk.icon(k.deafen)
             if icon != k.icon {
                 std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, icon), k.context))?
                 k.icon = move icon
-            }
-            let label = p.talk.label(k.deafen)
-            let detail = p.talk.detail()
-            if detail != k.detail || label != k.label {
-                let r = blooddeck.meters.Reading { name: "Discord", value: label.clone(), percent: 0, detail: detail.clone() }
-                std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, r), k.context))?
-                k.detail = move detail
             }
             if label == k.label { continue }
             std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, label), k.context))?

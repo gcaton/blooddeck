@@ -1,0 +1,195 @@
+/// Palettes and moving light across the key grid. All positions are in
+/// the upright deck, before any model-specific rotation for the wire.
+namespace blooddeck.themes
+
+@derive(std.Json, Eq, Show)
+@std.Json(deny_unknown_fields: true)
+pub struct Theme {
+    palette: str = "classic"
+    effect: str = "still"
+    interval: u64 = 15
+    /// Let light pass along the edges of individually coloured keys.
+    edges: bool = false
+}
+
+/// Five stops across the deck, then the crest and trailing light of a wave.
+pub struct Palette {
+    id: str
+    title: str
+    stops: [str; 5]
+    crest: str
+    trail: str
+}
+
+pub const PALETTES: [Palette; 6] = [
+    Palette { id: "classic", title: "Classic", stops: ["#2c2530", "#2c2530", "#2c2530", "#2c2530", "#2c2530"], crest: "#cf3c69", trail: "#903aac" }
+    Palette { id: "aurora", title: "Aurora", stops: ["#502477", "#363496", "#124e83", "#086365", "#07543e"], crest: "#24acaa", trail: "#8554ed" }
+    Palette { id: "sunset", title: "Sunset", stops: ["#402363", "#712569", "#94254f", "#a93d33", "#9a5616"], crest: "#ec8821", trail: "#ce327b" }
+    Palette { id: "ocean", title: "Ocean", stops: ["#121d51", "#1c3588", "#114e9e", "#08618e", "#05676a"], crest: "#41a4ed", trail: "#0161eb" }
+    Palette { id: "forest", title: "Forest", stops: ["#0c393b", "#065045", "#16603b", "#456423", "#6c6015"], crest: "#86a42b", trail: "#0a986d" }
+    Palette { id: "spectrum", title: "Spectrum", stops: ["#a12544", "#9a5018", "#0b663f", "#1c529c", "#692c99"], crest: "#bc81cf", trail: "#315bea" }
+]
+
+pub const EFFECTS: [(str, str); 4] = [("still", "Still"), ("sweep", "Sweep"), ("ripple", "Ripple"), ("wave", "Wave")]
+pub const INTERVALS: [u64; 3] = [6, 15, 30]
+
+pub fn Theme.palette_index(t: Theme) -> u64 {
+    for i in 0..PALETTES.len() {
+        if PALETTES[i].id == t.palette { return i }
+    }
+    0
+}
+
+pub fn Theme.effect_index(t: Theme) -> u64 {
+    for i in 0..EFFECTS.len() {
+        if EFFECTS[i].0 == t.effect { return i }
+    }
+    0
+}
+
+pub fn Theme.interval_index(t: Theme) -> u64 {
+    for i in 0..INTERVALS.len() {
+        if INTERVALS[i] == t.interval { return i }
+    }
+    0
+}
+
+pub fn Theme.problem(t: Theme) -> str {
+    if PALETTES[t.palette_index()].id != t.palette { return "unknown palette: ${t.palette}" }
+    if EFFECTS[t.effect_index()].0 != t.effect { return "unknown effect: ${t.effect}" }
+    if INTERVALS[t.interval_index()] != t.interval { return "choose an interval of 6, 15 or 30 seconds" }
+    ""
+}
+
+fn rgb(hex: str) -> blooddeck.colors.Rgb {
+    blooddeck.colors.parse(hex) ?? blooddeck.colors.Rgb { r: 0, g: 0, b: 0 }
+}
+
+fn channel(a: u8, b: u8, f: f64) -> u8 { (a.to_f64() * (1.0 - f) + b.to_f64() * f + 0.5).to_u8() }
+
+fn mix(a: blooddeck.colors.Rgb, b: blooddeck.colors.Rgb, f: f64) -> blooddeck.colors.Rgb {
+    blooddeck.colors.Rgb { r: channel(a.r, b.r, f), g: channel(a.g, b.g, f), b: channel(a.b, b.b, f) }
+}
+
+/// Sample the gradient at the key centre, with a slight tilt across rows.
+/// Classic leaves the existing distinction between empty and occupied keys.
+pub fn Palette.background(p: Palette, m: blooddeck.devices.Model, key: u64) -> str {
+    if p.id == "classic" { return "" }
+    let x = (key % m.columns).to_f64() / std.num.max(m.columns - 1, 1).to_f64()
+    let y = (key / m.columns).to_f64() / std.num.max(m.rows - 1, 1).to_f64()
+    let at = std.num.min(4.0, 4.0 * (0.84 * x + 0.16 * y))
+    let i = std.num.min(at.to_u64(), 3)
+    let c = mix(rgb(p.stops[i]), rgb(p.stops[i + 1]), at - i.to_f64())
+    "#${std.enc.hex_str([c.r, c.g, c.b])}"
+}
+
+/// The resting part of each period needs no frame timer. Use elapsed
+/// monotonic time, so a slow deck skips frames instead of falling behind.
+const FRAME_MS: u64 = 80
+const DURATION_MS: u64 = 3200
+const TRAVEL: u64 = 180
+const WIDTH: u64 = 75
+
+@derive(Copy)
+pub struct Playback {
+    start: Option<u64> = .None
+    phase: Option<u64> = .None
+    next: u64 = 0
+}
+
+pub fn Playback.advance(mut p: Playback, theme: Theme, now: u64) {
+    if theme.effect == "still" { return }
+    if p.start.is_none() { p.start = .Some(now) }
+    let start = p.start ?? now
+    let elapsed = (now - start) / 1_000_000
+    let period = theme.interval * 1000
+    let ms = elapsed % period
+    let frame = ms / FRAME_MS
+    p.phase = if ms < DURATION_MS { .Some(frame * FRAME_MS * (TRAVEL + WIDTH) / DURATION_MS) } else { .None }
+    let due = if p.phase.is_some() { (frame + 1) * FRAME_MS } else { period }
+    p.next = start + (elapsed - ms + due) * 1_000_000
+}
+
+/// When the leading edge reaches each pixel. Computed once, shared by all
+/// replays. A tile outside the band doesn't need an image or a USB write.
+pub struct Tile {
+    first: u64 = TRAVEL
+    last: u64 = 0
+    delay: Vec<u8> = []
+}
+
+pub fn pattern(effect: str, m: blooddeck.devices.Model, key: u64) -> Tile {
+    let side = m.side().to_u64()
+    let tile = Tile { delay: Vec.filled(side * side, 0u8) }
+    let w = m.columns.to_f64()
+    let h = m.rows.to_f64()
+    let radius = std.f64.sqrt(w * w + h * h) / 2.0
+    for col in 0..side {
+        // Account for the gaps between the physical screens.
+        let x = (key % m.columns).to_f64() + 0.054 + 0.892 * (col.to_f64() + 0.5) / side.to_f64()
+        let dx = x - w / 2.0
+        let bend = if effect == "wave" { std.f64.sin_cos(2.0 * std.f64.PI * x / w).0 } else { 0.0 }
+        for row in 0..side {
+            let y = (key / m.columns).to_f64() + 0.054 + 0.892 * (row.to_f64() + 0.5) / side.to_f64()
+            let dy = y - h / 2.0
+            let at = match effect {
+                "ripple" => std.f64.sqrt(dx * dx + dy * dy) / radius
+                "wave" => 0.57 * y / h + 0.19 * x / w + 0.12 * (1.0 + bend)
+                _ => 0.79 * x / w + 0.21 * y / h
+            }
+            let t = (at * TRAVEL.to_f64()).to_u64()
+            tile.delay[row * side + col] = t.to_u8()
+            tile.first = std.num.min(tile.first, t)
+            tile.last = std.num.max(tile.last, t)
+        }
+    }
+    tile
+}
+
+pub fn Tile.lit(t: Tile, phase: u64) -> bool { phase > t.first && phase < t.last + WIDTH }
+
+/// A narrow, soft crest followed by a second, dimmer colour.
+fn glow(age: f64, centre: f64, spread: f64) -> f64 {
+    let x = std.num.max(0.0, 1.0 - std.f64.abs(age - centre) / spread)
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// One mask per deck. Fade the light out over the outer eighth of a
+/// coloured key, keeping the centre and its state colour intact.
+pub fn edge_mask(side: u32) -> Vec<f64> {
+    let size = side.to_u64()
+    let mask = Vec.filled(size * size, 0.0)
+    for row in 0..size {
+        let y = std.num.min(row, size - 1 - row)
+        for col in 0..size {
+            let x = std.num.min(col, size - 1 - col)
+            let distance = std.num.min(x, y).to_f64() / size.to_f64()
+            mask[row * size + col] = 0.8 * glow(distance, 0.0, 0.125)
+        }
+    }
+    mask
+}
+
+/// One lookup table per lit tile, rather than doing colour arithmetic
+/// for every pixel. The window and the deck use these same RGBA bytes.
+pub fn Tile.pixels(t: Tile, phase: u64, p: Palette, base: (u8, u8, u8), edge: Vec<f64>) -> Vec<u8> {
+    let back = blooddeck.colors.Rgb { r: base.0, g: base.1, b: base.2 }
+    let crest = if edge.is_empty() { rgb(p.crest) } else if back.is_light() { rgb("#18181b") } else { rgb("#f5f5f5") }
+    let trail = rgb(p.trail)
+    let table = Vec.filled(TRAVEL + 1, back)
+    for i in t.first..t.last + 1 {
+        let age = phase.to_f64() - i.to_f64()
+        if age <= 0.0 || age >= WIDTH.to_f64() { continue }
+        let tail = mix(back, trail, 0.72 * glow(age, 40.0, 35.0))
+        table[i] = mix(tail, crest, 0.86 * glow(age, 17.0, 17.0))
+    }
+    let out = Vec.filled(t.delay.len() * 4, 255u8)
+    for i in 0..t.delay.len() {
+        let c = table[t.delay[i].to_u64()]
+        if !edge.is_empty() { c = mix(back, c, edge[i]) }
+        out[i * 4] = c.r
+        out[i * 4 + 1] = c.g
+        out[i * 4 + 2] = c.b
+    }
+    out
+}

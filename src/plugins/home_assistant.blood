@@ -14,6 +14,14 @@ fn domain(entity: str) -> str {
     }
 }
 
+/// Entities that report a binary state, including read-only sensors.
+pub fn switchable(entity: str) -> bool {
+    match domain(entity) {
+        "light" | "switch" | "input_boolean" | "binary_sensor" => true
+        _ => false
+    }
+}
+
 fn entities(keys: Vec<Key>) -> Vec<str> {
     let ids: Vec<str> = []
     for k in keys {
@@ -107,5 +115,6 @@ fn home_display(k: Key) -> Display {
     let detail = if !k.action.is_empty() && k.action != "show" && home_service(k).is_empty() {
         "This entity doesn't support that action."
     } else { "${k.target} · $value" }
-    Display { label: brief(label, 30), icon: if k.value == "on" { "light" } else { "home-assistant" }, detail }
+    let on: Option<bool> = if switchable(k.target) && (k.value == "on" || k.value == "off") { .Some(k.value == "on") } else { .None }
+    Display { label: brief(label, 30), icon: if k.value == "on" { "light" } else { "home-assistant" }, detail, on }
 }

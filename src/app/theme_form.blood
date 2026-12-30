@@ -1,0 +1,87 @@
+/// The same palette and animation controls in Settings and on a profile.
+namespace blooddeck.window
+
+fn choose_theme(profile: Option<str>, theme: blooddeck.themes.Theme) -> Msg {
+    .Preference { pick: .Theme { profile: profile.clone(), value: .Some(theme.clone()) } }
+}
+
+fn draw_theme(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32, index: Option<u64>) {
+    let theme = if index is .Some(i) { s.config.theme_for(i) } else { s.config.deck_theme() }
+    let profile: Option<str> = if index is .Some(i) { .Some(s.config.profiles[i].name.clone()) } else { .None }
+    let custom = if index is .Some(i) { s.config.profiles[i].theme.is_some() } else { false }
+    let overrides: u64 = 0
+    for p in s.config.profiles {
+        if p.theme.is_some() { overrides += 1 }
+    }
+    v.col("theme", ui.Box { gap: 12.0 }) { mut v =>
+        v.col("scope", group()) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(34.0), align: .Center, gap: 6.0 }) { mut v =>
+                v.col("title", ui.Box {}) { mut v => draw_caption(mut v, "caption", if index.is_some() { "Profile theme" } else { "Deck theme" }) }
+                if custom {
+                    button(mut v, "inherit", "Use deck theme", .Outlined, .Hug, 34.0, .Preference { pick: .Theme { profile: profile.clone(), value: .None } })
+                } else if index.is_none() && overrides > 0 {
+                    button(mut v, "all", "Apply to all", .Outlined, .Hug, 34.0, .Preference { pick: .UseForAll })
+                }
+            }
+            let tip = if index.is_some() {
+                if custom { "These choices apply only to this profile." } else { "Using the deck theme. Pick below to customise." }
+            } else if s.config.profiles[s.profile].theme.is_some() { "The current profile has its own theme." }
+            else if overrides == 0 { "Applies to all profiles. Click the active profile to customise it." }
+            else if overrides == 1 { "One profile has its own theme." }
+            else { "$overrides profiles have their own themes." }
+            draw_tip(mut v, "tip", tip)
+        }
+        v.col("palettes", group()) { mut v =>
+            draw_rows(mut v, blooddeck.themes.PALETTES.len(), 3, 8.0) { mut v, i =>
+                let palette = blooddeck.themes.PALETTES[i]
+                let chosen = i == theme.palette_index()
+                let style = v.style(ui.Style { radius: 9.0, bg: .Some(tile()), hover_bg: .Some(lit()), border_w: if chosen { 2.5 } else { 0.0 }, border: .Some(white()) })
+                v.col(palette.id, ui.Box { h: .Fixed(62.0), gap: 5.0, align: .Center, justify: .Center, style }) { mut v =>
+                    let next = theme.clone()
+                    next.palette = palette.id.clone()
+                    v.on_click(choose_theme(profile, next))
+                    v.describe_click_label("${palette.title} palette")
+                    let side = std.f32.floor(((width - 16.0) / 3.0 - 26.0) / 5.0)
+                    v.row("strip", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                        for n in 0..palette.stops.len() {
+                            let swatch = v.style(ui.Style { radius: 3.0, bg: .Some(blooddeck.render.face(.Idle, palette.stops[n])) })
+                            v.rect("stop$n", ui.Box { w: .Fixed(side), h: .Fixed(18.0), style: swatch })
+                        }
+                    }
+                    write(mut v, "name", palette.title, if chosen { blooddeck.fonts.BOLD } else { blooddeck.fonts.MEDIUM }, 15.0, ink())
+                }
+            }
+        }
+        v.col("effect", group()) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
+                v.col("title", ui.Box {}) { mut v => draw_caption(mut v, "caption", "Animation") }
+                if theme.effect != "still" && theme == s.surface.theme {
+                    button(mut v, "replay", "Play now", .Outlined, .Hug, 32.0, .Replay)
+                }
+            }
+            draw_segments(mut v, [e.1.clone() for e in blooddeck.themes.EFFECTS], theme.effect_index(), width) { i =>
+                let next = theme.clone()
+                next.effect = blooddeck.themes.EFFECTS[i].0.clone()
+                choose_theme(profile, next)
+            }
+        }
+        if theme.effect != "still" {
+            v.col("interval", group()) { mut v =>
+                draw_caption(mut v, "caption", "Repeat every")
+                draw_segments(mut v, ["$n sec" for n in blooddeck.themes.INTERVALS], theme.interval_index(), width) { i =>
+                    let next = theme.clone()
+                    next.interval = blooddeck.themes.INTERVALS[i]
+                    choose_theme(profile, next)
+                }
+            }
+            v.col("edges", group()) { mut v =>
+                draw_caption(mut v, "caption", "Keys with custom colours")
+                draw_segments(mut v, ["Keep still", "Light edges"], if theme.edges { 1 } else { 0 }, width) { i =>
+                    let next = theme.clone()
+                    next.edges = i == 1
+                    choose_theme(profile, next)
+                }
+            }
+        } else { draw_tip(mut v, "colours", "Keys with their own colours keep them.") }
+    }
+}

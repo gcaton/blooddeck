@@ -115,6 +115,7 @@ fn face(settings: std.json.Value, own: str, list: Vec<Known>) -> (str, str, bloo
     let icon = plain.clone()
     if does == "power" {
         let on = [k.level.now for k in only if k.level.now % 256 == 1].len()
+        if on != 0 || missing == 0 { r.on = .Some(on != 0) }
         r.percent = on * 100 / only.len()
         r.value = if on == 0 { "Off" } else if on == only.len() { "On" } else { "$on/${only.len()} on" }
         if on == 0 { icon = "${blooddeck.glyphs.PREFIX}monitor-off" }
@@ -122,14 +123,22 @@ fn face(settings: std.json.Value, own: str, list: Vec<Known>) -> (str, str, bloo
     } else if does == "input" {
         let to = std.num.parse_u64(text(settings, "input")) ?? 17
         let chosen = [k.level.now for k in only if k.level.now % 256 == to].len()
+        if missing == 0 { r.on = .Some(chosen == only.len()) }
         if chosen == only.len() { icon = "${blooddeck.glyphs.PREFIX}monitor-on" }
         r.value = input_name(to)
         r.detail = if only.len() > 1 { "$chosen of ${only.len()} on ${r.value}" } else { "Now on ${input_name(current)}" }
     } else {
         let total: u64 = 0
+        let day = true
+        let evening = true
         for k in only {
             total += percentage(k.level)
+            if text(settings, "way") == "pair" {
+                day = day && k.level.now == preset(settings, k.level, false)
+                evening = evening && k.level.now == preset(settings, k.level, true)
+            }
         }
+        if missing == 0 && day != evening { r.on = .Some(day) }
         r.percent = (total + only.len() / 2) / only.len()
         r.name = match does {
             "contrast" => "Contrast"

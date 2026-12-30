@@ -68,6 +68,7 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
 |---|---|
 | `{"event":"hello","name":"counter"}` | Must come first; the name from the config |
 | `{"event":"set_label","key":2,"label":"5"}` | Change a key's label |
+| `{"event":"set_reading","key":2,"reading":{"name":"Mic","value":"Muted","percent":0,"on":false}}` | Report the state used for the key's on/off colours |
 | `{"event":"set_settings","key":2,"settings":{"step":6}}` | Replace a key's settings in the config; `{}` removes them |
 | `{"event":"set_icon","key":2,"icon":"/tmp/a.png"}` | Change a key's icon, a file or app name as in the config; the file is read again each time, `""` brings back the config's icon |
 | `{"event":"set_icon","key":2,"icon":"<svg …>"}` | Fill the whole key with an SVG, which also hides the label; `currentColor` becomes white or black to suit the key's colour. A line can be up to 64 KiB |
@@ -136,6 +137,21 @@ any name. Only install trusted plugins and configs. Plugins run with your full u
 plugin named like a bundled one replaces it. Keep credentials outside `config.json` and the socket.
 The service plugins use user-only files that keep the trusted destination with the credential.
 
+### Key colours and live state
+
+For a toggle, send a `set_reading` when the key appears and whenever its actual state changes, including changes
+made outside blooddeck. Include `name`, `value` and `percent` (use 0 if there is no amount). The optional boolean
+`on` is independent of the label, icon and amount. For a microphone, `true` means the mic is on and `false` means
+muted. If the state becomes unknown, send a new reading without `on`. Echo `context` when using contexts.
+
+The host chooses the background from the key's `color_on` or `color_off`, then `color`, then the profile or
+deck theme. These are key fields outside `settings`. Leave the SVG background transparent and use
+`currentColor` for ink that should follow the background. To choose a different pair, use the exact form
+`light-dark(#2b5876,#8fc1e3)` in a stroke or fill. The first colour is for light keys and the second for
+dark keys. Sending the reading before a new icon lets the host draw it with the right ink straight away.
+A state change alone also updates existing artwork.
+The host runs surface animations itself. A plugin doesn't need a frame timer or any theme messages.
+
 ### Messages used by bundled plugins
 
 - `set_devices` replaces the list of discovered choices for this plugin. Give each device a stable
@@ -172,7 +188,9 @@ Bundled plugins are part of the app's program, show in the library, and have opt
      the usual one. A pick's value is JSON.
    - `Setting { name: "step", caption: "Step", start: 1 }` is a number to type.
    - `Setting { name: "host", caption: "Host name", words: true }` is a text field.
-   - `looks([...])` adds the looks for an amount, and their colours. `example` has the amount to show before there is one.
+   - `looks([...])` adds the looks for an amount and a foreground colour palette. `example` has the amount to show before there is one.
+   - For a switch, name the two states in `Editor.states` in `src/forms/editor.blood` for the actions that have them.
+     Set `Reading.on` or use `blooddeck.meters.switch(name, value, on)` if there is no amount.
    - `sensor("Fan", [...], "fans")` adds what the computer has. To add another kind, extend `SOURCES` and `look_around`.
    - For devices that take time to find, set the option's `source` to the bundled plugin's name and include at least
      one initial pick. Send `{"event":"set_devices","devices":[{"id":"lamp.local","title":"Desk"}]}` to replace

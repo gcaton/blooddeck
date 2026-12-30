@@ -1,0 +1,125 @@
+/// Backgrounds for the current model and profile. No animation frame
+/// changes the configuration, talks to a plugin or reloads its drawings.
+namespace blooddeck.state
+
+pub struct Surface {
+    product: u32 = 0
+    theme: blooddeck.themes.Theme = blooddeck.themes.Theme {}
+    backgrounds: Vec<str> = []
+    playback: blooddeck.themes.Playback = blooddeck.themes.Playback {}
+    lights: Vec<Light> = []
+    edge: Vec<f64> = []
+}
+
+pub struct Light {
+    tile: blooddeck.themes.Tile
+    phase: Option<u64> = .None
+    shade: (u8, u8, u8)
+    pixels: Vec<u8> = []
+    foreground: Option<blooddeck.render.Foreground> = .None
+    picture: ui.ImageId = ui.ImageId.none()
+    changed: bool = false
+    rim: bool = false
+}
+
+/// A new palette must not cancel a held microphone, a repeating macro or
+/// a sequence. Check the saved edit against the live config with just its
+/// colours replaced. Any other difference needs the normal config path.
+pub fn State.restyle(mut s: State, next: blooddeck.config.Config) -> bool {
+    if s.config.profiles.len() != next.profiles.len() || s.config.plugins != next.plugins { return false }
+    let styled = s.config.clone()
+    styled.theme = next.theme.clone()
+    for i in 0..styled.profiles.len() {
+        let p = next.profiles[i]
+        if styled.profiles[i].name != p.name || styled.profiles[i].keys.len() != p.keys.len() { return false }
+        styled.profiles[i].theme = p.theme.clone()
+        for j in 0..p.keys.len() {
+            if styled.profiles[i].keys[j].key != p.keys[j].key { return false }
+            styled.profiles[i].keys[j].color = p.keys[j].color.clone()
+            styled.profiles[i].keys[j].color_on = p.keys[j].color_on.clone()
+            styled.profiles[i].keys[j].color_off = p.keys[j].color_off.clone()
+        }
+    }
+    if s.unsaved.is_empty() && !s.brightness_unsaved {
+        if styled != next { return false }
+    } else {
+        // Plugin replies and brightness are written on the one-second tick.
+        let pending = next.clone()
+        if s.brightness_unsaved { pending.brightness = s.config.brightness }
+        for new in s.unsaved { pending.put_settings(new) }
+        if styled != pending { return false }
+    }
+    let before = [s.color_on(k.key) for k in s.config.profiles[s.profile].keys]
+    s.config = move styled
+    s.prepare_surface(false)
+    for i in 0..before.len() {
+        s.recolor(s.config.profiles[s.profile].keys[i].key, before[i])
+    }
+    true
+}
+
+/// Keep the pattern, clock and texture slots across ordinary edits.
+pub fn State.prepare_surface(mut s: State, restart: bool) {
+    let theme = s.config.theme_for(s.profile)
+    if restart { s.surface.playback = blooddeck.themes.Playback {} }
+    if theme == s.surface.theme && s.surface.product == s.model.product { return }
+    for l in s.surface.lights {
+        if !l.picture.is_none() { s.old_pictures.push(l.picture) }
+    }
+    // Still pictures are pre-mixed. Moving backgrounds need transparent art.
+    if (theme.effect == "still") != (s.surface.theme.effect == "still") {
+        for icon in mut s.icons {
+            if icon.whole && icon.uploaded is .Some(id) {
+                s.old_pictures.push(id)
+                icon.uploaded = .None
+            }
+        }
+    }
+    let palette = blooddeck.themes.PALETTES[theme.palette_index()]
+    let backgrounds = [palette.background(s.model, key) for key in 0..s.model.keys()]
+    let lights: Vec<Light> = []
+    if theme.effect != "still" {
+        for key in 0..s.model.keys() {
+            lights.push(Light { tile: blooddeck.themes.pattern(theme.effect, s.model, key), shade: (0, 0, 0) })
+        }
+    }
+    let edge: Vec<f64> = if theme.edges && !lights.is_empty() { blooddeck.themes.edge_mask(s.model.side()) } else { [] }
+    s.surface = Surface { product: s.model.product, theme, backgrounds, lights, edge }
+    s.forget_drawn()
+}
+
+pub fn State.themed(s: State, key: u64) -> str {
+    if key >= s.surface.backgrounds.len() { return "" }
+    s.surface.backgrounds[key].clone()
+}
+
+pub fn State.show_effects(s: State) -> bool {
+    !s.surface.lights.is_empty() && (s.visible || (s.deck >= 0 && s.model.pixels > 0))
+}
+
+/// Only keys touched by the band get new pixels. A held key or a colour
+/// explicitly chosen for this state always wins over an effect.
+pub fn State.advance_surface(mut s: State, now: u64) -> bool {
+    s.surface.playback.advance(s.surface.theme, now)
+    let changed = false
+    for key in 0..s.surface.lights.len() {
+        let phase = s.surface.playback.phase
+        if phase is .Some(at) && (!s.surface.lights[key].tile.lit(at) || s.held[key]) { phase = .None }
+        let own = if phase.is_some() { s.own_color(key) } else { "" }
+        if !own.is_empty() && !s.surface.theme.edges { phase = .None }
+        let rim = phase.is_some() && !own.is_empty()
+        let shade = if phase.is_some() { blooddeck.render.shade(s.look(key), if rim { own } else { s.themed(key) }) } else { (0u8, 0u8, 0u8) }
+        s.surface.lights[key].changed = false
+        if s.surface.lights[key].phase == phase && s.surface.lights[key].shade == shade && s.surface.lights[key].rim == rim { continue }
+        let pixels: Vec<u8> = if phase is .Some(at) {
+            s.surface.lights[key].tile.pixels(at, blooddeck.themes.PALETTES[s.surface.theme.palette_index()], shade, if rim { s.surface.edge } else { [] })
+        } else { [] }
+        s.surface.lights[key].pixels = move pixels
+        s.surface.lights[key].phase = phase
+        s.surface.lights[key].shade = shade
+        s.surface.lights[key].rim = rim
+        s.surface.lights[key].changed = true
+        changed = true
+    }
+    changed
+}

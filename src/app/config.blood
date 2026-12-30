@@ -1,7 +1,7 @@
 /// The user's JSON config: profiles of keys, and the plugins to start.
 namespace blooddeck.config
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 @std.Json(deny_unknown_fields: true)
 pub struct Config {
     profiles: Vec<Profile>
@@ -11,18 +11,41 @@ pub struct Config {
     /// Empty follows the first profile, even if the profiles are rearranged.
     @std.Json(omit_empty: true) startup_profile: str = ""
     @std.Json(omit_empty: true) quit_on_close: Option<bool> = .None
+    /// The default for every profile without a theme of its own.
+    @std.Json(omit_empty: true) theme: Option<blooddeck.themes.Theme> = .None
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 @std.Json(deny_unknown_fields: true)
 pub struct Profile {
     name: str
     keys: Vec<Key>
+    @std.Json(omit_empty: true) theme: Option<blooddeck.themes.Theme> = .None
+}
+
+pub fn Config.deck_theme(c: Config) -> blooddeck.themes.Theme { c.theme.clone() ?? blooddeck.themes.Theme {} }
+
+pub fn Config.theme_for(c: Config, index: u64) -> blooddeck.themes.Theme {
+    c.profiles[index].theme.clone() ?? c.deck_theme()
+}
+
+/// An explicit Classic profile is different from inheriting a Classic deck.
+pub fn Config.set_theme(mut c: Config, profile: Option<str>, theme: Option<blooddeck.themes.Theme>) fails { Invalid } {
+    if profile is .Some(name) {
+        let index = c.find_profile(name)?
+        c.profiles[index].theme = theme.clone()
+    } else {
+        c.theme = if theme == .Some(blooddeck.themes.Theme {}) { .None } else { theme.clone() }
+    }
+}
+
+pub fn Config.use_deck_theme(mut c: Config) {
+    for p in mut c.profiles { p.theme = .None }
 }
 
 /// One key as written in the file. At most one of `run`, `profile` and `hotkey` is set. With a `plugin`
 /// too, that says what the key shows, and is told of presses as well.
-@derive(std.Json)
+@derive(std.Json, Eq)
 @std.Json(deny_unknown_fields: true)
 pub struct Key {
     key: u64
@@ -31,6 +54,9 @@ pub struct Key {
     @std.Json(default: true, omit_empty: true) icon: str
     /// The background, as `#rrggbb`.
     @std.Json(default: true, omit_empty: true) color: str
+    /// Optional overrides while the plugin reports a known on or off state.
+    @std.Json(omit_empty: true) color_on: str = ""
+    @std.Json(omit_empty: true) color_off: str = ""
     @std.Json(default: true, omit_empty: true) run: Vec<str>
     @std.Json(default: true, omit_empty: true) profile: str
     @std.Json(default: true, omit_empty: true) hotkey: str
@@ -100,7 +126,9 @@ pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
     let c = std.json.decode<Config>(text)?
     if c.profiles.is_empty() { fail Invalid { reason: "there are no profiles" } }
     if !c.startup_profile.is_empty() { let _ = c.find_profile(c.startup_profile)? }
+    if c.theme is .Some(t) && !t.problem().is_empty() { fail Invalid { reason: "deck theme: ${t.problem()}" } }
     for profile in c.profiles {
+        if profile.theme is .Some(t) && !t.problem().is_empty() { fail Invalid { reason: "profile ${profile.name} theme: ${t.problem()}" } }
         let seen: Set<u64> = Set.new()
         for k in profile.keys {
             let place = "profile ${profile.name}, key ${k.key}"
@@ -128,7 +156,12 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
         if k.plugin.is_empty() { fail Invalid { reason: "$place has settings but no plugin" } }
         if !v.is_object() { fail Invalid { reason: "$place: settings must look like {\"name\": value}" } }
     }
-    if !k.color.is_empty() && blooddeck.colors.parse(k.color).is_none() { fail Invalid { reason: "$place: a colour looks like #336699" } }
+    for color in [k.color.clone(), k.color_on.clone(), k.color_off.clone()] {
+        if !color.is_empty() && blooddeck.colors.parse(color).is_none() { fail Invalid { reason: "$place: a colour looks like #336699" } }
+    }
+    if k.plugin.is_empty() && (!k.color_on.is_empty() || !k.color_off.is_empty()) {
+        fail Invalid { reason: "$place has on or off colours but no plugin" }
+    }
     if count > 1 { fail Invalid { reason: "$place has more than one action" } }
     if !k.plugin.is_empty() {
         let known = false
