@@ -23,6 +23,8 @@ pub struct Editor {
     value: ui.TextField = ui.TextField {}
     /// JSON for the plugin.
     settings: ui.TextField = ui.TextField {}
+    /// What `settings` held at first.
+    first_settings: str = ""
     error: str = ""
 }
 
@@ -50,6 +52,7 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor
             e.kind = 4
             e.value.value = k.plugin.clone()
             if k.settings is .Some(v) { e.settings.value = v.encode() }
+            e.first_settings = e.settings.value.clone()
         }
     }
     e
@@ -110,6 +113,16 @@ fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Inv
 /// Config text with this key's entry replaced. An entry left blank is removed.
 pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invalid } {
     let c = blooddeck.config.parse_explained(text)?
-    c.put_key(e.profile, e.to_key()?)?
+    let k = e.to_key()?
+    if e.settings.value == e.first_settings {
+        // The plugin may have saved newer settings since the form opened.
+        for p in c.profiles {
+            if p.name != e.profile { continue }
+            for old in p.keys {
+                if old.key == k.key && !k.plugin.is_empty() && old.plugin == k.plugin { k.settings = old.settings.clone() }
+            }
+        }
+    }
+    c.put_key(e.profile, move k)?
     blooddeck.config.format(c)?
 }

@@ -60,6 +60,7 @@ stay in the foreground and exit when the connection closes. Its error output joi
 |---|---|
 | `{"event":"hello","name":"counter"}` | Must come first; the name from the config |
 | `{"event":"set_label","key":2,"label":"5"}` | Change a key's label |
+| `{"event":"set_settings","key":2,"settings":{"step":6}}` | Replace a key's settings in the config; `{}` removes them |
 | `{"event":"set_icon","key":2,"icon":"/tmp/a.png"}` | Change a key's icon, a file or app name as in the config; the file is read again each time, `""` brings back the config's icon |
 
 | From the app | Meaning |
@@ -73,13 +74,16 @@ A key's `settings` in the config can be any JSON object, passed on as it is:
 { "key": 2, "plugin": "counter", "settings": { "step": 5 } }
 ```
 
+A plugin can save settings too. The app writes them to `config.json` within about a second, in the
+standard layout, and never over an edit it hasn't read or can't use. It sends no `appear` for them.
+
 A plugin that exits is started again after 1 second, then 2, 4 and so on up to 60 if it keeps
 failing. Bad JSON, or not reading its messages, ends the connection and restarts the plugin. Removing
 it from the config, or quitting the app, stops it and everything it started.
 
 A plugin can only change its own keys. Plugins run with your full user rights, and any program of
 yours can connect under any name.
-`counter.blood` is an example (`just build-counter`).
+`counter.blood` is an example (`just build-counter`). It keeps its count in its settings.
 
 ## Limits
 
@@ -87,7 +91,6 @@ On GNOME the window runs through XWayland, so it can look soft on fractional dis
 Labels use one font, so
 scripts it lacks show as boxes. SVG icons that rely on radial gradients, masks or filters draw
 incompletely; use a PNG for those. A changed picture file shows after the next config change.
-Plugins can't save settings themselves.
 
 ## When it quits
 

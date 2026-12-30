@@ -5,7 +5,8 @@ const MAX_LINE: u64 = 65536
 
 /// Every message, in both directions. Unused fields keep their defaults and aren't sent.
 ///
-/// To the host: `hello` (`name`), `set_label` (`key`, `label`), `set_icon` (`key`, `icon`).
+/// To the host: `hello` (`name`), `set_label` (`key`, `label`), `set_icon` (`key`, `icon`),
+/// `set_settings` (`key`, `settings`).
 /// To the plugin: `appear` (`keys`), `key_down` (`key`), `key_up` (`key`).
 @derive(std.Json)
 pub struct Message {
@@ -15,6 +16,7 @@ pub struct Message {
     @std.Json(default: true, omit_empty: true) label: str
     @std.Json(default: true, omit_empty: true) icon: str
     @std.Json(default: true, omit_empty: true) keys: Vec<PluginKey>
+    @std.Json(default: true, omit_empty: true) settings: Option<std.json.Value>
 }
 
 /// A key that belongs to the plugin and is on the deck now.
@@ -58,7 +60,7 @@ pub fn encode(m: Message) -> str {
 }
 
 fn message(event: str, key: u64) -> Message {
-    Message { event: event.clone(), name: "", key, label: "", icon: "", keys: [] }
+    Message { event: event.clone(), name: "", key, label: "", icon: "", keys: [], settings: .None }
 }
 
 pub fn key_event(event: str, key: u64) -> Message {
@@ -75,6 +77,24 @@ pub fn set_label(key: u64, label: str) -> Message {
     let m = message("set_label", key)
     m.label = label.clone()
     m
+}
+
+pub fn set_settings(key: u64, move settings: std.json.Value) -> Message {
+    let m = message("set_settings", key)
+    m.settings = .Some(move settings)
+    m
+}
+
+/// The object `settings` with the number `name` set to `n` and everything else kept.
+pub fn with_number(settings: std.json.Value, name: str, n: u64) -> std.json.Value {
+    let out = std.json.object()
+    if settings is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != name { out.push(keys[i], values[i]) }
+        }
+    }
+    out.push(name, std.json.Value.from_u64(n))
+    out.finish()
 }
 
 pub fn hello(name: str) -> Message {

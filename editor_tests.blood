@@ -70,3 +70,19 @@ test "plugin settings survive an edit" {
     again.settings.value = "{step"
     assert reason(again) == "the settings are not valid JSON"
 }
+
+test "saving the form keeps newer settings from the plugin" {
+    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5)
+    e.pick(4)
+    e.value.value = "p"
+    e.settings.value = "{\"n\":1}"
+    let old = e.apply(TEXT)?
+    let c = blooddeck.config.parse(old)?
+    let again = Editor.open(c, 0, 5)
+    c.put_settings(blooddeck.config.KeySettings { profile: "a", key: 5, plugin: "p", settings: std.json.Value.parse("{\"n\":2}")? })
+    let newer = blooddeck.config.format(c)?
+    again.label.value = "Z"
+    assert again.apply(newer)?.contains("\"n\": 2")
+    again.settings.value = ""
+    assert !again.apply(newer)?.contains("settings")
+}

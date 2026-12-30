@@ -48,6 +48,14 @@ pub enum Action {
     Plugin { name: str }
 }
 
+/// Settings a plugin gave one of its keys.
+pub struct KeySettings {
+    profile: str
+    key: u64
+    plugin: str
+    settings: std.json.Value
+}
+
 /// Why a config that is valid JSON can't be used.
 @derive(Show)
 pub struct Invalid { reason: str }
@@ -136,6 +144,17 @@ pub fn Config.put_key(mut c: Config, profile: str, move k: Key) fails { Invalid 
         return
     }
     fail Invalid { reason: "the profile $profile no longer exists" }
+}
+
+/// Stores what a plugin saved. Does nothing if the key no longer belongs to that plugin.
+pub fn Config.put_settings(mut c: Config, new: KeySettings) {
+    for p in mut c.profiles {
+        if p.name != new.profile { continue }
+        for k in mut p.keys {
+            if k.key != new.key || k.plugin != new.plugin { continue }
+            k.settings = if new.settings.len() == 0 { .None } else { .Some(new.settings.clone()) }
+        }
+    }
 }
 
 fn Config.find_profile(c: Config, name: str) -> u64 fails { Invalid } {

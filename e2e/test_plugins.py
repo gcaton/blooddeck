@@ -59,9 +59,8 @@ with Session() as s:
     os.kill(old, signal.SIGKILL)
     new = until(lambda: [p for p in s.processes(str(COUNTER)) if p != old])
     s.check("a killed plugin is started again", len(new) == 1)
-    time.sleep(1)
-    deck.tap(0)
-    s.check("and starts counting afresh", deck.images[0] == counted)
+    s.check("and shows its saved count", until(lambda: deck.images[0] == counted))
+    s.check("which is in the config", s.entry(0)["settings"] == {"step": 5, "count": 5}, s.entry(0))
     os.kill(min(s.processes("plugin.py icon")), signal.SIGKILL)
     s.check("a dead plugin's icon goes away", until(lambda: close_to(1, (255, 128, 0)), 2), deck.middle(1))
     times = lambda name: [float(line.split()[-1]) for line in log(name).read_text().splitlines()]

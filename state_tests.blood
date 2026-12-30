@@ -54,3 +54,25 @@ test "the headline names every problem" {
     s.config_error = ""
     assert s.headline() == "Profile: a"
 }
+
+test "settings a plugin saves are kept until written" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    s.labels[2] = "5"
+    assert s.plugin_settings("p", 2, std.json.Value.parse("{\"n\":1}")?)
+    assert s.plugin_settings("p", 2, std.json.Value.parse("{\"n\":2}")?)
+    assert s.unsaved.len() == 1
+    assert s.labels[2] == "5"
+    assert s.plugin_view("p")[0].settings.encode() == "{\"n\":2}"
+    // Reading the file again before they are written must not bring back the old ones.
+    s.set_config(blooddeck.config.parse(TEXT)?, "a")
+    assert s.plugin_view("p")[0].settings.encode() == "{\"n\":2}"
+}
+
+test "a plugin can only save objects, for its own keys" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    let good = std.json.Value.parse("{}")?
+    assert !s.plugin_settings("p", 0, good)
+    assert !s.plugin_settings("", 0, good)
+    assert !s.plugin_settings("p", 2, std.json.Value.parse("[1]")?)
+    assert s.unsaved.is_empty()
+}

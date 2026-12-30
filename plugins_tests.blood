@@ -34,3 +34,9 @@ test "appear carries each key's settings" {
     let m = appear([PluginKey { key: 2, settings: std.json.Value.parse("{\"step\":5}")? }])
     assert encode(m) == "{\"event\":\"appear\",\"key\":0,\"keys\":[{\"key\":2,\"settings\":{\"step\":5}}]}\n"
 }
+
+test "with_number keeps other settings" {
+    let v = std.json.Value.parse("{\"count\":1,\"step\":5}")?
+    assert with_number(v, "count", 6).encode() == "{\"step\":5,\"count\":6}"
+    assert with_number(.Null, "count", 1).encode() == "{\"count\":1}"
+}

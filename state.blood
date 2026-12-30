@@ -40,6 +40,8 @@ pub struct State {
     closing: Vec<i32> = []
     /// The plugins the config asks for.
     runs: Vec<blooddeck.supervisor.Run> = []
+    /// Settings from plugins that aren't in the config file yet.
+    unsaved: Vec<blooddeck.config.KeySettings> = []
     /// Processes told to stop that haven't exited yet.
     leaving: Vec<i32> = []
     /// Whether the desktop shows our tray icon. Without one, closing the window quits.
@@ -70,6 +72,9 @@ pub fn State.profile_name(s: State) -> str { s.config.profiles[s.profile].name.c
 
 /// Swaps in a new config and shows its profile called `show`, or the first one if it has none.
 pub fn State.set_config(mut s: State, move config: blooddeck.config.Config, show: str) {
+    for new in s.unsaved {
+        config.put_settings(new)
+    }
     let index: u64 = 0
     for i in 0..config.profiles.len() {
         if config.profiles[i].name == show { index = i }
@@ -181,6 +186,18 @@ pub fn State.put_plugin_icon(mut s: State, key: u64, move icon: blooddeck.icons.
     s.icons.push(move icon)
     s.icon_names[key] = move name
     if key < s.drawn.len() { s.drawn[key] = "" }
+}
+
+/// Takes new settings for a key of plugin `name`, to be written to the config file soon. They must be
+/// a JSON object. Nothing on screen changes.
+pub fn State.plugin_settings(mut s: State, name: str, key: u64, settings: std.json.Value) -> bool {
+    if !s.plugin_keys(name).contains(key) || !settings.is_object() { return false }
+    let profile = s.profile_name()
+    s.unsaved.retain { old => old.key != key || old.profile != profile }
+    let new = blooddeck.config.KeySettings { profile: move profile, key, plugin: name.clone(), settings: settings.clone() }
+    s.config.put_settings(new)
+    s.unsaved.push(move new)
+    true
 }
 
 /// Applies a label from plugin `name`. Plugins can only change their own keys.

@@ -408,6 +408,7 @@ fn save(config_error: str, text: str, config_path: str, edit: |str| -> str fails
     }
     if now != text { fail blooddeck.config.Invalid { reason: "config.json just changed, try again" } }
     let next = edit(text)?
+    if next == text { return next }
     blooddeck.config.write(config_path, next) catch {
         std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "can't save config.json: $kind" }
     }
@@ -421,6 +422,29 @@ fn save_key(mut s: blooddeck.state.State, text: str, config_path: str) -> Option
         blooddeck.config.Invalid { reason } => { s.editor.error = reason
             .None }
     }
+}
+
+/// Writes settings that plugins saved. What can't be written now stays for the next time.
+fn save_settings(mut s: blooddeck.state.State, text: str, config_path: str) -> Option<str> needs { std.sys.Fs } {
+    if s.unsaved.is_empty() || !s.config_error.is_empty() { return .None }
+    let next = try { save(s.config_error, text, config_path) { text => with_settings(text, s.unsaved)? }? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.status = "Plugin settings aren't saved yet: $reason"
+            return .None
+        }
+    }
+    s.unsaved.clear()
+    if s.status.starts_with("Plugin settings ") { s.status = "" }
+    .Some(next)
+}
+
+/// Config text with every one of `list` in place.
+fn with_settings(text: str, list: Vec<blooddeck.config.KeySettings>) -> str fails { blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse_explained(text)?
+    for new in list {
+        c.put_settings(new)
+    }
+    blooddeck.config.format(c)?
 }
 
 /// Config text that was just saved, and the profile to show now.
@@ -504,6 +528,10 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
             if p.fd == fd { name = p.name.clone() }
         }
         if m.event == "set_label" { let _ = s.plugin_label(name, m.key, m.label) }
+        if m.event == "set_settings" {
+            let taken = if m.settings is .Some(v) { s.plugin_settings(name, m.key, v) } else { false }
+            if !taken { s.status = "Plugin $name: can't save those settings for key ${m.key}" }
+        }
         if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
     }
     if broken { drop_peer(mut s, fd) }
@@ -658,6 +686,8 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             config_text = move now
                             use_config(mut s, config_text, s.profile_name(), at)
                         }
+                        // At most once a second, however often plugins save.
+                        if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
                     }
                     .WindowClosed => {
                         if s.tray { s.visible = false } else {
@@ -750,6 +780,8 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
     }
     if reason.is_empty() { reason = "the window system asked for it" }
     std.sys.Stdio.eprintln("blooddeck: quitting, $reason")
+    let _ = save_settings(mut s, config_text, at.config)
+    if !s.unsaved.is_empty() { std.sys.Stdio.eprintln("blooddeck: some plugin settings could not be saved") }
     for r in s.runs {
         blooddeck.launch.stop(r.pid)
     }
