@@ -4,7 +4,7 @@ import time
 
 from harness import Session, Window, until
 
-RECORD, PAD, STOP = (47, 430), (170, 505), (60, 430)
+RECORD, PAD, STOP, STEP = (47, 430), (170, 505), (60, 430), (110, 544)
 
 with Session() as s:
     typed = s.folder / "typed"
@@ -93,3 +93,31 @@ with Session() as s:
     s.check("nothing is recorded after that", steps().split(", ") == words, steps())
     deck.tap(7)
     s.check("and it plays", until(lambda: played()[-2:] == [(272, 1), (272, 0)]), played())
+
+    long = [f"ctrl+{c}" for c in "abcdefghijklmnopqrstuvwxyz"] + ["300ms", '"A long text, with a comma, that is much wider than the panel it is shown in"', "click"]
+    c = s.load()
+    c["profiles"][0]["keys"][4]["settings"] = {"steps": ", ".join(long)}
+    s.save(c)
+    time.sleep(1.5)
+    w.click_key(4)
+    time.sleep(0.4)
+    w.shot("long.png")
+    w.in_side(*STEP)
+    time.sleep(0.3)
+    w.shot("step.png")
+    w.type("f5")
+    w.press("Return")
+    s.check("a click on a step lets you replace it", until(lambda: s.entry(4)["settings"]["steps"] == ", ".join(["ctrl+a", "f5", *long[2:]])), s.entry(4))
+    c = s.load()
+    c["profiles"][0]["keys"][4]["settings"] = {"steps": "300ms, ctrl+a, 500ms, ctrl+b", "speed": "fast"}
+    s.save(c)
+    time.sleep(1.5)
+    w.click_key(3)
+    w.click_key(4)
+    time.sleep(0.4)
+    w.shot("skipped.png")
+    w.in_side(*STEP)
+    time.sleep(0.3)
+    w.type("f6")
+    w.press("Return")
+    s.check("skipped waits aren't listed, but are kept", until(lambda: s.entry(4)["settings"]["steps"] == "300ms, ctrl+a, 500ms, f6"), s.entry(4))

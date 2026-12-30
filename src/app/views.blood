@@ -37,6 +37,8 @@ pub enum Msg {
     Drag { from: Option<u64>, plugin: str, moment: ui.DragEvent, over: Option<u64> }
     /// Start or stop recording a macro.
     Record
+    /// A step of a macro was clicked, at those bytes of the option's text.
+    Step { option: u64, from: u64, to: u64 }
     /// Something was done in the record pad: a step, or text that was typed.
     Recorded { step: str, typed: bool, at: u64 }
     /// The next (1) or previous (-1) profile was asked for.
@@ -445,6 +447,7 @@ fn draw_chosen(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         if o.setting.words {
             draw_field(mut v, "option$i", o.setting.caption, o.number, .Option { index: i })
             draw_pad(s, mut v)
+            draw_steps(s, mut v, i, width)
             continue
         }
         if o.setting.picks.is_empty() {
@@ -476,6 +479,52 @@ fn draw_pad(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     }
     v.on_input { move e => recorded(e) }
 }
+
+/// All steps of a macro, as the field only has room for a few. A click selects one in the field.
+fn draw_steps(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width: f32) {
+    let steps = s.editor.options[option].number.value.clone()
+    let spans = blooddeck.macros.spans(steps)
+    // Skipped waits stay in the text, for when they are wanted again.
+    let skips = s.editor.picked("speed") == "\"fast\""
+    if skips { spans.retain { p => !blooddeck.macros.is_wait(steps[p.0..p.1]) } }
+    if spans.is_empty() { return }
+    let recording = s.recorder.is_some()
+    draw_caption(mut v, "steps-caption", if recording { "Steps so far: ${spans.len()}" } else { if skips { "Steps without waits: ${spans.len()}. Click one to change it." } else { "Steps: ${spans.len()}. Click one to change or delete it above." } })
+    v.col("steps", ui.Box { gap: 6.0 }) { mut v =>
+        let at: u64 = 0
+        while at < spans.len() {
+            // As many as fit, going by the usual width of a letter.
+            let first = at
+            let used = step_width(spans[at])
+            at += 1
+            while at < spans.len() && used + 6.0 + step_width(spans[at]) <= width {
+                used += 6.0 + step_width(spans[at])
+                at += 1
+            }
+            v.row("row$first", ui.Box { gap: 6.0 }) { mut v =>
+                for i in first..at {
+                    let (from, to) = spans[i]
+                    let step = steps[from..to].clone()
+                    let wrong = (try blooddeck.macros.parse(step, false)).is_err()
+                    let tile = v.style(ui.Style {
+                        radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), bg: .Some(ui.Theme.dark().bg), border_w: 1.0
+                        border: .Some(if wrong { ui.Color.srgb(220, 38, 38, 1.0) } else { rule() }), hover_border: .Some(quiet())
+                    })
+                    let small = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 12.0 } })
+                    v.col("step$i", ui.Box { w: if step_width(spans[i]) > width { .Fill } else { .Hug }, style: tile }) { mut v =>
+                        if !recording {
+                            v.on_click(.Step { option, from, to })
+                            v.describe_click_label("Step ${i + 1}: $step")
+                        }
+                        v.text("text", step, small)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn step_width(span: (u64, u64)) -> f32 { (span.1 - span.0).to_f32() * 7.5 + 18.0 }
 
 /// What to do with input in the record pad: all of it is a step or nothing.
 fn recorded(e: ui.InputEvent) -> ui.Reply<Msg> {

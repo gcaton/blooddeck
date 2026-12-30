@@ -123,7 +123,8 @@ of its own, from the app's program.
 ### Macro
 
 Press **Record** in the form, then type, click and scroll in the red box, and press **Stop recording**. Or
-write the steps, separated by commas:
+write the steps, separated by commas. The form lists them all under the field; click one to change or delete it,
+and one with a red edge has a mistake. Waits that are skipped are not listed:
 
 | Step | Does |
 |---|---|

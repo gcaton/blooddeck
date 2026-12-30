@@ -275,6 +275,10 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             cmds.focus(ui.key("all").child("root").child("side").child("form").child("pad"))
                         }
                     }
+                    .Step { option, from, to } => {
+                        s.editor.select(option, from, to)
+                        cmds.focus(ui.key("all").child("root").child("side").child("form").child("option$option"))
+                    }
                     .Recorded { step, typed, at } => {
                         let was = std.mem.replace(mut s.recorder, .None)
                         if move was is .Some(r) {

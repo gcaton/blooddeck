@@ -52,3 +52,10 @@ test "keys are called what a hotkey calls them" {
         assert blooddeck.hotkey.codes(word).is_some()
     }
 }
+
+test "each step can be found in the text" {
+    let steps = " ctrl+c,, \"a, b\" ,300ms"
+    assert [steps[s.0..s.1].clone() for s in spans(steps)] == ["ctrl+c", "\"a, b\"", "300ms"]
+    assert spans("").is_empty() && spans(" , ").is_empty()
+    assert spans("click, \"open, x").len() == 2
+}

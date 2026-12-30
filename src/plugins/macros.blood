@@ -27,22 +27,41 @@ pub struct Stroke {
     value: u32
 }
 
-fn split(steps: str) -> Vec<str> fails { Bad } {
-    let out: Vec<str> = []
-    let word = ""
+/// Where each step starts and ends, without the spaces around it. Empty ones are left out.
+pub fn spans(steps: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
     let quoted = false
-    for i in 0..steps.len() {
-        let b = steps.byte(i)
-        if b == '"' { quoted = !quoted }
-        if b == ',' && !quoted {
-            out.push(word.trim().clone())
-            word = ""
-        } else { word.push(steps[i..i + 1]) }
+    let from: u64 = 0
+    for i in 0..steps.len() + 1 {
+        if i < steps.len() {
+            let b = steps.byte(i)
+            if b == '"' { quoted = !quoted }
+            if b != ',' || quoted { continue }
+        }
+        let start = from
+        let end = i
+        while start < end && steps.byte(start) == ' ' {
+            start += 1
+        }
+        while end > start && steps.byte(end - 1) == ' ' {
+            end -= 1
+        }
+        if start < end { out.push((start, end)) }
+        from = i + 1
     }
-    if quoted { fail Bad { reason: "a \" is missing" } }
-    out.push(word.trim().clone())
-    out.retain { w => !w.is_empty() }
     out
+}
+
+/// Whether a step only waits.
+pub fn is_wait(step: str) -> bool { step.ends_with("ms") }
+
+fn split(steps: str) -> Vec<str> fails { Bad } {
+    let quotes: u64 = 0
+    for b in std.bytes.of_str(steps) {
+        if b == '"' { quotes += 1 }
+    }
+    if quotes % 2 == 1 { fail Bad { reason: "a \" is missing" } }
+    [steps[s.0..s.1].clone() for s in spans(steps)]
 }
 
 /// What to play for some steps. `fast` leaves out the waits.
@@ -53,7 +72,7 @@ pub fn parse(steps: str, fast: bool) -> Vec<Stroke> fails { Bad } {
     let out: Vec<Stroke> = []
     let wait: u64 = 0
     for word in split(steps)? {
-        if word.ends_with("ms") {
+        if is_wait(word) {
             let time = std.num.parse_u64(word[0..word.len() - 2].trim()) catch {
                 std.Malformed { .. } => fail Bad { reason: "unknown step: $word" }
                 std.Overflow { .. } => fail Bad { reason: "that wait is too long: $word" }

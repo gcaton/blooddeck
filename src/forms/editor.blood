@@ -172,6 +172,11 @@ pub fn Editor.set_words(mut e: Editor, text: str) {
     }
 }
 
+/// Selects bytes of a typed option, to see or change them there.
+pub fn Editor.select(mut e: Editor, option: u64, from: u64, to: u64) {
+    if option < e.options.len() { e.options[option].number.select(from, to) }
+}
+
 /// The JSON that the option called `name` is set to, or empty if there is no such one.
 pub fn Editor.picked(e: Editor, name: str) -> str {
     for o in e.options {
