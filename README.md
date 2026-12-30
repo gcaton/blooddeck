@@ -701,6 +701,10 @@ config, profiles and keys so a misspelt field won't be lost on the next save.
 
 ## Limits
 
+- Plugin messages have a 64 KiB limit per line. Bundled plugins accept large profiles in parts.
+  If an individual key is too large, or an external plugin can't accept a split list, the app
+  stops sending presses to that plugin on this profile. Shorten its settings or split the keys
+  between profiles.
 - On Wayland, the Flatpak uses XWayland, as does the native app on GNOME when XWayland is
   available. The window can look soft with fractional display scaling.
 - Labels use Sofia Sans. Characters missing from that font appear as boxes.

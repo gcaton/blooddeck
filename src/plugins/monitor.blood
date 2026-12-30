@@ -266,7 +266,8 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
         if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 3000)? == 0 { continue }
         let chunk = std.bytes.Bytes.new()
         if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
-        for m in peer.receive(chunk.view_of()) {
+        let .Some(messages) = peer.from_host(chunk.view_of()) else { return }
+        for m in messages {
             if m.event == "appear" { keys = [Shown { key: k.key, context: k.context ?? 0, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys] }
             if m.event == "invoke" && m.ticket is .Some(ticket) {
                 let settings: std.json.Value = if m.settings is .Some(v) { v.clone() } else { std.json.object().finish() }

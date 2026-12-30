@@ -4,10 +4,36 @@ namespace blooddeck.window
 const SHUT_RDWR: i32 = 2
 
 /// Sends one message to a plugin. Never waits: a plugin that stops reading loses its connection.
-fn tell(p: blooddeck.plugins.Peer, m: blooddeck.plugins.Message) -> bool needs { std.os.Libc } {
-    let line = blooddeck.plugins.encode(m)
+fn send_line(p: blooddeck.plugins.Peer, line: str) -> bool needs { std.os.Libc } {
+    if line.len() > blooddeck.plugins.MAX_LINE + 1 { return false }
     let sent = std.os.Libc.write(p.fd, std.bytes.of_str(line)) catch { std.os.Errno { .. } => -1 }
     sent == line.len().to_i64()
+}
+
+fn tell(p: blooddeck.plugins.Peer, m: blooddeck.plugins.Message) -> bool needs { std.os.Libc } {
+    send_line(p, blooddeck.plugins.encode(m))
+}
+
+/// An unsupported view must still stop playback. Leave the plugin connected
+/// with no visible keys so a later switch or edit can restore it immediately.
+fn send_view(mut s: blooddeck.state.State, i: u64) -> bool needs { std.os.Libc } {
+    let name = s.peers[i].name.clone()
+    let view = s.view_for(name, s.peers[i].contexts)
+    s.peers[i].oversized = false
+    if blooddeck.plugins.view_lines(move view, s.peers[i].parts) is .Some(lines) {
+        for line in lines {
+            if !send_line(s.peers[i], line) { return false }
+        }
+        return true
+    }
+    s.peers[i].oversized = true
+    s.status = "Plugin $name: settings exceed the 64 KiB message limit"
+    let empty = blooddeck.plugins.appear([])
+    if s.peers[i].contexts {
+        empty.active = [b.id for b in s.bindings if b.plugin == name]
+        if blooddeck.plugins.encode(empty).len() > blooddeck.plugins.MAX_LINE + 1 { empty.active = [] }
+    }
+    tell(s.peers[i], empty)
 }
 
 /// Private credentials never travel through the plugin socket.
@@ -36,6 +62,10 @@ fn key_event(mut s: blooddeck.state.State, name: str, key: u64, event: str) need
     for p in mut s.peers {
         if event == "key_down" {
             if p.name != name { continue }
+            if p.oversized {
+                s.status = "Plugin $name: settings exceed the 64 KiB message limit"
+                continue
+            }
             p.pressed.push(key)
         } else {
             if !p.pressed.contains(key) { continue }
@@ -84,16 +114,17 @@ fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys
 /// another plugin's playback.
 fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
     let lost: Vec<i32> = []
-    for p in s.peers {
-        if p.name.is_empty() { continue }
-        let event = if p.contexts { "key_cancel" } else { "key_up" }
-        for key in p.pressed {
-            if !tell(p, blooddeck.plugins.key_event(event, key)) {
-                lost.push(p.fd)
+    for i in 0..s.peers.len() {
+        if s.peers[i].name.is_empty() { continue }
+        let fd = s.peers[i].fd
+        let event = if s.peers[i].contexts { "key_cancel" } else { "key_up" }
+        for key in s.peers[i].pressed {
+            if !tell(s.peers[i], blooddeck.plugins.key_event(event, key)) {
+                lost.push(fd)
                 break
             }
         }
-        if !lost.contains(p.fd) && !tell(p, s.view_for(p.name, p.contexts)) { lost.push(p.fd) }
+        if !lost.contains(fd) && !send_view(mut s, i) { lost.push(fd) }
     }
     for p in mut s.peers {
         p.pressed.clear()
@@ -109,8 +140,8 @@ fn choose_brightness(mut s: blooddeck.state.State, percent: u64) needs { std.os.
     dim(mut s)
     if blooddeck.catalog.meant(s.config, "desktop").is_none() { return }
     let failed: Vec<i32> = []
-    for p in s.peers {
-        if p.name == "desktop" && p.contexts && !tell(p, s.view_for(p.name, true)) { failed.push(p.fd) }
+    for i in 0..s.peers.len() {
+        if s.peers[i].name == "desktop" && s.peers[i].contexts && !send_view(mut s, i) { failed.push(s.peers[i].fd) }
     }
     for fd in failed {
         drop_peer(mut s, fd)
@@ -189,9 +220,15 @@ fn advance(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc, s
             let m = blooddeck.plugins.key_event("invoke", step.key)
             m.ticket = .Some(s.serial)
             m.settings = k.settings.clone()
+            let line = blooddeck.plugins.encode(m)
+            if line.len() > blooddeck.plugins.MAX_LINE + 1 { return s.step_failed("Settings exceed the 64 KiB message limit") }
             for p in s.peers {
                 if p.name != k.plugin || !p.contexts { continue }
-                if !tell(p, m) { return s.step_failed("${k.plugin} unavailable") }
+                if !send_line(p, line) {
+                    let fd = p.fd
+                    drop_peer(mut s, fd)
+                    return s.step_failed("${k.plugin} unavailable")
+                }
                 s.sequence.waiting = p.fd
                 s.sequence.ticket = s.serial
                 s.sequence.ticks = if k.plugin == "macro" { 120 } else { 20 }
@@ -329,6 +366,7 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
                 if p.fd != fd || !p.name.is_empty() || m.name.is_empty() { continue }
                 p.name = m.name.clone()
                 p.contexts = m.contexts ?? false
+                p.parts = m.parts ?? false
                 joined = true
             }
             if !joined {
@@ -336,8 +374,8 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
                 break
             }
             if s.status.starts_with("Plugin ${m.name} ") { s.status = "" }
-            for p in s.peers {
-                if p.fd == fd && !tell(p, s.view_for(p.name, p.contexts)) { broken = true }
+            for i in 0..s.peers.len() {
+                if s.peers[i].fd == fd && !send_view(mut s, i) { broken = true }
             }
             continue
         }

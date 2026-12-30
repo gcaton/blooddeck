@@ -110,7 +110,8 @@ fn Desk.step(mut d: Desk, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer) -> 
     if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), if d.blocked || d.visible("quiet") { 1000 } else { -1 })? == 0 { return true }
     let bytes = std.bytes.Bytes.new()
     if std.sys.Net.recv(deck, mut bytes)? == 0 { return false }
-    for m in peer.receive(bytes.view_of()) {
+    let .Some(messages) = peer.from_host(bytes.view_of()) else { return false }
+    for m in messages {
         if m.event == "appear" {
             d.keys = m.keys.clone()
             d.shown = ["" for _ in d.keys]
@@ -129,7 +130,7 @@ fn Desk.step(mut d: Desk, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer) -> 
             }
         }
     }
-    !peer.broken
+    true
 }
 
 /// cat can echo only once systemd-inhibit has the lock. Its pipe closes on

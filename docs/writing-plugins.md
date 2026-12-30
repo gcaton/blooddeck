@@ -89,6 +89,17 @@ initial list. An unrelated plugin connecting doesn't cause another `appear`. Onl
 that received `key_down` gets the matching release. If its view changes during a hold, the default
 protocol sends `key_up` before the new list. The physical release won't go to the replacement key.
 
+Each line in either direction can contain up to 65,536 bytes of JSON before the newline.
+Add `"parts":true` to `hello` to accept larger views. The host still sends a single `appear`
+when it fits. Otherwise it sends one `appear_part` per key, each with a one-element `keys`
+array. The next `appear` has an empty array and carries the usual `active` list and any
+plugin-wide settings. Apply the collected keys together at that point. The Blood example
+uses `Peer.from_host` to do this. If the stream breaks, stop playback, release held inputs
+and exit. Never keep acting on the previous view.
+
+If the view needs parts and the plugin did not opt in, or a single part cannot fit, the
+app reports the problem and sends an empty view. Presses resume on the next usable view.
+
 Under an icon, a label can have two or three lines. Separate them with `\n` in JSON, as in
 `"label":"Down 40 MB/s\nUp 153 kB/s"`. All lines shrink together to fit the longest one.
 An SVG that fills the key still hides the label.

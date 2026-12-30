@@ -1,7 +1,7 @@
 /// Plugins are separate programs that connect to a Unix socket and trade JSON, one object a line.
 namespace blooddeck.plugins
 
-const MAX_LINE: u64 = 65536
+pub const MAX_LINE: u64 = 65536
 
 /// Every message, in both directions. Unused fields keep their defaults and aren't sent.
 ///
@@ -19,6 +19,8 @@ pub struct Message {
     @std.Json(default: true) key: u64
     /// Ask for stable key identities and explicit hold cancellation in hello.
     @std.Json(omit_empty: true) contexts: Option<bool> = .None
+    /// Accept a large view in one appear_part per key followed by appear.
+    @std.Json(omit_empty: true) parts: Option<bool> = .None
     @std.Json(omit_empty: true) context: Option<u64> = .None
     /// A request to run a single step, acknowledged by the same connection.
     @std.Json(omit_empty: true) ticket: Option<u64> = .None
@@ -58,6 +60,11 @@ pub struct Peer {
     fd: i32
     name: str = ""
     contexts: bool = false
+    parts: bool = false
+    /// The current view could not be sent. Do not deliver presses against an empty view.
+    oversized: bool = false
+    /// Only used by the plugin while receiving a split view.
+    staged: Vec<PluginKey> = []
     /// Only the connections that got the press may get its release.
     pressed: Vec<u64> = []
     pending: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -88,6 +95,48 @@ pub fn encode(m: Message) -> str {
     let text = std.json.encode(m)
     if m.event == "appear" && m.keys.is_empty() { return "${text[0..text.len() - 1]},\"keys\":[]}\n" }
     "$text\n"
+}
+
+/// Prepare the whole view before sending anything. The final appear supplies
+/// the active context list and any plugin-wide settings, even for a split view.
+pub fn view_lines(move m: Message, parts: bool) -> Option<Vec<str>> {
+    let line = encode(m)
+    if line.len() <= MAX_LINE + 1 { return .Some([move line]) }
+    if !parts { return .None }
+    let lines: Vec<str> = []
+    for k in m.keys {
+        let part = appear([k.clone()])
+        part.event = "appear_part"
+        let text = encode(part)
+        if text.len() > MAX_LINE + 1 { return .None }
+        lines.push(move text)
+    }
+    m.keys = []
+    let last = encode(m)
+    if last.len() > MAX_LINE + 1 { return .None }
+    lines.push(move last)
+    .Some(move lines)
+}
+
+/// Plugin side only. Never expose a partial view, or carry on using the
+/// previous one if the host can no longer send a stop or release.
+pub fn Peer.from_host(mut p: Peer, bytes: [u8]) -> Option<Vec<Message>> {
+    let messages = p.receive(bytes)
+    if p.broken { return .None }
+    let out: Vec<Message> = []
+    for m in mut messages {
+        if m.event == "appear_part" {
+            if m.keys.len() != 1 || p.staged.len() >= blooddeck.devices.MOST_KEYS { return .None }
+            p.staged.push(m.keys[0].clone())
+            continue
+        }
+        if !p.staged.is_empty() {
+            if m.event != "appear" || !m.keys.is_empty() { return .None }
+            m.keys = std.mem.take(mut p.staged)
+        }
+        out.push(m.clone())
+    }
+    .Some(move out)
 }
 
 fn message(event: str, key: u64) -> Message {
@@ -169,5 +218,6 @@ pub fn hello(name: str) -> Message {
     let m = message("hello", 0)
     m.name = name.clone()
     m.contexts = .Some(true)
+    m.parts = .Some(true)
     m
 }

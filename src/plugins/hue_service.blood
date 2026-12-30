@@ -141,7 +141,9 @@ fn Plugin.input(mut p: Plugin, deck: std.os.Fd, ms: i32) needs { std.sys.Net, st
         p.quit = true
         return
     }
-    for m in p.peer.receive(buf.view_of()) {
+    let .Some(messages) = p.peer.from_host(buf.view_of()) else { p.quit = true
+        return }
+    for m in messages {
         match m.event {
             "appear" => {
                 if p.keys.is_empty() { p.due = 0 }
@@ -173,7 +175,6 @@ fn Plugin.input(mut p: Plugin, deck: std.os.Fd, ms: i32) needs { std.sys.Net, st
             _ => {}
         }
     }
-    if p.peer.broken { p.quit = true }
     if !p.restart { p.paint(deck)? }
 }
 

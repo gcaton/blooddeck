@@ -50,3 +50,33 @@ test "an empty appearance always has keys, including after the last key is hidde
     let label = std.json.decode<Message>(encode_for(set_label(2, "ready"), 34))?
     assert label.context == .Some(34) && label.key == 2
 }
+
+test "large views are delivered all at once, only to peers that accept parts" {
+    let label = std.text.from_utf8(Vec.filled(34000, 97u8))?
+    let m = appear([PluginKey { key: i, context: .Some(8 + i), label: label.clone(), settings: .Null } for i in 0..2u64])
+    m.active = [8, 9, 10]
+    assert view_lines(m.clone(), false).is_none()
+    let lines = view_lines(move m, true) ?? []
+    assert lines.len() == 3
+    let p = Peer { fd: 0 }
+    for i in 0..2 {
+        assert lines[i].len() <= MAX_LINE + 1
+        assert p.from_host(std.bytes.of_str(lines[i])) is .Some(batch) && batch.is_empty()
+    }
+    let got = p.from_host(std.bytes.of_str(lines[2])) ?? []
+    assert got.len() == 1 && got[0].event == "appear"
+    assert got[0].keys.len() == 2 && got[0].keys[1].label == label
+    assert got[0].active == [8, 9, 10] && got[0].keys[0].context == .Some(8)
+}
+
+test "a malformed view never leaves a plugin accepting presses" {
+    let p = Peer { fd: 0 }
+    let part = appear([PluginKey { key: 1, label: "one", settings: .Null }])
+    part.event = "appear_part"
+    assert p.from_host(std.bytes.of_str(encode(part))).is_some()
+    assert p.from_host(std.bytes.of_str(encode(key_event("key_down", 1)))).is_none()
+    let q = Peer { fd: 0 }
+    assert q.from_host(Vec.filled(MAX_LINE + 1, 32u8)).is_none()
+    let huge = std.text.from_utf8(Vec.filled(MAX_LINE, 97u8))?
+    assert view_lines(appear([PluginKey { key: 1, label: move huge, settings: .Null }]), true).is_none()
+}

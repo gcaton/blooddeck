@@ -144,3 +144,33 @@ with Session() as s:
     w.click_on("side/form/steps/row0/step1")
     w.click_on("side/form/order/earlier")
     s.check("moving a step skips hidden waits", until(lambda: s.entry(4)["settings"]["steps"] == "300ms, f6, 500ms, ctrl+a"), s.entry(4))
+
+# One view exceeds 64 KiB even though every individual macro fits.
+with Session() as s:
+    typed = s.folder / "typed"
+    short = [key(0, steps="x", repeat="toggle", interval=100), dict(key=14, profile="Long")]
+    large = [key(n, steps='"' + 'a' * 5200 + '"') for n in range(14)]
+    large[0] = key(0, steps="b")
+    large.append(dict(key=14, profile="Short"))
+    s.save(dict(profiles=[dict(name="Short", keys=short), dict(name="Long", keys=large)],
+                plugins=[dict(name="macro")]))
+    deck = s.plug_in()
+    app = s.start("--hidden")
+    assert until(lambda: len(deck.images) == 15 and deck.images[0] != deck.images[1])
+    first = s.processes("--plugin macro")
+    deck.tap(0)
+    assert until(lambda: typed.stat().st_size >= 192)
+    deck.tap(14)
+    assert until(lambda: deck.images[1] != deck.images[14] and deck.images[1] == deck.images[0])
+    time.sleep(.25)
+    before = typed.stat().st_size
+    time.sleep(.45)
+    s.check("a large profile stops the old toggle macro", typed.stat().st_size == before)
+    deck.tap(0)
+    s.check("the large profile works", until(lambda: typed.stat().st_size == before + 96))
+    deck.tap(14)
+    assert until(lambda: deck.images[0] != deck.images[1])
+    deck.tap(0)
+    s.check("returning restores the original macro without restarting",
+            until(lambda: typed.stat().st_size >= before + 288) and s.processes("--plugin macro") == first)
+    deck.tap(0)

@@ -249,6 +249,12 @@ fn Playing.release(mut p: Playing, raw: i32) needs { std.os.Libc } fails { std.o
     p.down = []
 }
 
+fn release_all(mut playing: Vec<Playing>, raw: i32) needs { std.os.Libc } {
+    for p in mut playing {
+        p.release(raw) catch { std.os.Errno { .. } => continue }
+    }
+}
+
 /// Plays what is due. Returns whether there is more to come.
 fn Playing.play(mut p: Playing, raw: i32, now: u64) -> bool needs { std.os.Libc } fails { std.os.Errno } {
     while p.next < p.strokes.len() && p.due <= now {
@@ -305,6 +311,7 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
     let peer = blooddeck.plugins.Peer { fd: 0 }
     let keys: Vec<Shown> = []
     let playing: Vec<Playing> = []
+    defer release_all(mut playing, raw)
     loop {
         let now = std.sys.Clock.now()
         let left: Vec<Playing> = []
@@ -326,7 +333,8 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
         if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), wait.to_i32())? == 0 { continue }
         let chunk = std.bytes.Bytes.new()
         if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
-        for m in peer.receive(chunk.view_of()) {
+        let .Some(messages) = peer.from_host(chunk.view_of()) else { return }
+        for m in messages {
             if m.event == "cancel" && m.ticket is .Some(ticket) && ticket != 0 {
                 for p in mut playing {
                     if p.ticket == ticket { p.release(raw)? }

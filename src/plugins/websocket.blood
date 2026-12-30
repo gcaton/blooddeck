@@ -72,7 +72,8 @@ fn Board.input(mut p: Board, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, 
     let bytes = std.bytes.Bytes.new()
     if std.sys.Net.recv(deck, mut bytes)? == 0 { return .Quit }
     let next = Next.Stay
-    for m in peer.receive(bytes.view_of()) {
+    let .Some(messages) = peer.from_host(bytes.view_of()) else { return .Quit }
+    for m in messages {
         if m.event == "retry" { next = .Retry }
         if m.event == "appear" {
             let keys = [key_for(p.name, k) for k in m.keys]
@@ -89,7 +90,6 @@ fn Board.input(mut p: Board, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, 
         }
         if m.event == "key_down" && next == .Stay { p.press(m.key) }
     }
-    if peer.broken { return .Quit }
     next
 }
 
