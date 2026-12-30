@@ -4,23 +4,37 @@ window_bin := "build/blooddeck-window"
 counter_bin := "build/blooddeck-counter"
 e2e_builds := cache_directory() / "blooddeck-e2e"
 
-# List recipes
+_banner := '''
+    .----------------.       __    __                __    __          __
+    | [] [] [] [] [] |      / /_  / /___  ____  ____/ /___/ /__  _____/ /__
+    | [] [] [] [] [] |     / __ \/ / __ \/ __ \/ __  / __  / _ \/ ___/ //_/
+    | [] [] [] [] [] |    / /_/ / / /_/ / /_/ / /_/ / /_/ /  __/ /__/ ,<
+    '----------------'   /_.___/_/\____/\____/\__,_/\__,_/\___/\___/_/|_|
+
+    '''
+
+[private]
 default:
-    @just --list
+    @just --list --unsorted --list-heading {{quote(_banner)}}
 
 _folder:
     @mkdir -p build
 
-# Compile an optimised binary
-build: _folder
-    {{blood}} build -o {{bin}}
+# Set up flatpak, native or all. --check only reports
+[group('setup')]
+[positional-arguments]
+prereqs *ARGS:
+    @python3 -I packaging/prereqs.py "$@"
 
-# Compile the window app (needs wgpu-native v29 in /usr/local)
-build-window: _folder
-    @test -f /usr/local/lib/libwgpu_native.so -a -f /usr/local/include/webgpu/webgpu.h || { echo "wgpu-native v29 is missing from /usr/local, see README.md"; exit 1; }
-    {{blood}} build blooddeck.window.main -o {{window_bin}}
+# Build and install the Flatpak for your user
+[group('setup')]
+flatpak: (prereqs "--check")
+    flatpak-builder --user --install --force-clean \
+        --state-dir={{quote(cache_directory() / "blooddeck-flatpak/state")}} \
+        {{quote(cache_directory() / "blooddeck-flatpak/build")}} packaging/io.github.gcaton.blooddeck.yml
 
-# Add the built window to the current user's application menu
+# Add the native launcher after `just build-window`
+[group('setup')]
 install-desktop:
     #!/usr/bin/env bash
     set -eu
@@ -38,68 +52,95 @@ install-desktop:
         if [[ $line == Exec=* ]]; then printf 'Exec="%s"\n' "$program"; else printf '%s\n' "$line"; fi
     done < "packaging/$id.desktop" > "$data/applications/blooddeck.desktop"
 
-# Open a window that mirrors the deck
+# Build and open the native window
+[group('app')]
 window: build-window
     {{window_bin}}
 
-# Compile the example plugin, which counts key presses
-build-counter: _folder
-    {{blood}} build blooddeck.counter.main -o {{counter_bin}}
-
-# Start the window app at login, hidden in the tray
+# Start the native app in the tray at login
+[group('app')]
 autostart-on: build build-window
     {{bin}} autostart on "$(realpath {{window_bin}})"
 
-# Stop starting at login
+# Stop the native app from starting at login
+[group('app')]
 autostart-off: build
     {{bin}} autostart off
 
-# Compile a debug binary
-build-dev: _folder
-    {{blood}} build --dev -o {{bin}}
+# Show the connected deck and its firmware
+[group('deck')]
+info: (run "info")
 
-# Compile, then run with ARGS, e.g. `just run draw 3`
+# Set the deck brightness from 0 to 100
+[group('deck')]
+brightness PERCENT: (run "brightness" PERCENT)
+
+# Draw a drop on a key, counting from 0
+[group('deck')]
+draw KEY: (run "draw" KEY)
+
+# Draw all keys and light each one while held
+[group('deck')]
+watch SECONDS="30": (run "watch" SECONDS)
+
+# Build and run the CLI, e.g. `just run draw 3`
+[group('deck')]
 run *ARGS: build
     {{bin}} {{ARGS}}
 
-# Build the Flatpak and install it for this user, see packaging/README.md
-flatpak:
-    flatpak-builder --user --install --force-clean --state-dir={{cache_directory()}}/blooddeck-flatpak/state {{cache_directory()}}/blooddeck-flatpak/build packaging/io.github.gcaton.blooddeck.yml
+# Compile the optimised CLI
+[group('build')]
+build: _folder
+    {{blood}} build -o {{bin}}
 
-# Show the connected deck and its firmware
-info: (run "info")
+# Compile the CLI with debug information
+[group('build')]
+build-dev: _folder
+    {{blood}} build --dev -o {{bin}}
 
-# Set brightness, 0 to 100
-brightness PERCENT: (run "brightness" PERCENT)
+# Compile the native window app
+[group('build')]
+build-window: _folder
+    @for file in lib/libwgpu_native.so include/webgpu/webgpu.h include/webgpu/wgpu.h; do \
+        test -f "/usr/local/$file" || { echo "Missing /usr/local/$file. Run 'just prereqs native'."; exit 1; }; \
+    done
+    {{blood}} build blooddeck.window.main -o {{window_bin}}
 
-# Draw the drop picture on KEY, counted from 0
-draw KEY: (run "draw" KEY)
+# Compile the example counter plugin
+[group('build')]
+build-counter: _folder
+    {{blood}} build blooddeck.counter.main -o {{counter_bin}}
 
-# Draw every key, then light each one while it is pressed
-watch SECONDS="30": (run "watch" SECONDS)
+# Remove the compiled programs
+[group('build')]
+clean:
+    rm -f {{bin}} {{window_bin}} {{counter_bin}}
 
-# Run tests, e.g. `just test -k brightness`
+# Type-check the project
+[group('checks')]
+check:
+    {{blood}} check
+
+# Check for lint warnings
+[group('checks')]
+lint:
+    {{blood}} lint
+
+# Run unit tests, e.g. `just test -k brightness`
+[group('checks')]
+[positional-arguments]
 test *ARGS:
-    {{blood}} test {{ARGS}}
+    {{blood}} test "$@"
+    @if [ "$#" -eq 0 ]; then python3 -B packaging/test_prereqs.py; fi
 
-# Run end-to-end tests with a pretend deck on a hidden desktop, e.g. `just e2e --repeat 5 deck`
+# Test with a pretend deck, e.g. `just e2e plugins`
+[group('checks')]
 e2e *ARGS:
     mkdir -p {{e2e_builds}}
     {{blood}} build blooddeck.window.main -o {{e2e_builds}}/blooddeck-window & \
     {{blood}} build blooddeck.counter.main -o {{e2e_builds}}/blooddeck-counter && wait $!
     BLOODDECK_E2E_BUILDS={{e2e_builds}} python3 tests/e2e/run.py {{ARGS}}
 
-# Type-check everything
-check:
-    {{blood}} check
-
-# Lint
-lint:
-    {{blood}} lint
-
-# Everything that should pass before a commit
+# Check, lint, test and build the CLI and counter
+[group('checks')]
 ci: check lint test build build-counter
-
-# Remove the built programs
-clean:
-    rm -f {{bin}} {{window_bin}} {{counter_bin}}

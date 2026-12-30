@@ -1,11 +1,38 @@
 # Packaging
 
-`just flatpak` builds the Flatpak and installs it for you alone. It needs `flatpak-builder`, and from
-Flathub `org.freedesktop.Sdk//25.08` and `org.freedesktop.Sdk.Extension.llvm20//25.08`.
+Run `just prereqs` and then `just flatpak` for a per-user install. The build first runs
+`just prereqs --check` so a missing SDK extension is reported before downloading and compiling.
+Start the app from the menu or with `flatpak run io.github.gcaton.blooddeck`.
 
-A Flatpak can't install udev rules, so its users have to copy `60-blooddeck.rules` themselves. It
-keeps its config in `~/.var/app/io.github.gcaton.blooddeck/config/blooddeck`. Keys and your own
-plugins start programs outside the sandbox.
+The Flatpak keeps its config in `~/.var/app/io.github.gcaton.blooddeck/config/blooddeck`.
+Keys and your own plugins start programs outside the sandbox.
+
+## Prerequisites
+
+Use `just prereqs --help` for options. Add `--check` to check without installing. It exits with
+status 1 if anything selected is missing. Run as your usual user. System packages, files under
+`/usr/local` and udev rules use `sudo`. On systems without DNF or APT, install the listed host
+packages yourself and run the command again.
+
+- **Flatpak** is the default. The checker reads the manifest with `flatpak-builder`. It accepts
+  system and user installs of `org.freedesktop.Platform`, `org.freedesktop.Sdk` and
+  `org.freedesktop.Sdk.Extension.llvm20` on branch `25.08`. If any are missing, it adds
+  [Flathub](https://docs.flatpak.org/en/latest/using-flatpak.html#add-a-remote) for your user if
+  needed and installs just the missing ones.
+- **Native** (`just prereqs native`) uses the same archives and SHA-256 checksums as the Flatpak,
+  in `blood.json` and `wgpu-native.json`, for x86_64 and aarch64. It honours `BLOOD` and
+  `BLOOD_CC`. A new compiler goes under `~/.blood` and wgpu-native under `/usr/local`.
+  It checks for Vulkan driver files and offers Mesa if none are found. Use your card's own
+  driver if it needs one.
+- **Plugin tools** (`--plugins`) run on the host, even with the Flatpak. This checks commands
+  and the Python WebSocket module. It leaves service setup, accounts and hardware-specific tools
+  such as `nvidia-smi` to you. `just prereqs all` covers both builds and plugin tools.
+- **Device rules** (`--udev`) are a separate choice, including with `all`. A Flatpak can't install
+  these itself. The bundled file gives the active local user access to Elgato decks, virtual input
+  and display I²C. Skip this if your rules already cover them. The installer leaves a different
+  `/etc/udev/rules.d/60-blooddeck.rules` alone. Reconnect the deck or reboot after installation.
+
+## Launcher
 
 The scalable launcher artwork in `io.github.gcaton.blooddeck.svg` also ships in
 `src/desktop/logo.blood` for unpackaged builds and tray pixmaps. Update both together.

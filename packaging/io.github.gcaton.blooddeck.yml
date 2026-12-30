@@ -44,16 +44,7 @@ modules:
       - type: file
         path: clang
       # Flathub prefers this built from source.
-      - type: archive
-        only-arches: [x86_64]
-        strip-components: 0
-        url: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
-        sha256: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
-      - type: archive
-        only-arches: [aarch64]
-        strip-components: 0
-        url: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-aarch64-release.zip
-        sha256: 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
+      - wgpu-native.json
 
   # The compiler. Not in the project's folder, whose every .blood file it would read.
   - name: blood
@@ -65,16 +56,7 @@ modules:
       strip: false
       no-debuginfo: true
     sources:
-      - type: archive
-        only-arches: [x86_64]
-        strip-components: 0
-        url: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
-        sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
-      - type: archive
-        only-arches: [aarch64]
-        strip-components: 0
-        url: https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-arm64.tar.gz
-        sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+      - blood.json
 
   - name: blooddeck
     buildsystem: simple

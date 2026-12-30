@@ -175,4 +175,6 @@ Bundled plugins are part of the app's program, show in the library, and have opt
      `invoke` and reports success or failure. Keep slow work in the plugin process.
 4. **Tests**: unit tests beside the file, as `NAME_tests.blood`. The present ones already check that every plugin in the
    catalog has an icon. In `tests/e2e/`, `test_gauges.py` runs plugins in the real app with a pretend deck.
-5. Add it to the table in `README.md`, then run `just test` and `just e2e`.
+5. Add it to the table in `README.md`. If it needs another host tool, add the check and package
+   names to the plugin section of `packaging/prereqs.py` so `just prereqs --plugins` can install it.
+   Run `just test` and `just e2e`.

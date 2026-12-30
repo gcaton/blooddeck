@@ -3,18 +3,40 @@
 A native Stream Deck app for Linux, written in [Blood](https://blood-lang.org/). No HTML, no webview,
 no legacy plugins.
 
-Needs Blood 0.0.26 in `~/.blood`, Clang 16+, `just`, and udev rules that give you access to the
-deck, such as `packaging/60-blooddeck.rules`. Quit other deck software first, or both will draw on the same keys.
+## Getting started
 
-Run `just` to list commands, `just watch` for the terminal demo, `just window` for the window.
+With `just` and Python 3 installed, run these as your usual user to build and install the Flatpak.
 
-The window also needs `wgpu-native` v29 (library in `/usr/local/lib`, headers in
-`/usr/local/include/webgpu`), a Vulkan driver, and development packages for Wayland, XCB,
-xkbcommon, FreeType, HarfBuzz and Fontconfig.
+```sh
+just prereqs
+just flatpak
+```
+
+Open **blooddeck** from your application menu. Quit other deck software first, or both will draw on
+the same keys. If you need device permissions, `just prereqs --udev` installs
+[`60-blooddeck.rules`](packaging/60-blooddeck.rules) for the deck, virtual input and monitor controls.
+Reconnect the deck or reboot for the rules to take effect.
+
+| Command | What it checks and installs |
+|---|---|
+| `just prereqs` | Flatpak build tools, runtime, SDK and LLVM extension |
+| `just prereqs native` | Blood, its locked packages, Clang, wgpu-native and the desktop libraries |
+| `just prereqs --plugins` | Flatpak prerequisites plus host tools for bundled plugins. Works with `native` too |
+| `just prereqs all --udev` | Both builds, plugin tools and the device rules |
+
+Add `--check` to any of these to report missing items without installing them. Host packages use
+DNF on Fedora or APT on Debian and Ubuntu. See [packaging](packaging/README.md) for details.
+
+Run `just` for the grouped command menu. Use `just --list --group deck` to list only deck commands.
+
+For a native build, run `just window` for the window or `just watch` for the terminal demo.
+Blood 0.0.26 lives in `~/.blood` unless you set `BLOOD`. The window
+needs Clang with [C23 `#embed`](https://clang.llvm.org/c_status.html#c23) support, `wgpu-native` v29
+(library in `/usr/local/lib`, headers in `/usr/local/include/webgpu`), a Vulkan driver and development
+packages for Wayland, XCB including RandR, xkbcommon, FreeType, HarfBuzz and Fontconfig.
 
 After `just build-window`, `just install-desktop` adds the launcher and icon to your Linux application menu.
 It points at the built binary in this checkout. Run it again if you move the checkout.
-`just flatpak` builds a Flatpak with its own launcher and icon, see [packaging](packaging/README.md).
 
 ## Decks
 
@@ -105,7 +127,8 @@ reloading the config stops the sequence.
 
 Everyday plugins are in the library from the start. **Add more plugins** lets you install and remove
 optional ones. Search includes both. Installing a bundled plugin adds its name to your config.
-Some plugins also need tools on your computer, listed below.
+Some plugins also need tools on your computer, listed below. Use `just prereqs --plugins` for the
+Flatpak or `just prereqs native --plugins` for a native build.
 
 | Plugin | Shows or does | Options |
 |---|---|---|
@@ -369,9 +392,11 @@ The app says why it quits on its error output, which the journal keeps when it s
 
 ## Tests
 
-`just test` runs the unit tests and `just e2e` the end-to-end tests, which run the real app against
-a pretend deck. They use a hidden desktop, config folder and session bus of their own, so they never
-touch your deck, your config or a running copy. What hotkeys and macros type goes to a file, through `BLOODDECK_UINPUT`. They need GNOME's `mutter` with Xwayland, `dbus-daemon`,
+`just test` runs the Blood unit tests and the installer tests in `packaging/test_prereqs.py`.
+`just e2e` runs the real app against a pretend deck. The tests use a hidden desktop, config
+folder and session bus of their own, so they never touch your deck, your config or a running copy.
+What hotkeys and macros type goes to a file, through `BLOODDECK_UINPUT`.
+They need GNOME's `mutter` with Xwayland, `dbus-daemon`,
 `xprop`, ImageMagick, `curl` and Python with PyGObject, Pillow and `websocket-client`. Local HTTP
 and WebSocket servers simulate Key Lights, OBS and Home Assistant. Weather, desktop controls,
 audio and Discord use stand-ins. Tests run in parallel with a limit on the number of hidden desktops.
@@ -382,7 +407,7 @@ pseudo-terminal there, and the model in `BLOODDECK_PRODUCT`, such as `006c`.
 
 ## Layout
 
-Unit tests sit beside what they test, as `NAME_tests.blood`.
+Blood unit tests sit beside what they test, as `NAME_tests.blood`.
 
 | Folder | What is in it |
 |---|---|
@@ -395,7 +420,7 @@ Unit tests sit beside what they test, as `NAME_tests.blood`.
 | `docs/` | How to write a plugin |
 | `examples/` | Example plugins, in Python and Blood |
 | `tests/e2e/` | End-to-end tests |
-| `packaging/` | Flatpak, desktop entry, app icon, font licence, udev rules |
+| `packaging/` | Prerequisite installer, Flatpak, desktop entry, app icon, font licence, udev rules |
 | `build/` | Where `just` puts programs; not in git |
 
 ## Licence

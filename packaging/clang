@@ -1,3 +1,8 @@
 #!/bin/sh
 # Blood ignores search paths in the environment, so this is how the Flatpak build finds wgpu-native.
-exec /usr/lib/sdk/llvm20/bin/clang -Qunused-arguments -DUI_LINUX_HAS_WGPU=1 -isystem /app/include -L/app/lib -Wl,-rpath,/app/lib "$@"
+clang=/usr/lib/sdk/llvm20/bin/clang
+# Blood's -v probe includes the target. Adding linker flags would try to link an empty program.
+case "$1" in
+    -v|--version) exec "$clang" "$@" ;;
+esac
+exec "$clang" -Qunused-arguments -DUI_LINUX_HAS_WGPU=1 -isystem /app/include -L/app/lib -Wl,-rpath,/app/lib "$@"

@@ -1,0 +1,16 @@
+[
+  {
+    "type": "archive",
+    "only-arches": ["x86_64"],
+    "strip-components": 0,
+    "url": "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz",
+    "sha256": "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6"
+  },
+  {
+    "type": "archive",
+    "only-arches": ["aarch64"],
+    "strip-components": 0,
+    "url": "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-arm64.tar.gz",
+    "sha256": "5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870"
+  }
+]
