@@ -12,6 +12,8 @@ pub struct Icon {
     small: image.Image
     large: image.Image
     window: image.Image
+    /// Whether it fills the key and stands for the label too.
+    whole: bool = false
     /// The window's copy, once uploaded.
     uploaded: Option<ui.ImageId> = .None
 }
@@ -112,6 +114,18 @@ pub fn decode(name: str, bytes: [u8], is_svg: bool) -> Icon fails { image.Error 
     let small = image.resample(window, SMALL, SMALL, .Lanczos)?
     let large = image.resample(window, LARGE, LARGE, .Lanczos)?
     Icon { name: name.clone(), small: move small, large: move large, window: move window }
+}
+
+/// Whether a plugin sent the picture itself and not a name.
+pub fn is_drawing(icon: str) -> bool { icon.starts_with("<svg") }
+
+/// A drawing that fills the key, with `ink` for `currentColor`.
+pub fn picture(name: str, drawing: str, ink: str) -> Icon fails { image.Error } {
+    // The renderer would show the start of a cut-off one, or nothing.
+    if !drawing.trim().ends_with("</svg>") { fail image.Error.Malformed }
+    let icon = decode(name, std.bytes.of_str(drawing.replace("currentColor", ink)), true)?
+    icon.whole = true
+    icon
 }
 
 fn draw_svg(bytes: [u8], side: u32) -> image.Image fails { image.Error } {

@@ -1,0 +1,61 @@
+namespace blooddeck.faces
+
+/// How many of a face's pixels have something on them.
+fn inked(style: str, at: Shown) -> u64 fails { image.Error } {
+    let icon = blooddeck.icons.picture("x", draw(style, at) ?? "", "#ffffff")?
+    let count: u64 = 0
+    for i in 0..icon.window.pixels.len() / 4 {
+        if icon.window.pixels[i * 4 + 3] > 128 { count += 1 }
+    }
+    count
+}
+
+test "every look draws, with everything on and off, and nothing touches the edge" {
+    let side = blooddeck.icons.WINDOW.to_u64()
+    for style in STYLES {
+        for on in [false, true] {
+            let at = Shown { hour: 22, minute: 48, second: 56, date: if on { "2026-12-30" } else { "" }, twelve: on, seconds: on }
+            assert inked(style.0, at)? > 1500
+            let icon = blooddeck.icons.picture("x", draw(style.0, at) ?? "", "#ffffff")?
+            for i in 0..side {
+                for spot in [i, (side - 1) * side + i, i * side, i * side + side - 1] {
+                    assert icon.window.pixels[spot * 4 + 3] < 40
+                }
+            }
+        }
+    }
+    assert draw("sundial", Shown { hour: 1, minute: 2, second: 3 }).is_none()
+}
+
+test "looks change with the time, and with the second only if it shows" {
+    for style in STYLES {
+        let at = Shown { hour: 9, minute: 5, second: 7 }
+        let later = Shown { hour: 9, minute: 5, second: 8 }
+        assert draw(style.0, at) == draw(style.0, later)
+        assert draw(style.0, at) != draw(style.0, Shown { hour: 9, minute: 25, second: 7 })
+        at.seconds = true
+        later.seconds = true
+        if style.0 != "words" { assert draw(style.0, at) != draw(style.0, later) }
+    }
+}
+
+test "every letter that dates and words need exists" {
+    for c in std.bytes.of_str("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/-'") {
+        assert !letter(c).0.is_empty()
+    }
+}
+
+test "labels on a 12-hour and a 24-hour clock" {
+    assert (Shown { hour: 0, minute: 5, second: 0, twelve: true }).label() == "12:05 am"
+    assert (Shown { hour: 13, minute: 45, second: 7, twelve: true, seconds: true }).label() == "1:45:07 pm"
+    assert (Shown { hour: 9, minute: 5, second: 7 }).label() == "09:05"
+}
+
+test "times as people say them" {
+    assert spoken(12, 2) == ["twelve", "o'clock"]
+    assert spoken(23, 58) == ["twelve", "o'clock"]
+    assert spoken(13, 45) == ["quarter", "to", "two"]
+    assert spoken(3, 27) == ["twenty", "five past", "three"]
+    assert spoken(11, 33) == ["twenty", "five to", "twelve"]
+    assert spoken(0, 30) == ["half", "past", "twelve"]
+}

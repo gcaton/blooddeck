@@ -11,7 +11,7 @@ pub enum Panel {
     Settings
 }
 
-/// A bundled plugin's icon in the window.
+/// A bundled plugin's icon in the window, or an example of how it can look.
 pub struct ListIcon {
     name: str
     id: ui.ImageId
@@ -100,6 +100,17 @@ pub fn State.show_profile(mut s: State, index: u64) {
 /// The icon name to load for a key of that colour: the app's own icons turn black on light ones.
 pub fn tinted(icon: str, color: str) -> str {
     if blooddeck.glyphs.find(icon).is_some() && blooddeck.colors.is_light(color) { "$icon${blooddeck.glyphs.DARK}" } else { icon.clone() }
+}
+
+/// What `list_icons` calls the example of a plugin's pick.
+pub fn example_name(plugin: str, value: str) -> str { "$plugin $value" }
+
+/// The window's copy of a bundled plugin's icon or example.
+pub fn State.list_icon(s: State, name: str) -> Option<ui.ImageId> {
+    for icon in s.list_icons {
+        if icon.name == name && icon.id.raw != 0 { return .Some(icon.id) }
+    }
+    .None
 }
 
 /// The background colour of a key, or empty for the usual one.

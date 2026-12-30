@@ -34,6 +34,9 @@ pub fn Rgb.held(c: Rgb) -> Rgb {
 
 fn mix(from: u8, to: u32) -> u8 { ((from.to_u32() * 7 + to * 3) / 10).to_u8() }
 
+/// The colour of text and drawings on a key with that background.
+pub fn ink_on(text: str) -> str { if is_light(text) { "#18181b" } else { "#f5f5f5" } }
+
 pub fn is_light(text: str) -> bool {
     if parse(text) is .Some(c) { c.is_light() } else { false }
 }

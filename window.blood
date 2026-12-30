@@ -21,6 +21,8 @@ const BROWSE_PIXELS: u32 = 96
 const SWATCH: f32 = 20.0
 /// The side of a plugin's icon in the list.
 const GLYPH: f32 = 24.0
+/// The side of an example of a look.
+const EXAMPLE: f32 = 56.0
 const SHUT_RDWR: i32 = 2
 
 pub enum Msg {
@@ -43,7 +45,7 @@ pub enum Msg {
     /// An icon was picked in it.
     PickIcon { icon: str }
     /// Something else the plugin can do was picked for the edited key.
-    Choice { index: u64 }
+    Choice { option: u64, index: u64 }
     Save
     Search { change: ui.FieldChange }
     Install { name: str }
@@ -176,6 +178,10 @@ fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, side: f32) 
         let label = s.labels[key].clone()
         let picture: Option<ui.ImageId> = if s.icon_on(key) is .Some(i) { s.icons[i].uploaded } else { .None }
         let shown = false
+        if s.icon_on(key) is .Some(i) && s.icons[i].whole && picture is .Some(id) && id.raw != 0 {
+            v.image("icon", ui.Size.new(side * 0.91, side * 0.91), id)
+            return
+        }
         if picture is .Some(id) && id.raw != 0 {
             let size = side * if label.is_empty() { 0.82 } else { 0.59 }
             v.image("icon", ui.Size.new(size, size), id)
@@ -219,9 +225,7 @@ fn draw_plugins(s: blooddeck.state.State, mut v: ui.View<Msg>) {
 
 /// A bundled plugin's icon, or as much space if it has none.
 fn draw_glyph(s: blooddeck.state.State, mut v: ui.View<Msg>, name: str) {
-    for icon in s.list_icons {
-        if icon.name == name && icon.id.raw != 0 { return v.image("glyph", ui.Size.new(GLYPH, GLYPH), icon.id) }
-    }
+    if s.list_icon(name) is .Some(id) { return v.image("glyph", ui.Size.new(GLYPH, GLYPH), id) }
     v.rect("glyph", ui.Box { w: .Fixed(GLYPH), h: .Fixed(GLYPH) })
 }
 
@@ -378,10 +382,56 @@ fn draw_chosen(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         v.text_box("title", name, .Fill, .Hug, title)
         ui.kit.button(mut v, "other", "Change", ui.kit.ButtonStyle { size: .Sm }, .Dark, .OtherPlugin)
     }
-    if !e.option_name.is_empty() { draw_field(mut v, "option", e.option_caption, e.option, .Option) }
-    if !e.choices.is_empty() { ui.kit.segments(mut v, "choice", e.choices, e.choice, width, .Dark, |i| .Choice { index: i }) }
+    for i in 0..e.options.len() {
+        let o = e.options[i]
+        if o.setting.picks.is_empty() {
+            draw_field(mut v, "option$i", o.setting.caption, o.number, .Option { index: i })
+            continue
+        }
+        if !o.setting.caption.is_empty() { draw_caption(mut v, "option$i-caption", o.setting.caption) }
+        if o.setting.picks.len() <= 3 {
+            ui.kit.segments(mut v, "option$i", [p.title.clone() for p in o.setting.picks], o.pick, width, .Dark, |to| .Choice { option: i, index: to })
+        } else { draw_picks(s, mut v, i, e.value.value) }
+    }
     if e.wants_app() { draw_app(e, mut v) }
     if entry.is_none() { draw_field(mut v, "settings", "Settings, such as {\"step\": 5}", e.settings, .Settings) }
+}
+
+/// Picks in rows, each with its example if it has one.
+fn draw_picks(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, plugin: str) {
+    let o = s.editor.options[option]
+    let across: u64 = if o.setting.picks[0].picture.is_empty() { 4 } else { 3 }
+    v.col("option$option", ui.Box { gap: 6.0 }) { mut v =>
+        for row in 0..(o.setting.picks.len() + across - 1) / across {
+            v.row("row$row", ui.Box { gap: 6.0 }) { mut v =>
+                for at in row * across..(row + 1) * across {
+                    if at >= o.setting.picks.len() {
+                        v.col("pick$at", ui.Box {}) { mut _ => }
+                        continue
+                    }
+                    let p = o.setting.picks[at]
+                    let chosen = at == o.pick
+                    let tile = v.style(ui.Style {
+                        radius: 6.0, pad: ui.Insets.xy(2.0, 6.0), clip_children: true
+                        bg: .Some(ui.Theme.dark().bg)
+                        border_w: if chosen { 2.0 } else { 1.0 }
+                        border: .Some(if chosen { blooddeck.render.ink() } else { rule() })
+                        hover_border: .Some(if chosen { blooddeck.render.ink() } else { quiet() })
+                    })
+                    let small = v.style(ui.Style { color: .Some(if chosen { blooddeck.render.ink() } else { quiet() }), font: ui.Font { size_pt: 12.0 }, text_align: .Some(.Center) })
+                    v.col("pick$at", ui.Box { gap: 4.0, align: .Center, style: tile }) { mut v =>
+                        v.on_click(.Choice { option, index: at })
+                        v.describe_click_label("${o.setting.caption}: ${p.title}")
+                        if !p.picture.is_empty() {
+                            let size = ui.Size.new(EXAMPLE, EXAMPLE)
+                            if s.list_icon(blooddeck.state.example_name(plugin, p.value)) is .Some(id) { v.image("picture", size, id) } else { v.rect("picture", ui.Box { w: .Fixed(EXAMPLE), h: .Fixed(EXAMPLE) }) }
+                        }
+                        v.text("title", p.title, small)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The user's Discord app, and how to get one.
@@ -702,6 +752,14 @@ fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, con
             if k.key == key && !k.icon.is_empty() { return }
         }
     }
+    if blooddeck.icons.is_drawing(icon) {
+        try {
+            s.put_plugin_icon(key, blooddeck.icons.picture(blooddeck.state.plugin_icon_name(key), icon, blooddeck.colors.ink_on(s.color_on(key)))?)
+        } catch {
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Plugin $name: can't use its drawing for key $key" }
+        }
+        return
+    }
     try {
         let loaded = blooddeck.icons.open(blooddeck.state.tinted(icon, s.color_on(key)), config_dir, std.sys.Env.var("HOME") ?? "", blooddeck.icons.data_dirs())?
         loaded.name = blooddeck.state.plugin_icon_name(key)
@@ -753,6 +811,14 @@ fn upload_icons(mut s: blooddeck.state.State, mut w: ui.Window, config_dir: str)
             let side: u32 = 72
             let picture = blooddeck.icons.glyph("${blooddeck.glyphs.PREFIX}${e.name}", side) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => continue }
             s.list_icons.push(blooddeck.state.ListIcon { name: e.name.clone(), id: w.upload_image(picture.pixels, side.to_u64(), side.to_u64()) })
+            for o in e.options {
+                for p in o.picks {
+                    if p.picture.is_empty() { continue }
+                    let full = blooddeck.icons.WINDOW.to_u64()
+                    let example = blooddeck.icons.picture("", p.picture, blooddeck.colors.ink_on("")) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => continue }
+                    s.list_icons.push(blooddeck.state.ListIcon { name: blooddeck.state.example_name(e.name, p.value), id: w.upload_image(example.window.pixels, full, full) })
+                }
+            }
         }
     }
     for icon in mut s.icons {
@@ -1285,7 +1351,14 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             use_config(mut s, config_text, s.profile_name(), at)
                         }
                     }
-                    .Choice { index } => { s.editor.choice = index }
+                    .Choice { option, index } => {
+                        s.editor.choose(option, index)
+                        // Shows at once, unless there is more to fill in first.
+                        if !s.editor.wants_app() && save_key(mut s, config_text, at.config) is .Some(next) {
+                            config_text = next
+                            use_config(mut s, config_text, s.profile_name(), at)
+                        }
+                    }
                     .Search { change } => { let _ = s.search.apply_change(change) }
                     .Install { name } => {
                         if save_plugin(mut s, name, true, config_text, at.config) is .Some(next) {

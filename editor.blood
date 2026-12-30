@@ -11,9 +11,17 @@ pub enum Field {
     Color
     Value
     Settings
-    Option
+    /// One of `options`, by index.
+    Option { index: u64 }
     AppId
     Secret
+}
+
+/// Something to set up, and what it is set to: a number that is typed, or the index of a pick.
+pub struct Chosen {
+    setting: blooddeck.catalog.Setting
+    number: ui.TextField = ui.TextField {}
+    pick: u64 = 0
 }
 
 pub struct Editor {
@@ -30,13 +38,8 @@ pub struct Editor {
     settings: ui.TextField = ui.TextField {}
     /// What `settings` held at first.
     first_settings: str = ""
-    /// For a bundled plugin, the number it can be set up with, used instead of `settings`.
-    option: ui.TextField = ui.TextField {}
-    option_name: str = ""
-    option_caption: str = ""
-    /// For a bundled plugin that can do several things, what they are and which one is picked.
-    choices: Vec<str> = []
-    choice: u64 = 0
+    /// For a bundled plugin, what can be set up about it, used instead of `settings`.
+    options: Vec<Chosen> = []
     /// The user's Discord app. The secret is only here while it is being typed.
     app_id: ui.TextField = ui.TextField {}
     secret: ui.TextField = ui.TextField {}
@@ -75,13 +78,8 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor
             e.value.value = k.plugin.clone()
             if k.settings is .Some(v) { e.settings.value = v.encode() }
             e.first_settings = e.settings.value.clone()
-            e.find_option(c)
-            if k.settings is .Some(v) && v.get_view(e.option_name) is .Some(n) { e.option.value = n.encode() }
-            if k.settings is .Some(v) && v.get_view("action") is .Some(a) {
-                for i in 0..e.choices.len() {
-                    if std.text.lower(e.choices[i]) == (a.as_str() ?? "") { e.choice = i }
-                }
-            }
+            e.find_options(c)
+            if k.settings is .Some(v) { e.read_options(v) }
         }
     }
     e.kept = e.fields()
@@ -89,10 +87,11 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor
 }
 
 fn Editor.fields(e: Editor) -> Vec<str> {
+    let options = [if o.setting.picks.is_empty() { o.number.value.trim().clone() } else { "${o.pick}" } for o in e.options]
     [
         e.icon.value.trim(), e.color.value.trim(), e.label.value.trim()
         "${e.kind}", e.value.value.trim(), e.settings.value.trim()
-        e.option.value.trim(), "${e.choice}", e.app_id.value.trim(), e.secret.value.trim()
+        std.text.join(options, "\n"), e.app_id.value.trim(), e.secret.value.trim()
     ]
 }
 
@@ -117,20 +116,37 @@ pub fn Editor.is_changed(e: Editor) -> bool {
     if e.kept.is_empty() { return false }
     let half = e.kind != 0 && now[4].is_empty()
     for i in 0..now.len() {
-        if now[i] != e.kept[i] && !(half && i >= 3 && i <= 7) { return true }
+        if now[i] != e.kept[i] && !(half && i >= 3 && i <= 6) { return true }
     }
     false
 }
 
 /// Looks up what can be set up about the plugin and fills in the usual values.
-fn Editor.find_option(mut e: Editor, c: blooddeck.config.Config) {
-    let entry = blooddeck.catalog.meant(c, e.value.value)
-    e.option = ui.TextField {}
-    e.option_name = if entry is .Some(found) { found.option.clone() } else { "" }
-    e.option_caption = if entry is .Some(found) { found.caption.clone() } else { "" }
-    if entry is .Some(found) { e.option.value = "${found.start}" }
-    e.choices = if entry is .Some(found) { found.choices.clone() } else { [] }
-    e.choice = 0
+fn Editor.find_options(mut e: Editor, c: blooddeck.config.Config) {
+    e.options = []
+    let .Some(entry) = blooddeck.catalog.meant(c, e.value.value) else { return }
+    for setting in entry.options {
+        let o = Chosen { setting: setting.clone() }
+        o.number.value = "${setting.start}"
+        e.options.push(move o)
+    }
+}
+
+/// Takes over what the key's settings say. A value that isn't offered counts as the usual one.
+fn Editor.read_options(mut e: Editor, settings: std.json.Value) {
+    for o in mut e.options {
+        let .Some(v) = settings.get_view(o.setting.name) else { continue }
+        let text = v.encode()
+        if o.setting.picks.is_empty() { o.number.value = text.clone() }
+        for i in 0..o.setting.picks.len() {
+            if o.setting.picks[i].value == text { o.pick = i }
+        }
+    }
+}
+
+/// Picks another value for one of the options.
+pub fn Editor.choose(mut e: Editor, option: u64, index: u64) {
+    if option < e.options.len() { e.options[option].pick = index }
 }
 
 /// Makes the key belong to plugin `name`. The caller saves.
@@ -140,11 +156,11 @@ pub fn Editor.use_plugin(mut e: Editor, c: blooddeck.config.Config, name: str) {
     e.value.value = name.clone()
     e.settings = ui.TextField {}
     e.first_settings = ""
-    e.find_option(c)
+    e.find_options(c)
 }
 
 /// Whether the key needs the user's own Discord app.
-pub fn Editor.wants_app(e: Editor) -> bool { e.kind == 4 && e.value.value == "discord" && !e.choices.is_empty() && blooddeck.discord.BUILT_IN.is_empty() }
+pub fn Editor.wants_app(e: Editor) -> bool { e.kind == 4 && e.value.value == "discord" && !e.options.is_empty() && blooddeck.discord.BUILT_IN.is_empty() }
 
 /// Notes which Discord app is saved.
 pub fn Editor.show_app(mut e: Editor, id: str) {
@@ -152,7 +168,7 @@ pub fn Editor.show_app(mut e: Editor, id: str) {
     e.app_id = ui.TextField {}
     e.app_id.value = id.clone()
     e.secret = ui.TextField {}
-    if !e.kept.is_empty() { e.keep(8, 10) }
+    if !e.kept.is_empty() { e.keep(7, 9) }
 }
 
 /// The Discord app to save, or `.None` if nothing about it changed.
@@ -185,7 +201,7 @@ pub fn Editor.change(mut e: Editor, field: Field, change: ui.FieldChange) {
         .Color => { let _ = e.color.apply_change(change) }
         .Value => { let _ = e.value.apply_change(change) }
         .Settings => { let _ = e.settings.apply_change(change) }
-        .Option => { let _ = e.option.apply_change(change) }
+        .Option { index } => { if index < e.options.len() { let _ = e.options[index].number.apply_change(change) } }
         .AppId => { let _ = e.app_id.apply_change(change) }
         .Secret => { let _ = e.secret.apply_change(change) }
     }
@@ -225,6 +241,16 @@ fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Inv
     }
 }
 
+/// What to save for it.
+fn Chosen.value(o: Chosen) -> std.json.Value fails { blooddeck.config.Invalid } {
+    if o.pick < o.setting.picks.len() { return std.json.Value.parse(o.setting.picks[o.pick].value) ?? .Null }
+    let number = std.num.parse_u64(o.number.value.trim()) catch {
+        std.Malformed { .. } => fail blooddeck.config.Invalid { reason: "${o.setting.caption}: type a whole number" }
+        std.Overflow { .. } => fail blooddeck.config.Invalid { reason: "${o.setting.caption}: that number is too big" }
+    }
+    std.json.Value.from_u64(number)
+}
+
 /// Config text with only this key's icon and colour changed.
 pub fn Editor.apply_look(e: Editor, text: str) -> str fails { blooddeck.config.Invalid } {
     let c = blooddeck.config.parse_explained(text)?
@@ -247,17 +273,11 @@ pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invali
             }
         }
     }
-    if e.kind == 4 && !e.option_name.is_empty() {
-        let number = std.num.parse_u64(e.option.value.trim()) catch {
-            std.Malformed { .. } => fail blooddeck.config.Invalid { reason: "${e.option_caption}: type a whole number" }
-            std.Overflow { .. } => fail blooddeck.config.Invalid { reason: "${e.option_caption}: that number is too big" }
+    if e.kind == 4 {
+        for o in e.options {
+            let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
+            k.settings = .Some(blooddeck.plugins.with_value(old, o.setting.name, o.value()?))
         }
-        let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
-        k.settings = .Some(blooddeck.plugins.with_number(old, e.option_name, number))
-    }
-    if e.kind == 4 && e.choice < e.choices.len() {
-        let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
-        k.settings = .Some(blooddeck.plugins.with_value(old, "action", std.json.Value.Str { value: std.text.lower(e.choices[e.choice]) }))
     }
     c.put_key(e.profile, move k)?
     blooddeck.config.format(c)?

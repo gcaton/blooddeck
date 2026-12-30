@@ -39,6 +39,13 @@ test "paint mixes by alpha" {
     assert base[0] == 100
 }
 
+test "a drawing takes the ink it is given and fills the key" {
+    let icon = picture("x", "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='10' height='10' fill='currentColor'/></svg>", "#0000ff")?
+    assert icon.whole && icon.window.pixels[2] == 255 && icon.window.pixels[0] == 0
+    assert is_drawing("<svg/>") && !is_drawing("a.svg")
+    assert (try picture("x", "<svg", "#0000ff")).is_err()
+}
+
 test "missing and broken files are explained" {
     provide { std.sys.MemFs } {
         assert (try load("nope", ["/nope.png"])).is_err()

@@ -13,6 +13,17 @@ test "search looks at names and descriptions, whatever the case" {
     assert found(NONE, "zzz")?.is_empty()
 }
 
+test "every pick is JSON, and no two are the same" {
+    for e in all() {
+        for o in e.options {
+            let seen: Set<str> = Set.new()
+            for p in o.picks {
+                assert std.json.Value.parse(p.value)?.encode() == p.value && seen.insert(p.value.clone())
+            }
+        }
+    }
+}
+
 test "the user's own plugins come first and hide a bundled one of the same name" {
     let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}],\"plugins\":[{\"name\":\"memory\"},{\"name\":\"counter\",\"run\":[\"/x\"]}]}"
     let c = blooddeck.config.parse(text)?

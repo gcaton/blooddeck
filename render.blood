@@ -80,6 +80,11 @@ pub fn Renderer.close(mut r: Renderer) needs { ui.WindowHost } { r.window.close(
 
 /// The key picture with an icon, above the label if there is one.
 pub fn Renderer.icon_pixels(mut r: Renderer, label: str, paint: Paint, icon: blooddeck.icons.Icon) -> Vec<u8> needs { ui.WindowHost } fails { image.Error } {
+    if icon.whole {
+        let bytes = r.pixels_at("", paint, TEXT_PT, 0.0)
+        blooddeck.icons.paint(mut bytes, r.side, image.resample(icon.window, r.side, r.side, .Lanczos)?, 0, 0)
+        return bytes
+    }
     let grow = r.side.to_f32() / BASE
     let bytes = if label.is_empty() { r.pixels_at("", paint, TEXT_PT, 0.0) } else { r.pixels_at(label, paint, SMALL_TEXT_PT * grow, SMALL_TEXT_TOP * grow) }
     let usual = if label.is_empty() { blooddeck.icons.LARGE } else { blooddeck.icons.SMALL }

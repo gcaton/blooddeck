@@ -10,9 +10,6 @@ test "volume labels" {
 test "times" {
     assert countdown(299) == "4:59"
     assert countdown(61) == "1:01"
-    assert clock_label("00:05", true) == "12:05 am"
-    assert clock_label("13:45", true) == "1:45 pm"
-    assert clock_label("13:45", false) == "13:45"
 }
 
 test "memory and processor use" {

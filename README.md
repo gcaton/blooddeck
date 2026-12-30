@@ -74,13 +74,24 @@ The keys grow and shrink with the window.
 ## Plugins
 
 Some plugins come with the app: clock, date, timer, stopwatch, counter, mute, volume, microphone,
-media keys, lock screen, processor, temperature, memory, disk, network, battery and Discord. The list beside the keys searches them. **Install** adds one and **Remove** takes it away. Or
-click a key and press **Use** next to a plugin, which installs it too if need be. The sound plugins
+media keys, lock screen, processor, temperature, memory, disk, network, battery and Discord. The list beside the
+keys searches them. **Install** adds one and **Remove** takes it away. Or click a key and press **Use** next to a plugin, which installs it too if need be. The sound plugins
 need `wpctl` (WirePlumber); the media keys and lock screen need `busctl`, and the media keys a player
 that supports MPRIS.
 
 Each has an icon that follows its state. An icon you set on the key wins. `glyphs.blood` has them all;
 any key or plugin can use one by name, such as `blooddeck:mic-off`.
+
+The clock has nine looks: icon, digital, stacked, LCD, analog, numerals, ring, words and binary. Each can
+add the date in one of six formats, use 12 or 24 hours, and show seconds (all but words). A click on
+one in the form shows it at once. In the config:
+
+```json
+{ "key": 0, "plugin": "clock", "settings": { "style": "analog", "date": "%a %d", "hours": 24, "seconds": true } }
+```
+
+There `date` can also be any other `strftime`-like format, such as `"%A"`; `""` means none. An icon you
+set on the key shows only with the icon look and no date.
 
 In the config such a plugin has only a name: `"plugins": [{ "name": "clock" }]`. It runs as a process
 of its own, from the app's program.
@@ -124,6 +135,7 @@ stay in the foreground and exit when the connection closes. Its error output joi
 | `{"event":"set_label","key":2,"label":"5"}` | Change a key's label |
 | `{"event":"set_settings","key":2,"settings":{"step":6}}` | Replace a key's settings in the config; `{}` removes them |
 | `{"event":"set_icon","key":2,"icon":"/tmp/a.png"}` | Change a key's icon, a file or app name as in the config; the file is read again each time, `""` brings back the config's icon |
+| `{"event":"set_icon","key":2,"icon":"<svg …>"}` | Fill the whole key with an SVG, which also hides the label; `currentColor` becomes white or black to suit the key's colour. A line can be up to 64 KiB |
 
 | From the app | Meaning |
 |---|---|
@@ -186,6 +198,7 @@ pseudo-terminal there, and the model in `BLOODDECK_PRODUCT`, such as `006c`.
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
 | `plugins.blood`, `supervisor.blood`, `counter.blood` | Plugin messages; restarts; example plugin |
 | `catalog.blood`, `bundled.blood` | The plugin list and its search; the plugins that come with the app |
+| `faces.blood` | The clock's looks, as SVGs |
 | `discord.blood` | The Discord plugin: its socket, signing in |
 | `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
 | `titlebar.blood` | Uses X11 on GNOME, which then draws the title bar |

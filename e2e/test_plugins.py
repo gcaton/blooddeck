@@ -1,4 +1,5 @@
 """Plugins: settings, icons, crashes, bad behaviour and shutdown."""
+import io
 import json
 import os
 import signal
@@ -51,6 +52,11 @@ with Session() as s:
     s.check("another key is refused", deck.images[3] == before)
     ask(event="set_icon", key=1, icon="")
     s.check("an empty name brings back the config's icon", close_to(1, (255, 128, 0)), deck.middle(1))
+    ask(event="set_icon", key=1, icon="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><rect width='9' height='9' fill='currentColor'/></svg>")
+    corner = Image.open(io.BytesIO(deck.images[1])).convert("RGB").getpixel((3, 3))
+    s.check("a drawing fills the key, in white on a dark one", min(corner) > 215, corner)
+    ask(event="set_icon", key=1, icon="<svg oops")
+    s.check("a broken drawing changes nothing", close_to(1, (245, 245, 245)) and app.alive(), deck.middle(1))
     ask(event="set_icon", key=1, icon=str(green))
 
     deck.tap(0)

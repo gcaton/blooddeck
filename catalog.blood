@@ -6,24 +6,60 @@ pub struct Entry {
     name: str
     title: str
     about: str
-    /// The one number it can be set up with, what to call it, and what it starts as. Empty if none.
-    option: str = ""
+    /// What can be set up about it, in the order of the form.
+    options: Vec<Setting> = []
+}
+
+/// One thing to set up, kept under `name` in the key's settings.
+pub struct Setting {
+    name: str
+    /// What to call it, or empty if that goes without saying.
     caption: str = ""
+    /// What a number starts as.
     start: u64 = 0
-    /// What the key can be set to do, saved as the setting `action` in lower case. Empty if it does
-    /// one thing.
-    choices: Vec<str> = []
+    /// What to pick from, the usual one first. Empty if it is a number to type.
+    picks: Vec<Pick> = []
+}
+
+pub struct Pick {
+    /// What to save, as JSON.
+    value: str
+    title: str
+    /// An example of what it looks like, as an SVG. Empty if it has none.
+    picture: str = ""
+}
+
+fn count(name: str, caption: str, start: u64) -> Vec<Setting> { [Setting { name: name.clone(), caption: caption.clone(), start }] }
+
+fn pick(value: str, title: str) -> Pick { Pick { value: value.clone(), title: title.clone() } }
+
+/// The date formats of the clock, for `std.time.format_civil`, and what each looks like.
+const DATES: [(str, str); 6] = [("%a %d", "Wed 30"), ("%d %b", "30 Dec"), ("%b %d", "Dec 30"), ("%d/%m", "30/12"), ("%m/%d", "12/30"), ("%Y-%m-%d", "2026-12-30")]
+
+fn clock_options() -> Vec<Setting> {
+    let example = blooddeck.faces.Shown { hour: 10, minute: 9, second: 0 }
+    let looks = [Pick { value: "\"${l.0}\"", title: l.1.clone(), picture: blooddeck.faces.draw(l.0, example) ?? "" } for l in blooddeck.faces.STYLES]
+    let dates: Vec<Pick> = [pick("\"\"", "None")]
+    for d in DATES {
+        dates.push(pick("\"${d.0}\"", d.1))
+    }
+    [
+        Setting { name: "style", caption: "Look", picks: move looks }
+        Setting { name: "date", caption: "Date", picks: move dates }
+        Setting { name: "hours", caption: "Hours", picks: [pick("24", "24"), pick("12", "12, am and pm")] }
+        Setting { name: "seconds", caption: "Seconds", picks: [pick("false", "Hide"), pick("true", "Show")] }
+    ]
 }
 
 pub fn all() -> Vec<Entry> {
     [
-        Entry { name: "clock", title: "Clock", about: "Shows the time.", option: "hours", caption: "Hours on the clock, 12 or 24", start: 24 }
+        Entry { name: "clock", title: "Clock", about: "Shows the time, and the date if you like. Comes in nine looks.", options: clock_options() }
         Entry { name: "date", title: "Date", about: "Shows the weekday and day of the month." }
-        Entry { name: "timer", title: "Timer", about: "Counts down. Press to start, press again to stop.", option: "minutes", caption: "Minutes", start: 5 }
-        Entry { name: "counter", title: "Counter", about: "Counts how often you press the key.", option: "step", caption: "Add this much per press", start: 1 }
+        Entry { name: "timer", title: "Timer", about: "Counts down. Press to start, press again to stop.", options: count("minutes", "Minutes", 5) }
+        Entry { name: "counter", title: "Counter", about: "Counts how often you press the key.", options: count("step", "Add this much per press", 1) }
         Entry { name: "mute", title: "Mute", about: "Turns the sound off and on, and shows the volume." }
-        Entry { name: "volume-up", title: "Volume up", about: "Makes the sound louder.", option: "percent", caption: "Percent per press", start: 5 }
-        Entry { name: "volume-down", title: "Volume down", about: "Makes the sound quieter.", option: "percent", caption: "Percent per press", start: 5 }
+        Entry { name: "volume-up", title: "Volume up", about: "Makes the sound louder.", options: count("percent", "Percent per press", 5) }
+        Entry { name: "volume-down", title: "Volume down", about: "Makes the sound quieter.", options: count("percent", "Percent per press", 5) }
         Entry { name: "play-pause", title: "Play or pause", about: "Controls the music or video that is playing." }
         Entry { name: "next-track", title: "Next track", about: "Skips to the next song or video." }
         Entry { name: "previous-track", title: "Previous track", about: "Goes back to the last song or video." }
@@ -36,19 +72,15 @@ pub fn all() -> Vec<Entry> {
         Entry { name: "network", title: "Network", about: "Shows how fast data comes in." }
         Entry { name: "disk", title: "Disk", about: "Shows how much room is left for your files." }
         Entry { name: "battery", title: "Battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard." }
-        Entry { name: "discord", title: "Discord", about: "Mutes your microphone or deafens you in Discord.", choices: ["Mute", "Deafen"] }
+        Entry { name: "discord", title: "Discord", about: "Mutes your microphone or deafens you in Discord.", options: [Setting { name: "action", picks: [pick("\"mute\"", "Mute"), pick("\"deafen\"", "Deafen")] }] }
     ]
 }
 
 pub fn find(name: str) -> Option<Entry> {
     for e in all() {
-        if e.name == name { return .Some(e.clone_entry()) }
+        if e.name == name { return .Some(e.clone()) }
     }
     .None
-}
-
-fn Entry.clone_entry(e: Entry) -> Entry {
-    Entry { name: e.name.clone(), title: e.title.clone(), about: e.about.clone(), option: e.option.clone(), caption: e.caption.clone(), start: e.start, choices: e.choices.clone() }
 }
 
 /// The bundled plugin that `name` means in this config, which can name a program of its own instead.

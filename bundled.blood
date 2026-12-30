@@ -57,7 +57,7 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
     let refresh: u64 = 0
     loop {
         let batch = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
-        if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), if name == "timer" || name == "stopwatch" { 250 } else { 1000 })? != 0 {
+        if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), wait(name))? != 0 {
             let chunk = std.bytes.Bytes.new()
             if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
             for m in peer.receive(chunk.view_of()) {
@@ -78,7 +78,7 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
         let same = p.shared_label()
         for i in 0..p.keys.len() {
             let label = if same is .Some(text) { text.clone() } else { p.key_label(p.keys[i], now) }
-            let icon = icon_for(name, label)
+            let icon = if name == "clock" { clock_icon(p.keys[i].settings) } else { icon_for(name, label) }
             if icon != p.keys[i].icon {
                 std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(p.keys[i].key, icon)))?
                 p.keys[i].icon = move icon
@@ -90,6 +90,15 @@ fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, 
     }
 }
 
+/// Milliseconds until there may be something new to show. A clock changes when the second does.
+fn wait(name: str) -> i32 needs { std.sys.Clock } {
+    match name {
+        "timer" | "stopwatch" => 250
+        "clock" => 1001 - (std.time.wall_ns() / 1000000 % 1000).to_i32()
+        _ => 1000
+    }
+}
+
 /// The icon to go with a label.
 fn icon_for(name: str, label: str) -> str {
     let shape = if name == "mute" && label == "Muted" { "mute-on" } else if name == "microphone" && label == "Muted" { "mic-off" } else if name == "play-pause" && label == "Pause" { "pause" } else { name }
@@ -98,6 +107,32 @@ fn icon_for(name: str, label: str) -> str {
 
 fn number(settings: std.json.Value, name: str, otherwise: u64) -> u64 {
     if settings.get_view(name) is .Some(v) { v.as_u64() ?? otherwise } else { otherwise }
+}
+
+fn text(settings: std.json.Value, name: str) -> str {
+    if settings.get_view(name) is .Some(v) { v.as_str() ?? "" } else { "" }
+}
+
+/// The time now, with what the key's settings ask for.
+fn moment(settings: std.json.Value) -> Option<blooddeck.faces.Shown> needs { std.sys.Clock } {
+    let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return .None }
+    let how = text(settings, "date")
+    .Some(blooddeck.faces.Shown {
+        hour: t.time.hour.to_u64(), minute: t.time.minute.to_u64(), second: t.time.second.to_u64()
+        date: if how.is_empty() { "" } else { std.time.format_civil(t, how) }
+        twelve: number(settings, "hours", 24) == 12
+        seconds: settings.get_view("seconds") is .Some(v) && (v.as_bool() ?? false)
+    })
+}
+
+/// The clock's look. Just the time under an icon is left to the app, so that an icon of the user's
+/// own can take its place.
+fn clock_icon(settings: std.json.Value) -> str needs { std.sys.Clock } {
+    let style = text(settings, "style")
+    let plain = icon_for("clock", "")
+    let .Some(now) = moment(settings) else { return plain }
+    if now.date.is_empty() && (style.is_empty() || style == "icon") { return plain }
+    blooddeck.faces.draw(if style.is_empty() { "icon" } else { style }, now) ?? plain
 }
 
 /// Runs a program and returns what it printed, or `.None` if it failed.
@@ -204,20 +239,12 @@ fn Plugin.key_label(p: Plugin, k: Shown, now: u64) -> str needs { std.sys.Clock 
             let end = p.ends[k.key]
             if end == 0 { "${std.num.min(number(k.settings, "minutes", 5), 1440)} min" } else if now >= end { "Done" } else { countdown((end - now + SECOND - 1) / SECOND) }
         }
+        "clock" => if moment(k.settings) is .Some(time) { time.label() } else { "No time" }
         _ => {
             let t = std.time.local(std.time.Timestamp { ns: std.time.wall_ns() }) catch { std.sys.IoError { .. } => return "No time" }
-            if p.name == "date" { return std.time.format_civil(t, "%a %d") }
-            clock_label(std.time.format_civil(t, "%H:%M"), number(k.settings, "hours", 24) == 12)
+            std.time.format_civil(t, "%a %d")
         }
     }
-}
-
-/// `HH:MM` as it is, or on a 12-hour clock.
-fn clock_label(time: str, twelve: bool) -> str {
-    if !twelve || time.len() != 5 { return time.clone() }
-    let hour = std.num.parse_u64(time[0..2]) ?? 0
-    let short = if hour % 12 == 0 { 12 } else { hour % 12 }
-    "$short${time[2..5]} ${if hour < 12 { "am" } else { "pm" }}"
 }
 
 fn countdown(seconds: u64) -> str {
