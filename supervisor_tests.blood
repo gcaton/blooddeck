@@ -1,0 +1,19 @@
+namespace blooddeck.supervisor
+
+test "waits grow, then level off" {
+    assert [wait_after(n) for n in 1..9] == [1, 2, 4, 8, 16, 32, 60, 60]
+    assert wait_after(100000) == 60
+}
+
+test "a plugin that keeps failing backs off and a healthy one starts over" {
+    let r = Run.new(blooddeck.config.PluginSpec { name: "p", run: ["p"] })
+    assert r.is_due(5)
+    r.launched(42, 10 * SECOND)
+    assert !r.is_due(500 * SECOND)
+    assert r.stopped(11 * SECOND) == 1
+    assert !r.is_due(11 * SECOND) && r.is_due(12 * SECOND)
+    r.launched(43, 12 * SECOND)
+    assert r.stopped(13 * SECOND) == 2
+    r.launched(44, 15 * SECOND)
+    assert r.stopped(100 * SECOND) == 1
+}

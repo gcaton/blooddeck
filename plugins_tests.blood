@@ -23,3 +23,8 @@ test "bad JSON is refused" {
         std.Malformed { .. } => false }
     assert refused
 }
+
+test "appear carries each key's settings" {
+    let m = appear([PluginKey { key: 2, settings: std.json.Value.parse("{\"step\":5}")? }])
+    assert encode(m) == "{\"event\":\"appear\",\"key\":0,\"keys\":[{\"key\":2,\"settings\":{\"step\":5}}]}\n"
+}

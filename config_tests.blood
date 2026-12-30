@@ -62,3 +62,8 @@ test "a misspelt field is named" {
     }
     assert why.contains("lable")
 }
+
+test "settings belong to plugin keys" {
+    assert reason(one_key("{\"key\":1,\"settings\":{}}")) == "key 1 has settings but no plugin"
+    assert reason("{\"profiles\":[{\"name\":\"m\",\"keys\":[{\"key\":1,\"plugin\":\"p\",\"settings\":3}]}],\"plugins\":[{\"name\":\"p\",\"run\":[\"p\"]}]}").contains("settings must look like")
+}

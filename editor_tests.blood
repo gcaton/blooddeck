@@ -57,3 +57,17 @@ test "mistakes are explained and nothing is produced" {
     e.value.value = "a"
     assert reason(e) == "the profile gone no longer exists"
 }
+
+test "plugin settings survive an edit" {
+    let e = Editor.open(blooddeck.config.parse(TEXT)?, 0, 5)
+    e.pick(4)
+    e.value.value = "p"
+    e.settings.value = "{\"step\": 5, \"deep\": [1, {\"a\": null}]}"
+    let saved = e.apply(TEXT)?
+    let again = Editor.open(blooddeck.config.parse(saved)?, 0, 5)
+    assert again.settings.value == "{\"step\":5,\"deep\":[1,{\"a\":null}]}"
+    again.label.value = "Z"
+    assert again.apply(saved)?.contains("\"step\": 5")
+    again.settings.value = "{step"
+    assert reason(again) == "the settings are not valid JSON"
+}

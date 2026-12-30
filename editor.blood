@@ -9,6 +9,7 @@ pub enum Field {
     Label
     Icon
     Value
+    Settings
 }
 
 pub struct Editor {
@@ -20,6 +21,8 @@ pub struct Editor {
     /// Index into `KINDS`.
     kind: u64 = 0
     value: ui.TextField = ui.TextField {}
+    /// JSON for the plugin.
+    settings: ui.TextField = ui.TextField {}
     error: str = ""
 }
 
@@ -46,6 +49,7 @@ pub fn Editor.open(c: blooddeck.config.Config, profile: u64, key: u64) -> Editor
         if !k.plugin.is_empty() {
             e.kind = 4
             e.value.value = k.plugin.clone()
+            if k.settings is .Some(v) { e.settings.value = v.encode() }
         }
     }
     e
@@ -67,6 +71,7 @@ pub fn Editor.change(mut e: Editor, field: Field, change: ui.FieldChange) {
         .Label => { let _ = e.label.apply_change(change) }
         .Icon => { let _ = e.icon.apply_change(change) }
         .Value => { let _ = e.value.apply_change(change) }
+        .Settings => { let _ = e.settings.apply_change(change) }
     }
 }
 
@@ -75,6 +80,7 @@ pub fn Editor.pick(mut e: Editor, kind: u64) {
     if kind == e.kind { return }
     e.kind = kind
     e.value = ui.TextField {}
+    e.settings = ui.TextField {}
 }
 
 fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Invalid } {
@@ -84,6 +90,11 @@ fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Inv
     if e.kind == 1 {
         run = blooddeck.command.split(value) catch { blooddeck.command.OpenQuote { .. } => fail blooddeck.config.Invalid { reason: "the command has an unclosed quote" } }
     }
+    let settings: Option<std.json.Value> = .None
+    let written = e.settings.value.trim()
+    if e.kind == 4 && !written.is_empty() {
+        settings = .Some(std.json.Value.parse(written) catch { std.json.Bad { .. } => fail blooddeck.config.Invalid { reason: "the settings are not valid JSON" } })
+    }
     blooddeck.config.Key {
         key: e.key
         label: e.label.value.trim()
@@ -92,6 +103,7 @@ fn Editor.to_key(e: Editor) -> blooddeck.config.Key fails { blooddeck.config.Inv
         profile: if e.kind == 2 { value.clone() } else { "" }
         hotkey: if e.kind == 3 { value.clone() } else { "" }
         plugin: if e.kind == 4 { value.clone() } else { "" }
+        settings: move settings
     }
 }
 

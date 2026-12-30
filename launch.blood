@@ -5,6 +5,18 @@ namespace blooddeck.launch
 @derive(Show)
 pub struct Failed { program: str }
 
+/// Our environment with `extra` added.
+fn environment(extra: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = []
+    for pair in std.sys.Env.vars() {
+        env.push("${pair.0}=${pair.1}")
+    }
+    for entry in extra {
+        env.push(entry.clone())
+    }
+    env
+}
+
 /// Starts `command` in its own session with `extra` added to the environment, without waiting for
 /// it. `setsid --fork` hands the program to init, so finished programs never pile up as zombies.
 pub fn start(command: Vec<str>, extra: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed } {
@@ -14,17 +26,51 @@ pub fn start(command: Vec<str>, extra: Vec<str>) needs { std.sys.Process, std.sy
     for i in 1..command.len() {
         args.push(command[i].clone())
     }
-    let env: Vec<str> = []
-    for pair in std.sys.Env.vars() {
-        env.push("${pair.0}=${pair.1}")
-    }
-    for entry in extra {
-        env.push(entry.clone())
-    }
     let c = std.sys.command("setsid")
     c.args = move args
-    c.env = .Some(move env)
+    c.env = .Some(environment(extra))
     c.stdout = .Null
     c.stderr = .Null
     let _ = std.sys.Process.run(c) catch { _ => fail Failed { program: command[0].clone() } }
+}
+
+/// Starts `command` as our own child leading its own process group, and returns its process id. The
+/// caller must `poll` it until it has exited. Its error output joins ours.
+pub fn start_child(command: Vec<str>, extra: Vec<str>) -> i32 needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed } {
+    if command.is_empty() { fail Failed { program: "" } }
+    let .Some(program) = std.sys.which(command[0], .AllowScripts) else { fail Failed { program: command[0].clone() } }
+    let c = std.sys.command(program)
+    for i in 1..command.len() {
+        c.args.push(command[i].clone())
+    }
+    c.env = .Some(environment(extra))
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(c, options) catch { std.sys.IoError { .. } => fail Failed { program: command[0].clone() } }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(pid) => pid.to_i32()
+        // Only Windows can refuse to detach.
+        .Err(std.sys.IoDetachError { child, .. }) => {
+            std.sys.IoChild.abort(move child)
+            fail Failed { program: command[0].clone() }
+        }
+    }
+}
+
+const P_PID: i32 = 1
+
+/// Whether the child `pid` has exited. If so, this also stops anything it left running, and `pid` no
+/// longer names it.
+pub fn has_exited(pid: i32) -> bool needs { std.sys.ProcSys } {
+    // Look before reaping: until then the system can't give the number to another process.
+    let info = std.sys.wait_no_reap(P_PID, pid, true) catch { std.sys.IoError { .. } => return true }
+    if info.is_none() { return false }
+    stop(pid)
+    let status = std.sys.SpawnStatus { value: 0 }
+    let _ = std.sys.ProcSys.wait(pid, mut status, std.sys.WNOHANG) catch { std.os.Errno { .. } => 0 }
+    true
+}
+
+/// Asks the child `pid` and everything it started to stop. Only valid until `has_exited` says yes.
+pub fn stop(pid: i32) needs { std.sys.ProcSys } {
+    if pid > 1 { let _ = std.sys.ProcSys.kill(-pid, std.os.SIGTERM) }
 }

@@ -8,7 +8,7 @@ const TILE: f32 = 88.0
 const GRID: f32 = 488.0
 const FORM: f32 = 300.0
 const WIDTH: f32 = 860.0
-const HEIGHT: f32 = 420.0
+const HEIGHT: f32 = 490.0
 
 pub enum Msg {
     /// The deck has an input report waiting.
@@ -92,6 +92,7 @@ fn draw_form(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
     v.text("action", "Action", ui.StyleId.none())
     ui.kit.segments(mut v, "kind", blooddeck.editor.KINDS, e.kind, FORM, .Dark, |i| .Kind { index: i })
     if e.kind != 0 { draw_field(mut v, "value", e.hint(), e.value, .Value) }
+    if e.kind == 4 { draw_field(mut v, "settings", "Settings, such as {\"step\": 5}", e.settings, .Settings) }
     v.row("buttons", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
         ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Save)
         ui.kit.button(mut v, "try", "Try", ui.kit.ButtonStyle {}, .Dark, .Try)
@@ -118,7 +119,7 @@ fn tell(p: blooddeck.plugins.Peer, m: blooddeck.plugins.Message) -> bool needs {
     sent == line.len().to_i64()
 }
 
-fn tell_named(mut s: blooddeck.state.State, name: str, m: blooddeck.plugins.Message) needs { std.sys.Net, std.os.Libc } {
+fn tell_named(mut s: blooddeck.state.State, name: str, m: blooddeck.plugins.Message) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc } {
     let lost: Vec<i32> = []
     for p in s.peers {
         if p.name == name && !tell(p, m) { lost.push(p.fd) }
@@ -128,21 +129,32 @@ fn tell_named(mut s: blooddeck.state.State, name: str, m: blooddeck.plugins.Mess
     }
 }
 
-fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.sys.Net, std.os.Libc } {
+/// Closes a plugin's connection. When it was the plugin's last one, its keys go back to normal and
+/// its process is asked to stop, which leads to a restart.
+fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.sys.Net, std.os.Libc, std.sys.ProcSys } {
+    let name = ""
+    for p in s.peers {
+        if p.fd == fd { name = p.name.clone() }
+    }
     s.peers.retain { p => p.fd != fd }
     std.sys.Net.close_quiet(std.os.from_raw(fd))
+    if name.is_empty() || s.has_peer(name) { return }
+    s.reset_plugin_keys(name)
+    for r in s.runs {
+        if r.name == name { blooddeck.launch.stop(r.pid) }
+    }
 }
 
 /// Tells every plugin which of its keys are on screen.
-fn announce(mut s: blooddeck.state.State) needs { std.sys.Net, std.os.Libc } {
+fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc } {
     let names = [p.name.clone() for p in s.peers if !p.name.is_empty()]
     for name in names {
-        let keys = s.plugin_keys(name)
+        let keys = s.plugin_view(name)
         tell_named(mut s, name, blooddeck.plugins.appear(move keys))
     }
 }
 
-fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     s.status = ""
     match s.action(key) {
         .None => {}
@@ -162,23 +174,19 @@ fn press(mut s: blooddeck.state.State, key: u64) needs { std.sys.Net, std.os.Lib
             }
         }
         .Plugin { name } => {
-            let up = false
-            for p in s.peers {
-                if p.name == name { up = true }
-            }
-            if up { tell_named(mut s, name, blooddeck.plugins.key_event("key_down", key)) } else { s.status = "Plugin $name is not running" }
+            if s.has_peer(name) { tell_named(mut s, name, blooddeck.plugins.key_event("key_down", key)) } else { s.status = "Plugin $name is not running" }
         }
     }
 }
 
-fn release(mut s: blooddeck.state.State, key: u64) needs { std.sys.Net, std.os.Libc } {
+fn release(mut s: blooddeck.state.State, key: u64) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc } {
     if s.action(key) is .Plugin { name } {
         tell_named(mut s, name, blooddeck.plugins.key_event("key_up", key))
     }
 }
 
 /// Forgets an unplugged deck. Keys that were down count as released.
-fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.Net, std.os.Libc } {
+fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc } {
     if s.deck < 0 { return }
     std.sys.Net.close_quiet(std.os.from_raw(s.deck))
     s.deck = -1
@@ -222,13 +230,64 @@ fn ready_keyboard(mut s: blooddeck.state.State) needs { std.sys.Net, std.sys.Fs,
     }
 }
 
-fn start_plugins(mut s: blooddeck.state.State, list: Vec<blooddeck.config.PluginSpec>, socket: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+/// Notices plugins that exited and starts those that are due. While something is
+/// still connected under a plugin's name, that plugin is not started again.
+fn tend_plugins(mut s: blooddeck.state.State, socket: str) needs { std.sys.Clock, std.sys.Process, std.sys.ProcSys, std.sys.Env, std.sys.Fs } {
+    let still: Vec<i32> = []
+    for pid in s.leaving {
+        if !blooddeck.launch.has_exited(pid) { still.push(pid) }
+    }
+    s.leaving = move still
+    let now = std.sys.Clock.now()
     let env = s.child_env.clone()
     env.push("BLOODDECK_SOCKET=$socket")
-    for p in list {
-        try { blooddeck.launch.start(p.run, env)? } catch {
-            blooddeck.launch.Failed { program } => { s.status = "Could not start plugin $program" }
+    for i in 0..s.runs.len() {
+        if s.runs[i].pid != 0 && blooddeck.launch.has_exited(s.runs[i].pid) { s.runs[i].pid = 0 }
+        if s.runs[i].pid != 0 || s.has_peer(s.runs[i].name) { continue }
+        if s.runs[i].start_at == 0 {
+            let wait = s.runs[i].stopped(now)
+            s.status = "Plugin ${s.runs[i].name} stopped, starting it again in $wait s"
         }
+        if !s.runs[i].is_due(now) { continue }
+        try {
+            let pid = blooddeck.launch.start_child(s.runs[i].command, env)?
+            s.runs[i].launched(pid, now)
+        } catch {
+            blooddeck.launch.Failed { program } => {
+                let wait = s.runs[i].stopped(now)
+                s.status = "Plugin ${s.runs[i].name}: could not start $program, trying again in $wait s"
+            }
+        }
+    }
+}
+
+/// Stops the plugin called `name` for good.
+fn stop_plugin(mut s: blooddeck.state.State, name: str) needs { std.sys.Net, std.os.Libc, std.sys.ProcSys } {
+    for r in s.runs {
+        if r.name == name && r.pid != 0 {
+            blooddeck.launch.stop(r.pid)
+            s.leaving.push(r.pid)
+        }
+    }
+    s.runs.retain { r => r.name != name }
+    let fds = [p.fd for p in s.peers if p.name == name]
+    for fd in fds {
+        drop_peer(mut s, fd)
+    }
+}
+
+/// Puts a plugin's picture on one of its own keys. An empty name brings back the config's icon.
+fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, config_dir: str) needs { std.sys.Env, std.sys.Fs } {
+    if !s.plugin_keys(name).contains(key) { return }
+    if icon.is_empty() {
+        for k in s.config.profiles[s.profile].keys {
+            if k.key == key { s.icon_names[key] = k.icon.clone() }
+        }
+        return
+    }
+    let places = blooddeck.icons.places(icon, config_dir, std.sys.Env.var("HOME") ?? "", blooddeck.icons.data_dirs())
+    try { s.put_plugin_icon(key, blooddeck.icons.load(blooddeck.state.plugin_icon_name(key), places)?) } catch {
+        blooddeck.icons.Unusable { .. } => { s.status = "Plugin $name: can't use the icon $icon" }
     }
 }
 
@@ -269,7 +328,7 @@ fn upload_icons(mut s: blooddeck.state.State, mut w: ui.Window) needs { ui.Windo
 }
 
 /// Switches to edited config text. Text with mistakes leaves the running config alone.
-fn use_config(mut s: blooddeck.state.State, text: str, config_dir: str, socket: str) needs { std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+fn use_config(mut s: blooddeck.state.State, text: str, config_dir: str, socket: str) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     let config = try { blooddeck.config.parse(text)? } catch {
         std.json.Bad { at, field, expected, found } => {
             s.config_error = "config.json: ${blooddeck.config.explain(std.json.Bad { at, field, expected, found })}"
@@ -286,13 +345,13 @@ fn use_config(mut s: blooddeck.state.State, text: str, config_dir: str, socket: 
     let start = blooddeck.config.plugins_missing(config, s.config)
     s.set_config(move config)
     for p in stop {
-        let fds = [q.fd for q in s.peers if q.name == p.name]
-        for fd in fds {
-            drop_peer(mut s, fd)
-        }
+        stop_plugin(mut s, p.name)
+    }
+    for p in start {
+        s.runs.push(blooddeck.supervisor.Run.new(p))
     }
     load_icons(mut s, config_dir)
-    start_plugins(mut s, start, socket)
+    tend_plugins(mut s, socket)
     ready_keyboard(mut s)
     announce(mut s)
 }
@@ -324,7 +383,7 @@ fn save_form(mut s: blooddeck.state.State, text: str, config_path: str) -> Optio
 }
 
 /// Reads one deck report and acts on the keys it changed.
-fn deck_input(mut s: blooddeck.state.State) needs { std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let got = try { blooddeck.hid.read_keys(s.deck, 0)? } catch {
         std.os.Errno { .. } => {
             lose_deck(mut s)
@@ -338,7 +397,7 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.Net, std.os.Libc, st
 }
 
 /// Reads what a plugin sent. Hanging up or breaking the protocol closes the connection.
-fn plugin_input(mut s: blooddeck.state.State, fd: i32) needs { std.sys.Net, std.os.Libc } {
+fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.os.Libc, std.sys.ProcSys } {
     let buf: Vec<u8> = Vec.filled(4096, 0u8)
     let n = std.os.Libc.read(fd, mut buf) catch { std.os.Errno { .. } => 0 }
     if n <= 0 {
@@ -363,15 +422,16 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32) needs { std.sys.Net, std.
             for p in mut s.peers {
                 if p.fd == fd { p.name = m.name.clone() }
             }
+            if s.status.starts_with("Plugin ${m.name} ") { s.status = "" }
             announce(mut s)
+            continue
         }
-        if m.event == "set_label" {
-            let name = ""
-            for p in s.peers {
-                if p.fd == fd { name = p.name.clone() }
-            }
-            let _ = s.plugin_label(name, m.key, m.label)
+        let name = ""
+        for p in s.peers {
+            if p.fd == fd { name = p.name.clone() }
         }
+        if m.event == "set_label" { let _ = s.plugin_label(name, m.key, m.label) }
+        if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
     }
 }
 
@@ -404,7 +464,7 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Net, std.os.
 }
 
 /// Draws every deck key whose picture is out of date.
-fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.Net, std.os.Libc, ui.WindowHost } {
+fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.sys.Net, std.os.Libc, ui.WindowHost } {
     if s.deck < 0 { return }
     for key in 0..blooddeck.protocol.KEY_COUNT {
         let want = "${s.held[key]} ${s.icon_names[key]} ${s.labels[key]}"
@@ -430,7 +490,7 @@ fn uses_hotkeys(c: blooddeck.config.Config) -> bool {
     false
 }
 
-fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
+fn run(hidden: bool) -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
     let config_dir = std.path.parent(config_path) ?? "."
     let config_text = blooddeck.config.read(config_path)?
@@ -458,9 +518,10 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
     load_icons(mut s, config_dir)
     find_deck(mut s)
     ready_keyboard(mut s)
-    let none = blooddeck.config.Config { profiles: [], plugins: [] }
-    let all = blooddeck.config.plugins_missing(s.config, none)
-    start_plugins(mut s, all, socket)
+    for p in s.config.plugins {
+        s.runs.push(blooddeck.supervisor.Run.new(p))
+    }
+    tend_plugins(mut s, socket)
 
     let renderer = blooddeck.render.Renderer.open()
     defer renderer.close()
@@ -500,6 +561,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
                     .DeckReady => deck_input(mut s)
                     .Tick => {
                         if s.deck < 0 { find_deck(mut s) }
+                        tend_plugins(mut s, socket)
                         // A file that is missing or half saved is read again on the next tick.
                         let now = std.sys.Fs.read_text(config_path) catch {
                             std.sys.IoError { .. } => config_text.clone()
@@ -545,7 +607,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
                         } else { s.editor.error = "switch to profile ${s.editor.profile} first" }
                     }
                     .CloseForm => { s.editing = false }
-                    .PluginReady { fd } => plugin_input(mut s, fd)
+                    .PluginReady { fd } => plugin_input(mut s, fd, config_dir)
                     .PluginConnect => {
                         let got = try std.sys.Net.accept_nonblocking(listener)
                         if move got is .Ok(fd) {
@@ -565,10 +627,13 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
             return 2
         }
     }
+    for r in s.runs {
+        blooddeck.launch.stop(r.pid)
+    }
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc } {
     provide { ui.WindowHost, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv } {
         try { run(std.os.args().contains("--hidden"))? } catch {
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("io error: $path: $kind")

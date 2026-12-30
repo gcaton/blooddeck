@@ -27,6 +27,8 @@ pub struct Key {
     @std.Json(default: true, omit_empty: true) profile: str
     @std.Json(default: true, omit_empty: true) hotkey: str
     @std.Json(default: true, omit_empty: true) plugin: str
+    /// Anything the plugin wants to know about this key.
+    @std.Json(default: true, omit_empty: true) settings: Option<std.json.Value>
 }
 
 @derive(std.Json, Eq)
@@ -96,6 +98,10 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     if !k.profile.is_empty() { count += 1 }
     if !k.hotkey.is_empty() { count += 1 }
     if !k.plugin.is_empty() { count += 1 }
+    if k.settings is .Some(v) {
+        if k.plugin.is_empty() { fail Invalid { reason: "$place has settings but no plugin" } }
+        if !v.is_object() { fail Invalid { reason: "$place: settings must look like {\"name\": value}" } }
+    }
     if count > 1 { fail Invalid { reason: "$place has more than one action" } }
     if !k.run.is_empty() { return .Run { command: k.run.clone() } }
     if !k.hotkey.is_empty() {

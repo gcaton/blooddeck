@@ -49,16 +49,32 @@ A plugin is any program, in any language. List it under `plugins`:
 "plugins": [{ "name": "counter", "run": ["/path/to/blooddeck-counter"] }]
 ```
 
-It connects to the Unix socket in `BLOODDECK_SOCKET` and trades JSON, one object per line.
+It connects to the Unix socket in `BLOODDECK_SOCKET` and trades JSON, one object per line. It should
+stay in the foreground and exit when the connection closes. Its error output joins the app's.
 
-| From the plugin | From the app |
+| From the plugin | Meaning |
 |---|---|
-| `{"event":"hello","name":"counter"}` | `{"event":"appear","keys":[2]}` |
-| `{"event":"set_label","key":2,"label":"5"}` | `{"event":"key_down","key":2}`, `{"event":"key_up","key":2}` |
+| `{"event":"hello","name":"counter"}` | Must come first; the name from the config |
+| `{"event":"set_label","key":2,"label":"5"}` | Change a key's label |
+| `{"event":"set_icon","key":2,"icon":"/tmp/a.png"}` | Change a key's icon, a file or app name as in the config; the file is read again each time, `""` brings back the config's icon |
 
-A plugin can only label its own keys. Removing or changing a
-plugin in the config closes its connection, and it should then exit. Bad JSON, or not reading its messages, ends the connection.
-Plugins run with your full user rights, and any program of yours can connect under any name.
+| From the app | Meaning |
+|---|---|
+| `{"event":"appear","keys":[{"key":2,"settings":{"step":5}}]}` | The plugin's keys on the deck now; sent at the start, on a profile switch and when the config changes |
+| `{"event":"key_down","key":2}`, `{"event":"key_up","key":2}` | A key was pressed or released |
+
+A key's `settings` in the config can be any JSON object, passed on as it is:
+
+```json
+{ "key": 2, "plugin": "counter", "settings": { "step": 5 } }
+```
+
+A plugin that exits is started again after 1 second, then 2, 4 and so on up to 60 if it keeps
+failing. Bad JSON, or not reading its messages, ends the connection and restarts the plugin. Removing
+it from the config, or quitting the app, stops it and everything it started.
+
+A plugin can only change its own keys. Plugins run with your full user rights, and any program of
+yours can connect under any name.
 `counter.blood` is an example (`just build-counter`).
 
 ## Limits
@@ -67,7 +83,7 @@ On GNOME the window runs through XWayland, so it can look soft on fractional dis
 Labels use one font, so
 scripts it lacks show as boxes. SVG icons that rely on radial gradients, masks or filters draw
 incompletely; use a PNG for those. A changed picture file shows after the next config change.
-Plugins can set labels, not icons.
+Plugins can't save settings themselves.
 
 ## Files
 
@@ -80,7 +96,7 @@ Plugins can set labels, not icons.
 | `render.blood`, `art.blood` | Key pictures; the drop picture and JPEG |
 | `icons.blood` | Finding, loading and fitting icons |
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
-| `plugins.blood`, `counter.blood` | Plugin messages; example plugin |
+| `plugins.blood`, `supervisor.blood`, `counter.blood` | Plugin messages; restarts; example plugin |
 | `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |
 | `titlebar.blood` | Uses X11 on GNOME, which then draws the title bar |
 | `main.blood`, `autostart.blood` | Command line; start at login |

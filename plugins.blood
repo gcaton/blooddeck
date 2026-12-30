@@ -3,17 +3,26 @@ namespace blooddeck.plugins
 
 const MAX_LINE: u64 = 65536
 
-/// Every message, in both directions. Unused fields keep their defaults.
+/// Every message, in both directions. Unused fields keep their defaults and aren't sent.
 ///
-/// To the host: `hello` (`name`), `set_label` (`key`, `label`).
+/// To the host: `hello` (`name`), `set_label` (`key`, `label`), `set_icon` (`key`, `icon`).
 /// To the plugin: `appear` (`keys`), `key_down` (`key`), `key_up` (`key`).
 @derive(std.Json)
 pub struct Message {
     event: str
-    @std.Json(default: true) name: str
+    @std.Json(default: true, omit_empty: true) name: str
     @std.Json(default: true) key: u64
-    @std.Json(default: true) label: str
-    @std.Json(default: true) keys: Vec<u64>
+    @std.Json(default: true, omit_empty: true) label: str
+    @std.Json(default: true, omit_empty: true) icon: str
+    @std.Json(default: true, omit_empty: true) keys: Vec<PluginKey>
+}
+
+/// A key that belongs to the plugin and is on the deck now.
+@derive(std.Json)
+pub struct PluginKey {
+    key: u64
+    /// The key's `settings` from the config, `{}` if it has none.
+    settings: std.json.Value
 }
 
 /// One connected plugin. `name` is empty until it says hello.
@@ -43,18 +52,28 @@ pub fn encode(m: Message) -> str {
     "${std.json.encode(m)}\n"
 }
 
-pub fn key_event(event: str, key: u64) -> Message {
-    Message { event: event.clone(), name: "", key, label: "", keys: [] }
+fn message(event: str, key: u64) -> Message {
+    Message { event: event.clone(), name: "", key, label: "", icon: "", keys: [] }
 }
 
-pub fn appear(move keys: Vec<u64>) -> Message {
-    Message { event: "appear", name: "", key: 0, label: "", keys: move keys }
+pub fn key_event(event: str, key: u64) -> Message {
+    message(event, key)
+}
+
+pub fn appear(move keys: Vec<PluginKey>) -> Message {
+    let m = message("appear", 0)
+    m.keys = move keys
+    m
 }
 
 pub fn set_label(key: u64, label: str) -> Message {
-    Message { event: "set_label", name: "", key, label: label.clone(), keys: [] }
+    let m = message("set_label", key)
+    m.label = label.clone()
+    m
 }
 
 pub fn hello(name: str) -> Message {
-    Message { event: "hello", name: name.clone(), key: 0, label: "", keys: [] }
+    let m = message("hello", 0)
+    m.name = name.clone()
+    m
 }

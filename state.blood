@@ -27,6 +27,10 @@ pub struct State {
     /// Why the config file on disk is not in use, if it isn't.
     config_error: str = ""
     peers: Vec<blooddeck.plugins.Peer> = []
+    /// The plugins the config asks for.
+    runs: Vec<blooddeck.supervisor.Run> = []
+    /// Processes told to stop that haven't exited yet.
+    leaving: Vec<i32> = []
     /// Whether the desktop shows our tray icon. Without one, closing the window quits.
     tray: bool = false
     visible: bool = true
@@ -120,6 +124,49 @@ pub fn State.action(s: State, key: u64) -> blooddeck.config.Action {
 /// The keys on the current profile that belong to plugin `name`.
 pub fn State.plugin_keys(s: State, name: str) -> Vec<u64> {
     [k.key for k in s.config.profiles[s.profile].keys if !name.is_empty() && k.plugin == name]
+}
+
+/// Those keys with their settings, as told to the plugin.
+pub fn State.plugin_view(s: State, name: str) -> Vec<blooddeck.plugins.PluginKey> {
+    let out: Vec<blooddeck.plugins.PluginKey> = []
+    for k in s.config.profiles[s.profile].keys {
+        if name.is_empty() || k.plugin != name { continue }
+        let none = std.json.Value.parse("{}") ?? .Null
+        out.push(blooddeck.plugins.PluginKey { key: k.key, settings: if k.settings is .Some(v) { v.clone() } else { move none } })
+    }
+    out
+}
+
+pub fn State.has_peer(s: State, name: str) -> bool {
+    for p in s.peers {
+        if p.name == name { return true }
+    }
+    false
+}
+
+/// Puts back the labels and icons from the config on the keys of plugin `name`.
+pub fn State.reset_plugin_keys(mut s: State, name: str) {
+    for k in s.config.profiles[s.profile].keys {
+        if name.is_empty() || k.plugin != name { continue }
+        s.labels[k.key] = k.label.clone()
+        s.icon_names[k.key] = k.icon.clone()
+    }
+}
+
+/// The name in `icons` for a picture a plugin put on `key`. No config icon can contain a newline
+/// and be found, so the two never mix.
+pub fn plugin_icon_name(key: u64) -> str { "plugin\n$key" }
+
+/// Shows `icon`, which must be called `plugin_icon_name(key)`, on `key`.
+pub fn State.put_plugin_icon(mut s: State, key: u64, move icon: blooddeck.icons.Icon) {
+    let name = plugin_icon_name(key)
+    for old in s.icons {
+        if old.name == name && old.uploaded is .Some(id) { s.old_pictures.push(id) }
+    }
+    s.icons.retain { old => old.name != name }
+    s.icons.push(move icon)
+    s.icon_names[key] = move name
+    if key < s.drawn.len() { s.drawn[key] = "" }
 }
 
 /// Applies a label from plugin `name`. Plugins can only change their own keys.
