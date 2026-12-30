@@ -3,11 +3,23 @@ namespace blooddeck.render
 
 const MAX_TEXT_WIDTH: f32 = 64.0
 const TEXT_PT: f32 = 15.0
+/// Label size and position when an icon sits above it.
+const SMALL_TEXT_PT: f32 = 12.0
+const SMALL_TEXT_TOP: f32 = 51.0
 
-pub fn face(label: str, lit: bool) -> ui.Color {
-    if lit { return ui.Color.srgb(170, 10, 10, 1.0) }
-    if label.is_empty() { return ui.Color.srgb(12, 12, 14, 1.0) }
-    ui.Color.srgb(38, 38, 44, 1.0)
+@derive(Copy, Eq)
+pub enum Look {
+    Empty
+    Idle
+    Held
+}
+
+pub fn face(look: Look) -> ui.Color {
+    match look {
+        .Held => ui.Color.srgb(170, 10, 10, 1.0)
+        .Empty => ui.Color.srgb(12, 12, 14, 1.0)
+        .Idle => ui.Color.srgb(38, 38, 44, 1.0)
+    }
 }
 
 pub fn ink() -> ui.Color {
@@ -16,7 +28,7 @@ pub fn ink() -> ui.Color {
 
 struct Tile {
     label: str
-    lit: bool
+    look: Look
     pt: f32
     left: f32
     top: f32
@@ -36,16 +48,35 @@ pub fn Renderer.is_open(r: Renderer) -> bool { r.window.is_open() }
 
 pub fn Renderer.close(mut r: Renderer) needs { ui.WindowHost } { r.window.close() }
 
-/// The key picture as upright RGBA pixels. Long labels shrink to fit.
-pub fn Renderer.pixels(mut r: Renderer, label: str, lit: bool) -> Vec<u8> needs { ui.WindowHost } {
+/// The key picture with an icon, above the label if there is one.
+pub fn Renderer.icon_pixels(mut r: Renderer, label: str, look: Look, icon: blooddeck.icons.Icon) -> Vec<u8> needs { ui.WindowHost } {
+    let side = blooddeck.protocol.KEY_SIZE
+    if label.is_empty() {
+        let bytes = r.pixels_at("", look, TEXT_PT, 0.0)
+        let edge = (side - blooddeck.icons.LARGE) / 2
+        blooddeck.icons.paint(mut bytes, side, icon.large, edge, edge)
+        return bytes
+    }
+    let bytes = r.pixels_at(label, look, SMALL_TEXT_PT, SMALL_TEXT_TOP)
+    blooddeck.icons.paint(mut bytes, side, icon.small, (side - blooddeck.icons.SMALL) / 2, 6)
+    bytes
+}
+
+/// The key picture with just a label.
+pub fn Renderer.pixels(mut r: Renderer, label: str, look: Look) -> Vec<u8> needs { ui.WindowHost } {
+    r.pixels_at(label, look, TEXT_PT, (blooddeck.protocol.KEY_SIZE.to_f32() - TEXT_PT * 1.3) / 2.0)
+}
+
+/// Upright RGBA pixels with the label's line at `top`. Long labels shrink to fit.
+fn Renderer.pixels_at(mut r: Renderer, label: str, look: Look, size: f32, top: f32) -> Vec<u8> needs { ui.WindowHost } {
     let side = blooddeck.protocol.KEY_SIZE.to_f32()
-    let pt = TEXT_PT
+    let pt = size
     let width = r.window.measure_text(label, pt, 0, "")
     if width > MAX_TEXT_WIDTH {
         pt = pt * MAX_TEXT_WIDTH / width
         width = r.window.measure_text(label, pt, 0, "")
     }
-    let tile = Tile { label: label.clone(), lit, pt, left: (side - width) / 2.0, top: (side - pt * 1.3) / 2.0 }
+    let tile = Tile { label: label.clone(), look, pt, left: (side - width) / 2.0, top: top + (size - pt) * 0.65 }
     let scene = ui.Scene.open<()>(16, side, side)
     scene.prefer(.Instant)
     let kind = scene.step_with(tile, mut r.window, ui.OutlineText { advance: 8.5 }, draw)
@@ -65,7 +96,7 @@ pub fn Renderer.pixels(mut r: Renderer, label: str, lit: bool) -> Vec<u8> needs 
 
 fn draw(t: Tile, mut v: ui.View<()>) {
     let back = v.style(ui.Style {
-        bg: .Some(face(t.label, t.lit))
+        bg: .Some(face(t.look))
         pad: ui.Insets { left: t.left, top: t.top, right: 0.0, bottom: 0.0, specified: true }
     })
     let text = v.style(ui.Style { color: .Some(ink()), font: ui.Font { size_pt: t.pt } })

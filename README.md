@@ -16,8 +16,8 @@ xkbcommon, FreeType, HarfBuzz and Fontconfig.
 
 The window app reads `~/.config/blooddeck/config.json` at start and writes an example if there is
 none. Saved changes apply within about a second; a file with mistakes is ignored and the window says
-why. Keys are numbered 0 to 14, left to right, top to bottom. Each key has a `label` and at most
-one action:
+why. Keys are numbered 0 to 14, left to right, top to bottom. Each key can have a
+`label`, an `icon` and at most one action:
 
 | Field | Example | Does |
 |---|---|---|
@@ -25,6 +25,9 @@ one action:
 | `profile` | `"more"` | Switches profile |
 | `hotkey` | `"ctrl+shift+t"` | Types a key combination |
 | `plugin` | `"counter"` | Hands the key to a plugin |
+
+`icon` is a picture file (PNG, JPEG, WebP or SVG; `~/` works, other paths are relative to the config
+folder) or the name of an installed app's icon, such as `"firefox"`.
 
 Hotkeys need write access to `/dev/uinput`. They send key positions, so letters follow a US layout.
 
@@ -57,7 +60,9 @@ Plugins run with your full user rights, and any program of yours can connect und
 
 On GNOME the window runs through XWayland, so it can look soft on fractional display scaling.
 Labels use one font, so
-scripts it lacks show as boxes. Keys show text only, no icons.
+scripts it lacks show as boxes. SVG icons that rely on radial gradients, masks or filters draw
+incompletely; use a PNG for those. A changed picture file shows after the next config change.
+Plugins can set labels, not icons.
 
 ## Files
 
@@ -66,7 +71,8 @@ scripts it lacks show as boxes. Keys show text only, no icons.
 | `protocol.blood`, `hid.blood` | MK.2 wire format; Linux hidraw access |
 | `config.blood`, `state.blood` | Config file; app state, no input or output |
 | `window.blood` | The app: window, key actions, plugin host |
-| `render.blood`, `art.blood` | Label pictures; drawn pictures and JPEG |
+| `render.blood`, `art.blood` | Key pictures; the drop picture and JPEG |
+| `icons.blood` | Finding, loading and fitting icons |
 | `launch.blood`, `hotkey.blood` | Starting programs; virtual keyboard |
 | `plugins.blood`, `counter.blood` | Plugin messages; example plugin |
 | `dbus.blood`, `tray.blood` | Small D-Bus codec; tray icon and menu |

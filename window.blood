@@ -28,18 +28,25 @@ pub enum Msg {
 pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
-    let text = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 15.0, align: .Center } })
+    let text = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 15.0 }, text_align: .Some(.Center) })
+    let small_text = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 13.0 }, text_align: .Some(.Center) })
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         v.text("status", s.headline(), ui.StyleId.none())
         for row in 0..ROWS {
             v.row("row$row", ui.Box { gap: 12.0 }) { mut v =>
                 for col in 0..COLUMNS {
                     let key = row * COLUMNS + col
-                    let face = blooddeck.render.face(s.labels[key], s.held[key])
-                    let tile = v.style(ui.Style { radius: 12.0, clip_children: true, bg: .Some(face) })
+                    let face = blooddeck.render.face(s.look(key))
+                    let tile = v.style(ui.Style { radius: 12.0, pad: ui.Insets.all(4.0), clip_children: true, bg: .Some(face) })
                     v.col("key$key", ui.Box { w: .Fixed(TILE), h: .Fixed(TILE), align: .Center, justify: .Center, style: tile }) { mut v =>
                         v.on_click(.Click { key })
-                        if !s.labels[key].is_empty() { v.text("label", s.labels[key], text) }
+                        let label = s.labels[key].clone()
+                        let picture: Option<ui.ImageId> = if s.icon_on(key) is .Some(i) { s.icons[i].uploaded } else { .None }
+                        if picture is .Some(id) && id.raw != 0 {
+                            let side: f32 = if label.is_empty() { 72.0 } else { 52.0 }
+                            v.image("icon", ui.Size.new(side, side), id)
+                            if !label.is_empty() { v.text("label", label, small_text) }
+                        } else if !label.is_empty() { v.text("label", label, text) }
                     }
                 }
             }
@@ -168,8 +175,44 @@ fn start_plugins(mut s: blooddeck.state.State, list: Vec<blooddeck.config.Plugin
     }
 }
 
+/// Loads every icon the config names. A bad one leaves its key with just the label.
+fn load_icons(mut s: blooddeck.state.State, config_dir: str) needs { std.sys.Env, std.sys.Fs } {
+    for old in s.icons {
+        if old.uploaded is .Some(id) { s.old_pictures.push(id) }
+    }
+    s.icons = []
+    let names: Set<str> = Set.new()
+    for p in s.config.profiles {
+        for k in p.keys {
+            if !k.icon.is_empty() { let _ = names.insert(k.icon.clone()) }
+        }
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let dirs = blooddeck.icons.data_dirs()
+    for name in names.items_view() {
+        try { s.icons.push(blooddeck.icons.load(name, blooddeck.icons.places(name, config_dir, home, dirs))?) } catch {
+            blooddeck.icons.Unusable { reason } => { s.status = "Icon: $reason" }
+        }
+    }
+    s.forget_drawn()
+}
+
+/// Gives the window its copies of new icons and frees old ones.
+fn upload_icons(mut s: blooddeck.state.State, mut w: ui.Window) needs { ui.WindowHost } {
+    for id in s.old_pictures {
+        w.release_image(id)
+    }
+    s.old_pictures.clear()
+    for icon in mut s.icons {
+        if icon.uploaded is .None {
+            let side = blooddeck.icons.WINDOW.to_u64()
+            icon.uploaded = .Some(w.upload_image(icon.window.pixels, side, side))
+        }
+    }
+}
+
 /// Switches to edited config text. Text with mistakes leaves the running config alone.
-fn use_config(mut s: blooddeck.state.State, text: str, socket: str) needs { std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+fn use_config(mut s: blooddeck.state.State, text: str, config_dir: str, socket: str) needs { std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     let config = try { blooddeck.config.parse(text)? } catch {
         std.json.Bad { at, .. } => {
             s.config_error = "config.json: bad JSON at byte $at"
@@ -191,6 +234,7 @@ fn use_config(mut s: blooddeck.state.State, text: str, socket: str) needs { std.
             drop_peer(mut s, fd)
         }
     }
+    load_icons(mut s, config_dir)
     start_plugins(mut s, start, socket)
     ready_keyboard(mut s)
     announce(mut s)
@@ -280,9 +324,9 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Net, std.os.
 fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.Net, std.os.Libc, ui.WindowHost } {
     if s.deck < 0 { return }
     for key in 0..blooddeck.protocol.KEY_COUNT {
-        let want = "${s.held[key]} ${s.labels[key]}"
+        let want = "${s.held[key]} ${s.icon_names[key]} ${s.labels[key]}"
         if s.drawn[key] == want { continue }
-        let pixels = r.pixels(s.labels[key], s.held[key])
+        let pixels = if s.icon_on(key) is .Some(i) { r.icon_pixels(s.labels[key], s.look(key), s.icons[i]) } else { r.pixels(s.labels[key], s.look(key)) }
         try { blooddeck.hid.draw(s.deck, key.to_u8(), blooddeck.art.key_jpeg(pixels)?)? } catch {
             std.os.Errno { .. } => {
                 lose_deck(mut s)
@@ -305,6 +349,7 @@ fn uses_hotkeys(c: blooddeck.config.Config) -> bool {
 
 fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
+    let config_dir = std.path.parent(config_path) ?? "."
     let config_text = blooddeck.config.read(config_path)?
     let s = blooddeck.state.State.new(blooddeck.config.parse(config_text)?)
 
@@ -327,6 +372,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
         std.sys.Fs.remove(socket) catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("could not remove $path") }
     }
 
+    load_icons(mut s, config_dir)
     find_deck(mut s)
     ready_keyboard(mut s)
     let none = blooddeck.config.Config { profiles: [], plugins: [] }
@@ -378,7 +424,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
                         }
                         if now != config_text {
                             config_text = move now
-                            use_config(mut s, config_text, socket)
+                            use_config(mut s, config_text, config_dir, socket)
                         }
                     }
                     .HideWindow => { s.visible = false }
@@ -400,6 +446,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.s
                 }
             },
         )
+        if running && s.pictures_stale() {
+            let _ = r.with_window(ui.app.MAIN) { mut w => upload_icons(mut s, mut w) }
+            r.invalidate_all()
+            r.wake_now()
+        }
         if r.has_open_error(ui.app.MAIN) {
             std.sys.Stdio.eprintln("could not open a window")
             return 2

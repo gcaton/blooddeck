@@ -1,0 +1,121 @@
+/// Finds icon files and fits them to a key.
+namespace blooddeck.icons
+
+/// Icon sides in pixels: above a label, alone on a key, and as uploaded to the window.
+pub const SMALL: u32 = 42
+pub const LARGE: u32 = 60
+pub const WINDOW: u32 = 128
+
+/// One icon at every size we draw it. All pictures are square with straight alpha.
+pub struct Icon {
+    name: str
+    small: image.Image
+    large: image.Image
+    window: image.Image
+    /// The window's copy, once uploaded.
+    uploaded: Option<ui.ImageId> = .None
+}
+
+/// Why an icon can't be shown.
+@derive(Show)
+pub struct Unusable { reason: str }
+
+/// Whether `icon` names a file, not an installed app's icon.
+pub fn is_file(icon: str) -> bool {
+    if icon.contains("/") { return true }
+    for end in [".png", ".svg", ".jpg", ".jpeg", ".webp"] {
+        if icon.ends_with(end) { return true }
+    }
+    false
+}
+
+/// Where to look for `icon`, best first. Files are relative to `config_dir`. App icons prefer large
+/// PNGs, because the SVG renderer lacks some effects that app icons use.
+pub fn places(icon: str, config_dir: str, home: str, data_dirs: Vec<str>) -> Vec<str> {
+    if is_file(icon) {
+        if icon.starts_with("~/") { return ["$home/${icon[2..icon.len()]}"] }
+        return [std.path.join(config_dir, icon)]
+    }
+    let out: Vec<str> = []
+    for spot in ["256x256/apps/$icon.png", "128x128/apps/$icon.png", "512x512/apps/$icon.png", "scalable/apps/$icon.svg", "96x96/apps/$icon.png", "64x64/apps/$icon.png", "48x48/apps/$icon.png"] {
+        for dir in data_dirs {
+            out.push(std.path.join(dir, "icons/hicolor/$spot"))
+        }
+    }
+    for dir in data_dirs {
+        out.push(std.path.join(dir, "pixmaps/$icon.png"))
+        out.push(std.path.join(dir, "pixmaps/$icon.svg"))
+    }
+    out
+}
+
+/// The desktop's data folders, the user's own first.
+pub fn data_dirs() -> Vec<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let out: Vec<str> = [std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(home, ".local/share")]
+    let system = std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
+    for dir in system.split(":") {
+        if dir.starts_with("/") { out.push(dir.clone()) }
+    }
+    out
+}
+
+/// Loads the first of `paths` that exists.
+pub fn load(name: str, paths: Vec<str>) -> Icon needs { std.sys.Fs } fails { Unusable } {
+    for path in paths {
+        let found = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+        if !found { continue }
+        let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail Unusable { reason: "can't read $path" } }
+        return decode(name, bytes, path.ends_with(".svg")) catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Unusable { reason: "can't use the picture $path" } }
+    }
+    fail Unusable { reason: "no icon found for $name" }
+}
+
+pub fn decode(name: str, bytes: [u8], is_svg: bool) -> Icon fails { image.Error } {
+    let source = if is_svg { draw_svg(bytes)? } else { image.decode(bytes, image.Caps.default())? }
+    let window = fit(source, WINDOW)?
+    let small = image.resample(window, SMALL, SMALL, .Lanczos)?
+    let large = image.resample(window, LARGE, LARGE, .Lanczos)?
+    Icon { name: name.clone(), small: move small, large: move large, window: move window }
+}
+
+fn draw_svg(bytes: [u8]) -> image.Image fails { image.Error } {
+    let side = WINDOW.to_u64()
+    let s = svg.render(bytes, side, side) catch {
+        svg.Error.InvalidDimension | svg.Error.LimitExceeded | svg.Error.CanvasTooLarge { .. } => fail image.Error.Malformed
+    }
+    image.Image { w: WINDOW, h: WINDOW, pixels: move s.pixels }
+}
+
+/// Scales `source` to fit a square, centred, keeping its shape.
+pub fn fit(source: image.Image, side: u32) -> image.Image fails { image.Error } {
+    if source.w == 0 || source.h == 0 { fail image.Error.Malformed }
+    let longest = std.num.max(source.w, source.h).to_u64()
+    let w = std.num.max((source.w.to_u64() * side.to_u64() / longest).to_u32(), 1)
+    let h = std.num.max((source.h.to_u64() * side.to_u64() / longest).to_u32(), 1)
+    let scaled = image.resample(source, w, h, .Lanczos)?
+    let pixels: Vec<u8> = Vec.filled(side.to_u64() * side.to_u64() * 4, 0u8)
+    let left = ((side - w) / 2).to_u64()
+    let top = ((side - h) / 2).to_u64()
+    for y in 0..h.to_u64() {
+        for i in 0..w.to_u64() * 4 {
+            pixels[((top + y) * side.to_u64() + left) * 4 + i] = scaled.pixels[y * w.to_u64() * 4 + i]
+        }
+    }
+    image.Image { w: side, h: side, pixels: move pixels }
+}
+
+/// Paints `top` over an opaque square picture `side` pixels wide, at (`left`, `y`).
+pub fn paint(mut base: Vec<u8>, side: u32, top: image.Image, left: u32, y: u32) {
+    for row in 0..top.h.to_u64() {
+        for col in 0..top.w.to_u64() {
+            let from = (row * top.w.to_u64() + col) * 4
+            let to = ((y.to_u64() + row) * side.to_u64() + left.to_u64() + col) * 4
+            let alpha = top.pixels[from + 3].to_u32()
+            for c in 0..3u64 {
+                let mixed = top.pixels[from + c].to_u32() * alpha + base[to + c].to_u32() * (255 - alpha)
+                base[to + c] = ((mixed + 127) / 255).to_u8()
+            }
+        }
+    }
+}

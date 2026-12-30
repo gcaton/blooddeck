@@ -1,0 +1,58 @@
+namespace blooddeck.icons
+
+fn solid(w: u32, h: u32, red: u8, alpha: u8) -> image.Image {
+    let pixels: Vec<u8> = []
+    for _ in 0..w * h {
+        pixels.push(red)
+        pixels.push(0)
+        pixels.push(0)
+        pixels.push(alpha)
+    }
+    image.Image { w, h, pixels: move pixels }
+}
+
+test "files and app names are told apart" {
+    assert places("a.png", "/cfg", "/home/u", ["/d"]) == ["/cfg/a.png"]
+    assert places("/x/a.svg", "/cfg", "/home/u", ["/d"]) == ["/x/a.svg"]
+    assert places("~/a.png", "/cfg", "/home/u", ["/d"]) == ["/home/u/a.png"]
+    assert places("org.gnome.Ptyxis", "/cfg", "/home/u", ["/d"]).contains("/d/icons/hicolor/scalable/apps/org.gnome.Ptyxis.svg")
+}
+
+test "wide pictures are centred, not stretched" {
+    let out = fit(solid(200, 100, 200, 255), 128)?
+    assert out.w == 128 && out.h == 128
+    assert out.pixels[3] == 0
+    assert out.pixels[(64 * 128 + 64) * 4 + 3] == 255
+}
+
+test "tiny and thin pictures still work" {
+    assert fit(solid(1, 1, 9, 255), 128)?.pixels[0] == 9
+    let _ = fit(solid(1000, 1, 9, 255), 128)?
+}
+
+test "paint mixes by alpha" {
+    let base: Vec<u8> = Vec.filled(4 * 4 * 4, 100u8)
+    paint(mut base, 4, solid(2, 2, 200, 0), 0, 0)
+    assert base[0] == 100
+    paint(mut base, 4, solid(2, 2, 200, 255), 2, 2)
+    assert base[(2 * 4 + 2) * 4] == 200
+    assert base[0] == 100
+}
+
+test "missing and broken files are explained" {
+    provide { std.sys.MemFs } {
+        assert (try load("nope", ["/nope.png"])).is_err()
+        std.sys.write_text("/bad.png", "not a picture")?
+        let why = try {
+            let _ = load("bad", ["/bad.png"])?
+            ""
+        } catch { Unusable { reason } => reason }
+        assert why == "can't use the picture /bad.png"
+    }
+}
+
+test "svg icons draw" {
+    let icon = decode("x", std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\" fill=\"#ff0000\"/></svg>"), true)?
+    assert icon.small.w == SMALL
+    assert icon.small.pixels[(20 * 42 + 20) * 4] == 255
+}

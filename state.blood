@@ -6,6 +6,12 @@ pub struct State {
     profile: u64 = 0
     held: Vec<bool>
     labels: Vec<str>
+    /// The icon name on each key; empty means none.
+    icon_names: Vec<str> = []
+    /// Every icon the config uses that could be loaded.
+    icons: Vec<blooddeck.icons.Icon> = []
+    /// Window pictures no longer needed.
+    old_pictures: Vec<ui.ImageId> = []
     /// The open deck, or -1 while it is unplugged.
     deck: i32 = -1
     /// The virtual keyboard, or -1 until a config uses a hotkey.
@@ -34,8 +40,10 @@ pub fn State.new(move config: blooddeck.config.Config) -> State {
 pub fn State.show_profile(mut s: State, index: u64) {
     s.profile = index
     s.labels = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
+    s.icon_names = Vec.filled(blooddeck.protocol.KEY_COUNT, "")
     for k in s.config.profiles[index].keys {
         s.labels[k.key] = k.label.clone()
+        s.icon_names[k.key] = k.icon.clone()
     }
 }
 
@@ -47,6 +55,29 @@ pub fn State.set_config(mut s: State, move config: blooddeck.config.Config) {
     }
     s.config = move config
     s.show_profile(index)
+}
+
+/// The index in `icons` of the icon on `key`.
+pub fn State.icon_on(s: State, key: u64) -> Option<u64> {
+    if s.icon_names[key].is_empty() { return .None }
+    for i in 0..s.icons.len() {
+        if s.icons[i].name == s.icon_names[key] { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether the window lacks an icon or holds one it no longer needs.
+pub fn State.pictures_stale(s: State) -> bool {
+    for icon in s.icons {
+        if icon.uploaded.is_none() { return true }
+    }
+    !s.old_pictures.is_empty()
+}
+
+pub fn State.look(s: State, key: u64) -> blooddeck.render.Look {
+    if s.held[key] { return .Held }
+    if s.labels[key].is_empty() && s.icon_on(key).is_none() { return .Empty }
+    .Idle
 }
 
 /// Marks every deck key as needing a redraw.

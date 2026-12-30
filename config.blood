@@ -18,6 +18,8 @@ pub struct Profile {
 pub struct Key {
     key: u64
     @std.Json(default: true) label: str
+    /// A picture file, or the name of an installed app's icon.
+    @std.Json(default: true) icon: str
     @std.Json(default: true) run: Vec<str>
     @std.Json(default: true) profile: str
     @std.Json(default: true) hotkey: str
@@ -50,7 +52,7 @@ pub const EXAMPLE: str = """
     {
       "name": "main",
       "keys": [
-        { "key": 0, "label": "Files", "run": ["xdg-open", "."] },
+        { "key": 0, "label": "Files", "icon": "org.gnome.Nautilus", "run": ["xdg-open", "."] },
         { "key": 1, "label": "Blood", "run": ["xdg-open", "https://blood-lang.org"] },
         { "key": 14, "label": "More >", "profile": "more" }
       ]
