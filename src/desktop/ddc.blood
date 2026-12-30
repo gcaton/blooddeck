@@ -1,0 +1,106 @@
+/// DDC/CI: settings of a monitor, over the I2C lines in its video cable.
+namespace blooddeck.ddc
+
+pub const BRIGHTNESS: u8 = 0x10
+pub const CONTRAST: u8 = 0x12
+pub const INPUT: u8 = 0x60
+pub const VOLUME: u8 = 0x62
+pub const POWER: u8 = 0xD6
+
+/// `I2C_SLAVE`, and where monitors listen.
+const TALK_TO: u64 = 0x0703
+const MONITOR: u64 = 0x37
+/// How long a monitor needs before the next message.
+const REST: i64 = 50000000
+const TRIES: u64 = 4
+
+/// Why a monitor can't be asked.
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    NoAccess
+    /// It didn't answer, or not in a way that makes sense.
+    Silent
+    /// It has no such setting.
+    Unknown
+}
+
+@derive(Copy, Eq, Show)
+pub struct Level {
+    now: u64
+    full: u64
+}
+
+fn sum(start: u8, bytes: [u8]) -> u8 {
+    let x = start
+    for b in bytes {
+        x = x ^ b
+    }
+    x
+}
+
+fn finish(move bytes: Vec<u8>) -> Vec<u8> {
+    let check = sum(0x6E, bytes)
+    bytes.push(check)
+    bytes
+}
+
+fn question(code: u8) -> Vec<u8> { finish([0x51, 0x82, 0x01, code]) }
+
+fn order(code: u8, value: u64) -> Vec<u8> { finish([0x51, 0x84, 0x03, code, (value / 256 % 256).to_u8(), (value % 256).to_u8()]) }
+
+/// Reads the answer to `question(code)`.
+fn answer(b: [u8], code: u8) -> Level fails { Trouble } {
+    if b.len() < 11 || b[1] != 0x88 || b[2] != 0x02 || b[4] != code || sum(0x50, b[0..10]) != b[10] { fail .Silent }
+    if b[3] != 0 { fail .Unknown }
+    Level { full: b[6].to_u64() * 256 + b[7].to_u64(), now: b[8].to_u64() * 256 + b[9].to_u64() }
+}
+
+fn open(bus: str) -> i32 needs { std.sys.Env, std.sys.Fs, std.sys.Net, blooddeck.hotkey.Uinput } fails { Trouble } {
+    let raw = std.os.into_raw(std.sys.Fs.open(bus, .ReadWrite) catch { std.sys.IoError { .. } => fail .NoAccess })
+    // The pretend one in tests has no addresses.
+    if std.sys.Env.var_non_empty("BLOODDECK_MONITOR").is_some() { return raw }
+    let _ = blooddeck.hotkey.Uinput.set(raw, TALK_TO, MONITOR) catch {
+        std.os.Errno { .. } => {
+            std.sys.Net.close_quiet(std.os.from_raw(raw))
+            fail .Silent
+        }
+    }
+    raw
+}
+
+fn rest() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: REST }) }
+
+/// What a setting is now, and its highest value.
+pub fn get(bus: str, code: u8) -> Level needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.os.Libc, blooddeck.hotkey.Uinput } fails { Trouble } {
+    let raw = open(bus)?
+    defer std.sys.Net.close_quiet(std.os.from_raw(raw))
+    // Answers get lost or garbled now and then.
+    for _ in 0..TRIES {
+        let _ = std.os.Libc.write(raw, question(code)) catch { std.os.Errno { .. } => {
+            rest()
+            continue
+        } }
+        rest()
+        let buf = Vec.filled<u8>(11, 0)
+        let n = std.os.Libc.read(raw, mut buf) catch { std.os.Errno { .. } => 0 }
+        rest()
+        if n < 11 { continue }
+        return answer(buf, code) catch {
+            Trouble.Unknown => fail .Unknown
+            Trouble.Silent => continue
+            Trouble.NoAccess => continue
+        }
+    }
+    fail .Silent
+}
+
+pub fn set(bus: str, code: u8, value: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.os.Libc, blooddeck.hotkey.Uinput } fails { Trouble } {
+    let raw = open(bus)?
+    defer std.sys.Net.close_quiet(std.os.from_raw(raw))
+    for _ in 0..TRIES {
+        let sent = try std.os.Libc.write(raw, order(code, value))
+        rest()
+        if sent.is_ok() { return }
+    }
+    fail .Silent
+}

@@ -23,6 +23,9 @@ pub struct Setting {
     words: bool = false
     /// What this computer has that adds to the picks, one of `SOURCES`. Empty if nothing does.
     source: str = ""
+    /// If set, it only matters while the setting of this name is one of `among`, as JSON.
+    over: str = ""
+    among: Vec<str> = []
 }
 
 pub struct Pick {
@@ -39,20 +42,21 @@ pub struct Found {
     picks: Vec<Pick>
 }
 
-pub const SOURCES: [str; 5] = ["temperatures", "fans", "batteries", "disks", "adapters"]
+pub const SOURCES: [str; 6] = ["temperatures", "fans", "batteries", "disks", "adapters", "monitors"]
 
 fn found_pick(s: blooddeck.sensors.Sensor, unit: str) -> Pick {
     Pick { value: (std.json.Value.Str { value: s.id.clone() }).encode(), title: if unit.is_empty() { s.title.clone() } else { "${s.title}, ${s.now}$unit" } }
 }
 
 /// Looks at what the computer has now. The processor as a whole is the usual pick already.
-pub fn look_around() -> Vec<Found> needs { std.sys.Fs } {
+pub fn look_around() -> Vec<Found> needs { std.sys.Env, std.sys.Fs } {
     [
         Found { source: "temperatures", picks: [found_pick(s, "°") for s in blooddeck.sensors.temperatures() if s.title != "CPU"] }
         Found { source: "fans", picks: [found_pick(s, " rpm") for s in blooddeck.sensors.fans()] }
         Found { source: "batteries", picks: [found_pick(s, "%") for s in blooddeck.sensors.batteries()] }
         Found { source: "disks", picks: [found_pick(s, "") for s in blooddeck.sensors.disks()] }
         Found { source: "adapters", picks: [found_pick(s, "") for s in blooddeck.sensors.adapters()] }
+        Found { source: "monitors", picks: [found_pick(s, "") for s in blooddeck.sensors.monitors()] }
     ]
 }
 
@@ -87,6 +91,34 @@ fn setting(name: str, caption: str, picks: Vec<Pick>) -> Setting { Setting { nam
 
 /// A setting whose picks are `usual` and then what the computer has.
 fn sensor(caption: str, usual: Vec<Pick>, source: str) -> Setting { Setting { name: "sensor", caption: caption.clone(), picks: usual.clone(), source: source.clone() } }
+
+/// The same settings, for while the one called `over` is one of `among`.
+fn only(settings: Vec<Setting>, over: str, among: Vec<str>) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for s in settings {
+        let one = s.clone()
+        one.over = over.clone()
+        one.among = among.clone()
+        out.push(move one)
+    }
+    out
+}
+
+fn monitor_options() -> Vec<Setting> {
+    let amounts: Vec<str> = ["\"\"", "\"contrast\"", "\"volume\""]
+    let inputs: Vec<Pick> = [pick("\"${i.0}\"", i.1) for i in blooddeck.monitor.INPUTS]
+    let back: Vec<Pick> = [pick("\"\"", "Nothing")]
+    for i in inputs {
+        back.push(i.clone())
+    }
+    let first: Vec<Setting> = [
+        setting("does", "Change", [pick("\"\"", "Brightness"), pick("\"contrast\"", "Contrast"), pick("\"volume\"", "Volume"), pick("\"input\"", "Input"), pick("\"power\"", "On or off")])
+        sensor("Monitor", [pick("\"\"", "The first one")], "monitors")
+    ]
+    let amount = both([setting("way", "A press", [pick("\"\"", "Up"), pick("\"down\"", "Down"), pick("\"set\"", "Sets it")]), Setting { name: "percent", caption: "Percent", start: 10 }], looks(["icon", "fill", "ring", "dial", "blocks", "number"], example("Bright", "58%", 58, "monitor")))
+    let input: Vec<Setting> = [setting("input", "Input", inputs), setting("back", "Pressed again, goes to", back)]
+    both(both(first, only(amount, "does", amounts)), only(input, "does", ["\"input\""]))
+}
 
 fn volume_options() -> Vec<Setting> {
     let v = example("Volume", "58%", 58, "mute")
@@ -171,6 +203,7 @@ pub fn all() -> Vec<Entry> {
             setting("repeat", "A press plays them", [pick("\"\"", "Once"), pick("\"hold\"", "While held"), pick("\"toggle\"", "Until pressed")])
             setting("speed", "Waits", [pick("\"\"", "As recorded"), pick("\"fast\"", "Skip them")])
         ] }
+        Entry { name: "monitor", title: "Monitor", about: "Changes the brightness, contrast, volume or input of a Dell or other monitor, or turns it off.", options: monitor_options() }
         Entry { name: "discord", title: "Discord", about: "Mutes your microphone or deafens you in Discord.", options: [Setting { name: "action", picks: [pick("\"mute\"", "Mute"), pick("\"deafen\"", "Deafen")] }] }
     ]
 }

@@ -95,6 +95,7 @@ need be. Or drag one from the list onto an empty key.
 | Disk | Free space | Which one; free, in use or percent; looks |
 | Network | Speed | Down or up, adapter, bytes or bits, looks |
 | Battery | Charge | Which one, such as the mouse; looks |
+| Monitor | Its brightness, contrast, volume, input, or on and off | Up, down or a fixed level; an input to go back to; which monitor; looks |
 | Macro | Plays keystrokes and clicks | See below |
 | Discord | Mutes or deafens you | See below |
 
@@ -119,6 +120,22 @@ In the config such a plugin has only a name, `"plugins": [{ "name": "clock" }]`,
 
 There `date` can also be any other `strftime`-like format, such as `"%A"`; `""` means none. Each runs as a process
 of its own, from the app's program.
+
+### Monitor
+
+Works with Dell and other monitors that speak DDC/CI, over the video cable. In a Dell's own menu, DDC/CI must be on.
+
+Linux lets only administrators use the cable's I2C lines. If that is so, the form explains it and has **Allow access**, which
+makes Linux ask for a password through `pkexec`; blooddeck never sees it. That adds `/etc/udev/rules.d/60-blooddeck-monitor.rules`, one rule that
+lets programs of whoever is signed in at the computer use the I2C lines of graphics cards. To undo it, delete the
+file and restart. `packaging/60-blooddeck.rules` has the same rule, to install by hand:
+
+```sh
+sudo cp packaging/60-blooddeck.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+```
+
+If there is no `/dev/i2c-*` at all, load the `i2c-dev` module. The key says "Can't" for what the monitor doesn't offer. USB-C inputs
+have no standard number; the two in the list are Dell's. Picture-by-picture and the USB switch aren't covered.
 
 ### Macro
 
@@ -202,8 +219,8 @@ Unit tests sit beside what they test, as `NAME_tests.blood`.
 | `src/deck/` | `devices` has one row per known deck; wire formats, Linux hidraw access, drawing and encoding key pictures |
 | `src/forms/` | What the forms for keys and profiles and the icon browser know, without drawing |
 | `src/looks/` | Icons, colours, and the drawings that plugins put on keys |
-| `src/plugins/` | Plugin messages and restarts; `catalog` lists the bundled plugins and their options; `bundled`, `macros` and `discord` are them, `measuring` and `sensors` read the computer |
-| `src/desktop/` | D-Bus, tray icon, title bar, virtual keyboard |
+| `src/plugins/` | Plugin messages and restarts; `catalog` lists the bundled plugins and their options; `bundled`, `macros`, `monitor` and `discord` are them, `measuring` and `sensors` read the computer |
+| `src/desktop/` | D-Bus, tray icon, title bar, virtual keyboard, monitors |
 | `docs/` | How to write a plugin |
 | `examples/` | Example plugins, in Python and Blood |
 | `tests/e2e/` | End-to-end tests |

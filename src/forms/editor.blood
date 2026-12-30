@@ -177,6 +177,14 @@ pub fn Editor.select(mut e: Editor, option: u64, from: u64, to: u64) {
     if option < e.options.len() { e.options[option].number.select(from, to) }
 }
 
+/// Whether an option matters, given the others.
+pub fn Editor.matters(e: Editor, option: u64) -> bool {
+    let s = e.options[option].setting
+    // These looks have no colour of their own.
+    if s.name == "color" && (e.picked("style") == "\"icon\"" || e.picked("style") == "\"number\"") { return false }
+    s.over.is_empty() || s.among.contains(e.picked(s.over))
+}
+
 /// The JSON that the option called `name` is set to, or empty if there is no such one.
 pub fn Editor.picked(e: Editor, name: str) -> str {
     for o in e.options {

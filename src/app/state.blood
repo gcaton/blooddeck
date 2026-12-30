@@ -57,6 +57,11 @@ pub struct State {
     moving: bool = false
     /// What is being dragged, once it moved.
     drag: Option<Drag> = .None
+    /// Whether a monitor is out of reach, for the form.
+    locked: bool = false
+    /// The process that asks for access, or 0, and why the last one didn't get it.
+    asking: i32 = 0
+    refused: str = ""
     /// The steps recorded so far, while a macro is recorded.
     recorder: Option<blooddeck.macros.Recorder> = .None
     /// The open deck, or -1 while it is unplugged.

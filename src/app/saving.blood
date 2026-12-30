@@ -148,7 +148,9 @@ fn drop(mut s: blooddeck.state.State, move drag: blooddeck.state.Drag, mut text:
 }
 
 /// Opens the form for a key of the profile that is showing.
-fn edit_key(mut s: blooddeck.state.State, key: u64) needs { std.sys.Env, std.sys.Fs } {
+fn edit_key(mut s: blooddeck.state.State, key: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
+    s.locked = blooddeck.access.is_locked()
+    s.refused = ""
     s.editor = blooddeck.editor.Editor.open(s.config, s.profile, key, blooddeck.catalog.look_around())
     if blooddeck.discord.saved_app() is .Some(app) { s.editor.show_app(app.id) }
     s.search = ui.TextField {}

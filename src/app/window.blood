@@ -121,6 +121,32 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.o
     false
 }
 
+/// Lets Linux ask for the password that access to monitors takes.
+fn ask_access(mut s: blooddeck.state.State) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if s.asking != 0 { return }
+    s.refused = ""
+    let command = blooddeck.access.command()
+    if s.sandboxed { command = blooddeck.sandbox.outside(command, [], false) }
+    s.asking = blooddeck.launch.start_child(command, []) catch {
+        blooddeck.launch.Failed { program } => {
+            s.refused = "Could not start $program. The README says how to do it by hand."
+            0
+        }
+    }
+}
+
+/// Looks whether that is over, and whether it helped.
+fn await_access(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Env, std.sys.Fs, std.sys.Net } {
+    if s.asking == 0 {
+        if s.locked { s.locked = blooddeck.access.is_locked() }
+        return
+    }
+    if !blooddeck.launch.has_exited(s.asking) { return }
+    s.asking = 0
+    s.locked = blooddeck.access.is_locked()
+    if s.locked { s.refused = "Access was not given. You can try again." }
+}
+
 fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
     let at = Places {
@@ -206,6 +232,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                     .Tick => {
                         if s.deck < 0 { find_deck(mut s) }
                         tend_plugins(mut s, at.socket)
+                        await_access(mut s)
                         // A file that is missing or half saved is read again on the next tick.
                         let now = std.sys.Fs.read_text(at.config) catch {
                             std.sys.IoError { .. } => config_text.clone()
@@ -263,6 +290,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Signals, std.sys.Clock, std.sys.ProcS
                             }
                         }
                     }
+                    .AllowMonitor => ask_access(mut s)
                     .Record => {
                         if s.recorder.is_some() {
                             s.recorder = .None

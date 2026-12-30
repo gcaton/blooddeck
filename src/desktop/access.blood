@@ -1,0 +1,21 @@
+/// Asks for access to monitors. Linux asks for the password in a window of its own.
+namespace blooddeck.access
+
+pub const FILE: str = "/etc/udev/rules.d/60-blooddeck-monitor.rules"
+/// Only the I2C lines of graphics cards, and only for whoever sits at the computer. The same as in
+/// `packaging/60-blooddeck.rules`.
+const RULE: str = "KERNEL==\"i2c-[0-9]*\", SUBSYSTEM==\"i2c-dev\", ATTRS{class}==\"0x030000\", MODE=\"0660\", TAG+=\"uaccess\""
+/// Runs as root, so the rule comes along as an argument instead of from a file that could be changed.
+const SCRIPT: str = "printf '%s\\n' \"$1\" > \"$2\" && chmod 644 \"$2\" && udevadm control --reload && udevadm trigger --action=change --subsystem-match=i2c-dev && udevadm settle"
+
+/// What `pkexec` should run.
+pub fn command() -> Vec<str> { ["pkexec", "/bin/sh", "-c", SCRIPT, "blooddeck", RULE, FILE] }
+
+/// Whether there is a monitor that we aren't allowed to talk to.
+pub fn is_locked() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
+    for m in blooddeck.sensors.monitors() {
+        let fd = std.sys.Fs.open(m.at, .ReadWrite) catch { std.sys.IoError { .. } => return true }
+        std.sys.Net.close_quiet(move fd)
+    }
+    false
+}

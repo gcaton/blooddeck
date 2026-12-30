@@ -42,7 +42,7 @@ pub fn run(name: str) -> u8 needs { blooddeck.hotkey.Uinput, std.sys.Random, std
         return 2
     }
     try {
-        if name == "discord" { blooddeck.discord.serve()? } else if name == "macro" { blooddeck.macros.serve()? } else { serve(name)? }
+        if name == "discord" { blooddeck.discord.serve()? } else if name == "macro" { blooddeck.macros.serve()? } else if name == "monitor" { blooddeck.monitor.serve()? } else { serve(name)? }
         0
     } catch {
         std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$name: $path: $kind")

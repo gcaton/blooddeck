@@ -1,0 +1,192 @@
+/// The plugin that changes a monitor's own settings.
+namespace blooddeck.monitor
+
+/// How long until settings are read again, as the monitor's own buttons change them too.
+const STALE: u64 = 30000000000
+
+/// Inputs as the standard numbers them, and as Dell does for USB-C.
+pub const INPUTS: [(str, str); 6] = [
+    ("17", "HDMI 1"),
+    ("18", "HDMI 2"),
+    ("15", "DP 1"),
+    ("16", "DP 2"),
+    ("25", "USB-C"),
+    ("27", "USB-C 2"),
+]
+
+/// The same after trouble, which may be over soon.
+const RETRY: u64 = 3000000000
+
+struct Shown {
+    key: u64
+    settings: std.json.Value
+    icon: str = ""
+    label: str = ""
+}
+
+/// The last that is known of one setting of one monitor.
+struct Known {
+    bus: str
+    code: u8
+    level: blooddeck.ddc.Level = blooddeck.ddc.Level { now: 0, full: 0 }
+    trouble: str = ""
+    at: u64 = 0
+}
+
+fn text(settings: std.json.Value, name: str) -> str { blooddeck.measuring.text(settings, name) }
+
+fn code_for(does: str) -> u8 {
+    match does {
+        "contrast" => blooddeck.ddc.CONTRAST
+        "volume" => blooddeck.ddc.VOLUME
+        "input" => blooddeck.ddc.INPUT
+        "power" => blooddeck.ddc.POWER
+        _ => blooddeck.ddc.BRIGHTNESS
+    }
+}
+
+fn explain(t: blooddeck.ddc.Trouble) -> str {
+    match t {
+        .NoAccess => "No access"
+        .Silent => "No answer"
+        .Unknown => "Can't"
+    }
+}
+
+/// What a press should set, given what is set now. `.None` changes nothing.
+fn target(settings: std.json.Value, level: blooddeck.ddc.Level) -> Option<u64> {
+    match text(settings, "does") {
+        "power" => .Some(if level.now % 256 == 1 { 4 } else { 1 })
+        "input" => {
+            let to = std.num.parse_u64(text(settings, "input")) ?? 17
+            // Dell puts something else in the upper half.
+            if level.now % 256 != to { return .Some(to) }
+            let back = std.num.parse_u64(text(settings, "back")) ?? return .None
+            .Some(back)
+        }
+        _ => {
+            let percent = if settings.get_view("percent") is .Some(v) { v.as_u64() ?? 10 } else { 10 }
+            let step = (std.num.min(percent, 100) * level.full + 50) / 100
+            .Some(match text(settings, "way") {
+                "down" => if level.now > step { level.now - step } else { 0 }
+                "set" => step
+                _ => std.num.min(level.now + step, level.full)
+            })
+        }
+    }
+}
+
+fn input_name(number: u64) -> str {
+    for i in INPUTS {
+        if i.0 == "$number" { return i.1.clone() }
+    }
+    "Input $number"
+}
+
+/// The icon and the label.
+fn face(settings: std.json.Value, k: Known) -> (str, str) {
+    let plain = "${blooddeck.glyphs.PREFIX}monitor"
+    if !k.trouble.is_empty() { return (plain, k.trouble.clone()) }
+    let does = text(settings, "does")
+    if does == "power" {
+        let on = k.level.now % 256 == 1
+        return (if on { plain } else { "${blooddeck.glyphs.PREFIX}monitor-off" }, if on { "On" } else { "Off" })
+    }
+    if does == "input" {
+        let to = std.num.parse_u64(text(settings, "input")) ?? 17
+        return (if k.level.now % 256 == to { "${blooddeck.glyphs.PREFIX}monitor-on" } else { plain }, input_name(to))
+    }
+    let percent = if k.level.full == 0 { 0 } else { std.num.min((k.level.now * 100 + k.level.full / 2) / k.level.full, 100) }
+    let name = match does {
+        "contrast" => "Contrast"
+        "volume" => "Volume"
+        _ => "Bright"
+    }
+    let r = blooddeck.meters.Reading { name, value: "$percent%", percent, icon: "monitor" }
+    let style = text(settings, "style")
+    if style.is_empty() || style == "icon" { return (plain, "$percent%") }
+    (blooddeck.meters.draw(style, r, text(settings, "color")) ?? plain, "$percent%")
+}
+
+struct Plugin {
+    known: Vec<Known> = []
+    /// Monitors seen so far. One that is off can look unplugged, but still listens.
+    seen: Vec<blooddeck.sensors.Sensor> = []
+}
+
+fn Plugin.bus(mut p: Plugin, wanted: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    for m in blooddeck.sensors.monitors() {
+        p.seen.retain { s => s.id != m.id }
+        p.seen.push(m.clone())
+    }
+    for m in p.seen {
+        if wanted.is_empty() || m.id == wanted { return m.at.clone() }
+    }
+    ""
+}
+
+/// What is known of the setting that a key is about, asking the monitor if `fresh` or if it was long ago.
+fn Plugin.ask(mut p: Plugin, settings: std.json.Value, fresh: bool) -> Known needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let bus = p.bus(text(settings, "sensor"))
+    let code = code_for(text(settings, "does"))
+    if bus.is_empty() { return Known { bus, code, trouble: "No monitor" } }
+    let now = std.sys.Clock.now()
+    for k in p.known {
+        if k.bus == bus && k.code == code && !fresh && now - k.at < (if k.trouble.is_empty() { STALE } else { RETRY }) { return k.clone() }
+    }
+    let k = Known { bus, code, at: now }
+    k.level = blooddeck.ddc.get(k.bus, code) catch { t => {
+        k.trouble = explain(t)
+        blooddeck.ddc.Level { now: 0, full: 0 }
+    } }
+    p.keep(k)
+    k
+}
+
+fn Plugin.keep(mut p: Plugin, k: Known) {
+    p.known.retain { o => o.bus != k.bus || o.code != k.code }
+    p.known.push(k.clone())
+}
+
+fn Plugin.press(mut p: Plugin, settings: std.json.Value) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.os.Libc, blooddeck.hotkey.Uinput } {
+    let k = p.ask(settings, true)
+    // One that is off may not answer, but can still be told to turn on.
+    let off = text(settings, "does") == "power" && k.trouble == "No answer"
+    if !k.trouble.is_empty() && !off { return }
+    let .Some(value) = target(settings, k.level) else { return }
+    k.trouble = ""
+    k.level = blooddeck.ddc.Level { now: value, full: k.level.full }
+    blooddeck.ddc.set(k.bus, k.code, value) catch { t => { k.trouble = explain(t) } }
+    k.at = std.sys.Clock.now()
+    p.keep(k)
+}
+
+/// Runs the plugin until the app closes the connection.
+pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, blooddeck.hotkey.Uinput } fails { std.sys.IoError, std.os.Errno } {
+    let fd = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.hello("monitor")))?
+    let peer = blooddeck.plugins.Peer { fd: 0 }
+    let p = Plugin {}
+    let keys: Vec<Shown> = []
+    loop {
+        for k in mut keys {
+            let (icon, label) = face(k.settings, p.ask(k.settings, false))
+            if icon != k.icon { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_icon(k.key, icon)))? }
+            if label != k.label { std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.set_label(k.key, label)))? }
+            k.icon = icon.clone()
+            k.label = label.clone()
+        }
+        let batch = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
+        if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 3000)? == 0 { continue }
+        let chunk = std.bytes.Bytes.new()
+        if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
+        for m in peer.receive(chunk.view_of()) {
+            if m.event == "appear" { keys = [Shown { key: k.key, settings: k.settings.clone() } for k in m.keys] }
+            if m.event != "key_down" { continue }
+            for k in keys {
+                if k.key == m.key { p.press(k.settings) }
+            }
+        }
+    }
+}

@@ -143,3 +143,42 @@ pub fn disks() -> Vec<Sensor> needs { std.sys.Fs } {
 pub fn adapters() -> Vec<Sensor> needs { std.sys.Fs } {
     [Sensor { id: name.clone(), title: name.clone(), short: "Net", at: name.clone() } for name in names("/sys/class/net") if std.sys.Fs.exists("/sys/class/net/$name/device") ?? false]
 }
+
+/// Connected monitors, with the I2C device to reach each. Tests name a pretend one in `BLOODDECK_MONITOR`.
+pub fn monitors() -> Vec<Sensor> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("BLOODDECK_MONITOR") is .Some(path) {
+        if !(std.sys.Fs.exists(path) ?? false) { return [] }
+        return [Sensor { id: "Pretend", title: "Pretend", short: "Monitor", at: path }]
+    }
+    let out: Vec<Sensor> = []
+    for name in names("/sys/class/drm") {
+        let at = "/sys/class/drm/$name"
+        if word("$at/status") != "connected" { continue }
+        let buses = names("$at/ddc/i2c-dev")
+        if buses.is_empty() { continue }
+        let title = monitor_name(std.sys.Fs.read("$at/edid") ?? [])
+        let same: u64 = 1
+        for o in out {
+            if o.id == title || o.id.starts_with("$title #") { same += 1 }
+        }
+        if same > 1 { title = "$title #$same" }
+        out.push(Sensor { id: title.clone(), title, short: "Monitor", at: "/dev/${buses[0]}" })
+    }
+    out
+}
+
+/// The name in a monitor's EDID, in one of four blocks of 18 bytes.
+pub fn monitor_name(edid: [u8]) -> str {
+    if edid.len() >= 128 {
+        for at in [54u64, 72, 90, 108] {
+            if edid[at] != 0 || edid[at + 1] != 0 || edid[at + 3] != 0xFC { continue }
+            let name = ""
+            for b in edid[at + 5..at + 18] {
+                if b == 10 { break }
+                if b >= 32 && b < 127 { name.push(std.text.from_utf8([b]) ?? "") }
+            }
+            return name.trim().clone()
+        }
+    }
+    "Monitor"
+}

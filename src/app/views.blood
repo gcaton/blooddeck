@@ -35,6 +35,8 @@ pub enum Msg {
     Select { key: u64 }
     /// A key or a plugin from the list is pressed, dragged or let go, over that key of the deck.
     Drag { from: Option<u64>, plugin: str, moment: ui.DragEvent, over: Option<u64> }
+    /// Ask for the password that access to monitors takes.
+    AllowMonitor
     /// Start or stop recording a macro.
     Record
     /// A step of a macro was clicked, at those bytes of the option's text.
@@ -440,10 +442,12 @@ fn draw_chosen(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         v.text_box("title", name, .Fill, .Hug, title)
         ui.kit.button(mut v, "other", "Change", ui.kit.ButtonStyle { size: .Sm }, .Dark, .OtherPlugin)
     }
+    if entry is .Some(found) {
+        if found.name == "monitor" && s.locked { draw_access(s, mut v) }
+    }
     for i in 0..e.options.len() {
         let o = e.options[i]
-        // Some looks have no colour of their own.
-        if o.setting.name == "color" && (e.picked("style") == "\"icon\"" || e.picked("style") == "\"number\"") { continue }
+        if !e.matters(i) { continue }
         if o.setting.words {
             draw_field(mut v, "option$i", o.setting.caption, o.number, .Option { index: i })
             draw_pad(s, mut v)
@@ -461,6 +465,21 @@ fn draw_chosen(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     }
     if e.wants_app() { draw_app(e, mut v) }
     if entry.is_none() { draw_field(mut v, "settings", "Settings, such as {\"step\": 5}", e.settings, .Settings) }
+}
+
+/// What access to monitors means, before Linux asks for a password.
+fn draw_access(s: blooddeck.state.State, mut v: ui.View<Msg>) {
+    let box = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg), radius: 8.0, border_w: 1.0, border: .Some(rule()), pad: ui.Insets.all(12.0) })
+    let title = v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 14.0, face: ui.FACE_MEDIUM } })
+    v.col("access", ui.Box { gap: 8.0, style: box }) { mut v =>
+        v.text("title", "Allow access to your monitor?", title)
+        draw_caption(mut v, "why", "Linux lets only administrators change a monitor's settings. This adds one system rule, so that programs you run can do it too while you are signed in at this computer.")
+        draw_caption(mut v, "what", "It covers all your monitors. To undo it, delete this file and restart:")
+        v.text("file", blooddeck.access.FILE, v.style(ui.Style { color: .Some(blooddeck.render.ink()), font: ui.Font { size_pt: 11.0 } }))
+        draw_caption(mut v, "how", "Linux asks for an administrator's password in its own window and shows the command. blooddeck never sees the password.")
+        draw_error(s.refused, mut v)
+        if s.asking != 0 { draw_caption(mut v, "asking", "Waiting for the password...") } else { ui.kit.button(mut v, "allow", "Allow access", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .AllowMonitor) }
+    }
 }
 
 /// Where a macro is recorded. It takes every key and click it gets, so it is only there meanwhile.

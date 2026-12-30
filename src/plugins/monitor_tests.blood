@@ -1,0 +1,34 @@
+namespace blooddeck.monitor
+
+fn after(settings: str, now: u64) -> Option<u64> fails { std.json.Bad } {
+    target(std.json.decode<std.json.Value>(settings)?, blooddeck.ddc.Level { now, full: 100 })
+}
+
+test "a press changes an amount within its range" {
+    assert after("{}", 50)? == .Some(60) && after("{}", 95)? == .Some(100)
+    assert after("{\"way\":\"down\",\"percent\":25}", 50)? == .Some(25)
+    assert after("{\"way\":\"down\"}", 5)? == .Some(0)
+    assert after("{\"way\":\"set\",\"percent\":30}", 80)? == .Some(30)
+    assert after("{\"way\":\"set\",\"percent\":900}", 80)? == .Some(100)
+}
+
+test "a press picks an input, and goes back if asked to" {
+    assert after("{\"does\":\"input\",\"input\":\"15\"}", 17)? == .Some(15)
+    assert after("{\"does\":\"input\",\"input\":\"15\"}", 15)?.is_none()
+    assert after("{\"does\":\"input\",\"input\":\"15\",\"back\":\"25\"}", 256 + 15)? == .Some(25)
+}
+
+test "a press turns it off or on" {
+    assert after("{\"does\":\"power\"}", 1)? == .Some(4) && after("{\"does\":\"power\"}", 4)? == .Some(1)
+}
+
+test "the name of a monitor is in its description" {
+    let edid = Vec.filled<u8>(128, 0)
+    let name = std.bytes.of_str("DELL U4025QW\n")
+    edid[93] = 0xFC
+    for i in 0..name.len() {
+        edid[95 + i] = name[i]
+    }
+    assert blooddeck.sensors.monitor_name(edid) == "DELL U4025QW"
+    assert blooddeck.sensors.monitor_name([]) == "Monitor"
+}

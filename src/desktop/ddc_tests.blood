@@ -1,0 +1,23 @@
+namespace blooddeck.ddc
+
+test "messages are those of the DDC/CI standard" {
+    assert question(BRIGHTNESS) == [0x51, 0x82, 0x01, 0x10, 0xAC]
+    assert order(BRIGHTNESS, 50) == [0x51, 0x84, 0x03, 0x10, 0x00, 0x32, 0x9A]
+}
+
+fn reply(result: u8, code: u8) -> Vec<u8> {
+    let b: Vec<u8> = [0x6E, 0x88, 0x02, result, code, 0, 0, 100, 0, 75]
+    let check = sum(0x50, b)
+    b.push(check)
+    b
+}
+
+test "answers are checked" {
+    assert answer(reply(0, BRIGHTNESS), BRIGHTNESS)? == Level { now: 75, full: 100 }
+    assert (try answer(reply(1, VOLUME), VOLUME)) is .Err(.Unknown)
+    assert (try answer(reply(0, CONTRAST), BRIGHTNESS)) is .Err(.Silent)
+    let bad = reply(0, BRIGHTNESS)
+    bad[9] = 76
+    assert (try answer(bad, BRIGHTNESS)) is .Err(.Silent)
+    assert (try answer([], BRIGHTNESS)) is .Err(.Silent)
+}

@@ -398,7 +398,8 @@ class Session:
         self.env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "BLOODDECK_SOCKET")}
         self.env.update(HOME=str(folder / "home"), XDG_CONFIG_HOME=str(folder / "config"), XDG_DATA_HOME=str(folder / "data"),
                         XDG_RUNTIME_DIR=str(folder / "run"), XDG_CACHE_HOME=real_cache, GSETTINGS_BACKEND="memory",
-                        BLOODDECK_DEVICE=str(self.device), BLOODDECK_UINPUT=str(folder / "typed"), BLOODDECK_PRODUCT=self.model.product)
+                        BLOODDECK_DEVICE=str(self.device), BLOODDECK_UINPUT=str(folder / "typed"),
+                        BLOODDECK_MONITOR=str(folder / "monitor"), BLOODDECK_PRODUCT=self.model.product)
         try:
             self.desktop = Desktop(folder, self.env)
         except BaseException:
