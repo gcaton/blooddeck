@@ -1,0 +1,149 @@
+namespace blooddeck.spectrum
+
+/// Samples in 50 ms.
+const TICK: u64 = 2400
+
+/// 50 ms of a tone, the `tick`th.
+fn tone(hz: f64, scale: f64, tick: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..TICK {
+        let turns = hz * (tick * TICK + i).to_f64() / RATE.to_f64()
+        put(mut out, std.f64.round(std.f64.sin(turns * std.f64.TAU) * scale * 32767.0).to_i64())
+    }
+    out
+}
+
+fn put(mut out: Vec<u8>, sample: i64) {
+    let bits = (sample + 65536).to_u64() % 65536
+    out.push((bits % 256).to_u8())
+    out.push((bits / 256).to_u8())
+}
+
+/// The last frame after listening to a tone for a while.
+fn heard(bars: u64, hz: f64, scale: f64, ticks: u64) -> Vec<u64> {
+    let a = Analyser.new(bars)
+    let out: Vec<u64> = []
+    for t in 0..ticks {
+        a.push(tone(hz, scale, t))
+        out = a.frame(50)
+    }
+    out
+}
+
+fn highest(levels: [u64]) -> u64 {
+    let best: u64 = 0
+    for i in 0..levels.len() {
+        if levels[i] > levels[best] { best = i }
+    }
+    best
+}
+
+fn flat(values: [u64]) -> bool {
+    for v in values {
+        if v != 0 { return false }
+    }
+    true
+}
+
+test "a tone lights its own band" {
+    for hz in [100.0f64, 1000.0, 8000.0] {
+        let levels = heard(15, hz, 0.5, 10).slice(0, 15)
+        let i = highest(levels).to_f64()
+        assert 40.0 * std.f64.pow(400.0, i / 15.0) <= hz && hz < 40.0 * std.f64.pow(400.0, (i + 1.0) / 15.0)
+        assert levels[highest(levels)] >= 99
+    }
+}
+
+test "silence and faint noise stay flat" {
+    let a = Analyser.new(15)
+    assert flat(a.frame(50))
+    a.push(Vec.filled(TICK * 2, 0u8))
+    assert flat(a.frame(50))
+    let seed: u64 = 1
+    for _ in 0..40 {
+        let noise: Vec<u8> = []
+        for _ in 0..TICK {
+            seed = seed * 48271 % 2147483647
+            put(mut noise, (seed % 7).to_i64() - 3)
+        }
+        a.push(noise)
+        assert flat(a.frame(50))
+    }
+}
+
+test "quiet music fills the bars like loud" {
+    let (quiet, loud) = (heard(15, 1000.0, 0.05, 40), heard(15, 1000.0, 0.5, 40))
+    let (q, l) = (quiet[highest(quiet)], loud[highest(loud)])
+    assert q > 50 && l > 50 && q + 10 >= l && l + 10 >= q
+}
+
+test "bars rise again after loud music turns quiet" {
+    let a = Analyser.new(15)
+    for t in 0..20 {
+        a.push(tone(1000.0, 0.5, t))
+        a.frame(50)
+    }
+    let tops: Vec<u64> = []
+    for t in 20..140 {
+        a.push(tone(1000.0, 0.05, t))
+        let f = a.frame(50)
+        tops.push(f[highest(f.slice(0, 15))])
+    }
+    assert tops[20] < 80 && tops[119] >= 99
+}
+
+test "bars fall before their peaks and both reach zero" {
+    let a = Analyser.new(15)
+    let top: u64 = 0
+    for t in 0..10 {
+        a.push(tone(1000.0, 0.5, t))
+        let f = a.frame(50)
+        top = highest(f.slice(0, 15))
+    }
+    let before: u64 = 100
+    for t in 0..60 {
+        a.hush()
+        let f = a.frame(50)
+        for i in 0..15u64 {
+            assert f[15 + i] >= f[i]
+        }
+        // 8 points in 50 ms, and one for rounding.
+        assert f[top] <= before && f[top] + 9 >= before
+        if t < 8 { assert f[15 + top] >= 99 }
+        if t == 13 { assert f[top] == 0 && f[15 + top] > 50 }
+        before = f[top]
+        if t == 59 { assert flat(f) }
+    }
+}
+
+test "a split sample does not shift the rest" {
+    let (whole, pieces) = (Analyser.new(15), Analyser.new(15))
+    for t in 0..5 {
+        let sound = tone(1000.0, 0.5, t)
+        whole.push(sound)
+        let from: u64 = 0
+        while from < sound.len() {
+            let to = std.num.min(from + 7, sound.len())
+            pieces.push(sound[from..to])
+            from = to
+        }
+        assert whole.frame(50) == pieces.frame(50)
+    }
+}
+
+test "every deck's bar count works" {
+    for bars in [9u64, 12, 15, 24, 27] {
+        let f = heard(bars, 1000.0, 1.0, 5)
+        assert f.len() == bars * 2
+        for v in f {
+            assert v <= 100
+        }
+    }
+}
+
+test "the narrowest bands answer too" {
+    for i in 0..27u64 {
+        let middle = 40.0 * std.f64.pow(400.0, (i.to_f64() + 0.5) / 27.0)
+        assert heard(27, middle, 0.5, 5)[i] >= 85
+    }
+}
