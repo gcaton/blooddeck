@@ -375,7 +375,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                     .DeckReady => deck_input(mut s)
                     .Tick => {
                         tick_actions(mut s)
-                        if s.deck < 0 { find_deck(mut s) }
+                        if s.deck < 0 {
+                            let previous = s.model.keys()
+                            find_deck(mut s)
+                            if previous != s.model.keys() { resize_views(mut s, previous) }
+                        }
                         tend_plugins(mut s, at.socket)
                         await_access(mut s)
                         // A file that is missing or half saved is read again on the next tick.

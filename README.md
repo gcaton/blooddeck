@@ -584,6 +584,10 @@ and shows how to bundle a plugin with the app. There's also a [counter written i
 blooddeck detects the model when you plug it in. You can unplug and reconnect it while the app
 is running. With several decks connected, the app uses the first it finds.
 
+Keys outside the current layout stay in the config. They don't start automatic command checks,
+weather requests or other visible-key polling. Running timers keep their place and a multi-action
+can still refer to a hidden key. Plugging in a larger deck makes the extra keys available again.
+
 | Stream Deck models | Keys | Layout |
 |---|---:|---|
 | Pedal | 3 | 3 pedals, no screens |

@@ -110,8 +110,22 @@ fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys
     }
 }
 
-/// Only peers whose view changed are told. A newcomer must not interrupt
-/// another plugin's playback.
+/// Unplugging already released all physical holds. Reconnecting a different
+/// model only changes the views of plugins with keys in the affected range.
+fn resize_views(mut s: blooddeck.state.State, previous: u64) needs { std.sys.ProcSys, std.os.Libc } {
+    let count = s.model.keys()
+    let changed = [k.plugin.clone() for k in s.config.profiles[s.profile].keys if !k.plugin.is_empty() && (k.key < count) != (k.key < previous)]
+    s.readings.retain { r => r.key < count }
+    let lost: Vec<i32> = []
+    for i in 0..s.peers.len() {
+        if changed.contains(s.peers[i].name) && !send_view(mut s, i) { lost.push(s.peers[i].fd) }
+    }
+    for fd in lost {
+        drop_peer(mut s, fd)
+    }
+}
+
+/// A changed profile cancels every hold before announcing its new keys.
 fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
     let lost: Vec<i32> = []
     for i in 0..s.peers.len() {

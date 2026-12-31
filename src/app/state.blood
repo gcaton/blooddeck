@@ -602,16 +602,20 @@ pub fn State.plugin_on(s: State, key: u64) -> str {
     ""
 }
 
-/// The keys on the current profile that belong to plugin `name`.
+/// Keys visible in the current layout. Bindings for larger decks stay active.
+fn State.visible_plugin(s: State, k: blooddeck.config.Key, name: str) -> bool {
+    !name.is_empty() && k.plugin == name && k.key < s.model.keys()
+}
+
 pub fn State.plugin_keys(s: State, name: str) -> Vec<u64> {
-    [k.key for k in s.config.profiles[s.profile].keys if !name.is_empty() && k.plugin == name]
+    [k.key for k in s.config.profiles[s.profile].keys if s.visible_plugin(k, name)]
 }
 
 /// Those keys with their settings, as told to the plugin.
 pub fn State.plugin_view(s: State, name: str) -> Vec<blooddeck.plugins.PluginKey> {
     let out: Vec<blooddeck.plugins.PluginKey> = []
     for k in s.config.profiles[s.profile].keys {
-        if name.is_empty() || k.plugin != name { continue }
+        if !s.visible_plugin(k, name) { continue }
         let none = std.json.Value.parse("{}") ?? .Null
         out.push(blooddeck.plugins.PluginKey { key: k.key, label: k.label.clone(), settings: if k.settings is .Some(v) { v.clone() } else { move none } })
     }
@@ -655,7 +659,7 @@ pub fn State.put_plugin_icon(mut s: State, key: u64, move icon: blooddeck.icons.
 /// a JSON object. Nothing on screen changes.
 /// A reply with a context follows a moved key, even if another profile is showing.
 pub fn State.save_reply(mut s: State, name: str, key: u64, context: u64, settings: std.json.Value) -> bool {
-    if !settings.is_object() { return false }
+    if !settings.is_object() || (context == 0 && key >= s.model.keys()) { return false }
     let id = if context == 0 { s.context(name, key) } else { context }
     for b in s.bindings {
         if b.id != id || b.plugin != name { continue }

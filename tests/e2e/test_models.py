@@ -63,3 +63,28 @@ with Session(model) as s:
     else:
         time.sleep(1.5)
         s.check(f"{name}: themes don't try to draw on the pedal", app.alive() and not deck.drawn)
+
+if name == "XL":
+    # Without a device the window starts at 15 keys. Only the XL can show
+    # keys 30 and 31, and neither layout can show the 36th key.
+    with Session(model) as s:
+        tools = s.folder / "tools"
+        tools.mkdir()
+        curl = tools / "curl"
+        curl.write_text('#!/bin/sh\necho called >> "$CALLS"\nexit 1\n')
+        curl.chmod(0o755)
+        calls = s.folder / "requests"
+        s.env.update(PATH=str(tools), CALLS=str(calls))
+        def status(n):
+            return dict(key=n, plugin="command-status", settings=dict(command=f"/usr/bin/touch {s.folder / str(n)}"))
+        keys = [status(14), status(30), dict(key=31, plugin="weather", settings=dict(location="0,0")), status(35)]
+        s.save(dict(profiles=[dict(name="A", keys=keys)], plugins=[dict(name="weather"), dict(name="command-status")]))
+        app = s.start("--hidden")
+        assert until(lambda: (s.folder / "14").exists() and s.processes("--plugin weather")), app.log.read_text()
+        time.sleep(.5)
+        s.check("checks and weather outside the 15-key layout stay idle",
+                not calls.exists() and not (s.folder / "30").exists() and not (s.folder / "35").exists())
+        deck = s.plug_in()
+        s.check("connecting an XL starts only the newly visible checks and weather",
+                until(lambda: len(deck.images) == count and calls.exists() and (s.folder / "30").exists())
+                and not (s.folder / "35").exists())

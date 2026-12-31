@@ -84,6 +84,8 @@ reserved for the launcher.
 | `{"event":"key_down","key":2}`, `{"event":"key_up","key":2}` | A key was pressed or released |
 
 An `appear` replaces the whole visible list. When there are no visible keys it includes `"keys":[]`.
+The list includes only keys that fit the current deck layout. Connecting a different model sends
+a new list to affected plugins. Keys outside the layout keep their IDs in `active`.
 Accept a missing list too for compatibility with older hosts. A new connection receives its own
 initial list. An unrelated plugin connecting doesn't cause another `appear`. Only a connection
 that received `key_down` gets the matching release. If its view changes during a hold, the default

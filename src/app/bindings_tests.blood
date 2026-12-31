@@ -55,3 +55,22 @@ test "a changed device must not offer the previous reading for capture" {
     s.set_config(blooddeck.config.parse(text.replace("one.local", "two.local"))?, "a")
     assert id == s.context("keylight", 0) && s.reading(0).is_none()
 }
+
+test "the layout limits visible keys without deactivating hidden timer contexts" {
+    let text = """
+    {"profiles":[{"name":"Timers","keys":[{"key":5,"plugin":"timer"},{"key":6,"plugin":"timer"},{"key":35,"plugin":"timer"}]}],
+     "plugins":[{"name":"timer"}]}
+    """
+    let s = State.new(blooddeck.config.parse(text)?)
+    let all = s.view_for("timer", true).active
+    assert all.len() == 3 && s.plugin_keys("timer") == [5, 6]
+    s.model = blooddeck.devices.by_product(0x0063) ?? blooddeck.devices.usual()
+    let mini = s.view_for("timer", true)
+    assert mini.active == all && mini.keys.len() == 1 && mini.keys[0].key == 5
+    assert !s.plugin_label("timer", 6, "invisible")
+    assert !s.save_reply("timer", 6, 0, std.json.object().finish())
+    assert s.save_reply("timer", 6, all[1], std.json.object().finish())
+    s.model = blooddeck.devices.by_product(0x00c6) ?? blooddeck.devices.usual()
+    let large = s.view_for("timer", true)
+    assert large.active == all && large.keys.len() == 3 && large.keys[2].context == .Some(all[2])
+}
