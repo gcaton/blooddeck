@@ -245,6 +245,9 @@ reloading the config stops the sequence.
 Each plugin runs in its own process and keeps its keys up to date. For example, one clock plugin
 can show the time in several cities, each with a different look.
 
+If a plugin exits or can't start, blooddeck tries again after 1, 2, 4, 8, 16 and 32 seconds,
+then once a minute. Running for a full minute resets this delay.
+
 ![Fifteen keys showing five clock faces, charts, gauges, rings, a thermometer, a timer, the date and tomorrow's weather](docs/images/looks.png)
 
 Search the **Library** for a plugin or choose **Add more plugins**. **Install** adds a bundled

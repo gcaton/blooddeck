@@ -18,6 +18,19 @@ test "a plugin that keeps failing backs off and a healthy one starts over" {
     assert r.stopped(100 * SECOND) == 1
 }
 
+test "failed launches back off even after a minute of system uptime" {
+    let r = Run.new(blooddeck.config.PluginSpec { name: "missing", run: ["missing"] })
+    assert r.stopped(120 * SECOND) == 1
+    assert r.stopped(121 * SECOND) == 2
+    assert r.stopped(123 * SECOND) == 4
+    assert !r.is_due(126 * SECOND) && r.is_due(127 * SECOND)
+    r.launched(42, 127 * SECOND)
+    assert r.stopped(187 * SECOND) == 1
+    // The healthy child ran once. A missing executable cannot keep using its start time.
+    assert r.stopped(188 * SECOND) == 2
+    assert r.stopped(190 * SECOND) == 4
+}
+
 test "a bundled plugin runs from this program" {
     assert Run.new(blooddeck.config.PluginSpec { name: "clock", run: [] }).command == ["/proc/self/exe", "--plugin", "clock"]
 }

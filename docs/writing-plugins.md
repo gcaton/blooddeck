@@ -162,8 +162,9 @@ key 2 to key 7, with an intervening profile on which neither timer is visible.
 
 ### Lifetime and trust
 
-A plugin that exits is started again after 1 second, then 2, 4 and so on up to 60 if it keeps
-failing. Bad JSON, or not reading its messages, ends the connection and restarts the plugin. Removing
+A plugin that exits or fails to launch is tried again after 1 second, then 2, 4 and so on up to
+60 seconds. The delay resets after the plugin runs for at least a minute.
+Bad JSON, or not reading its messages, ends the connection and restarts the plugin. Removing
 it from the config, or quitting the app, stops it and everything it started.
 
 The host checks that key updates belong to the named plugin. Any program of yours can connect under

@@ -14,7 +14,8 @@ pub struct Run {
     bundled: bool = false
     /// The running process, or 0.
     pid: i32 = 0
-    started: u64 = 0
+    /// Only a successful launch starts a healthy interval.
+    started: Option<u64> = .None
     failures: u64 = 0
     /// When to start it, or 0 if that isn't decided.
     start_at: u64 = 0
@@ -32,13 +33,15 @@ pub fn wait_after(failures: u64) -> u64 {
     let wait: u64 = 1
     for _ in 1..failures {
         wait = std.num.min(wait * 2, LONGEST_WAIT)
+        if wait == LONGEST_WAIT { break }
     }
     wait
 }
 
 /// Notes that the plugin stopped and returns the seconds until it starts again.
 pub fn Run.stopped(mut r: Run, now: u64) -> u64 {
-    if now - r.started > HEALTHY * SECOND { r.failures = 0 }
+    if r.started is .Some(start) && now >= start && now - start >= HEALTHY * SECOND { r.failures = 0 }
+    r.started = .None
     r.failures += 1
     r.pid = 0
     let wait = wait_after(r.failures)
@@ -52,6 +55,6 @@ pub fn Run.is_due(r: Run, now: u64) -> bool {
 
 pub fn Run.launched(mut r: Run, pid: i32, now: u64) {
     r.pid = pid
-    r.started = now
+    r.started = .Some(now)
     r.start_at = 0
 }
