@@ -58,7 +58,9 @@ pub fn State.health(s: State, r: blooddeck.supervisor.Run) -> Health {
         return h
     }
     let keys = s.plugin_keys(r.name)
-    h.connection = if keys.is_empty() { "Connected · no visible keys" } else { "Connected to blooddeck" }
+    // The helper of a visual never has keys.
+    let helps = s.visuals.any { v => v.helper == r.name }
+    h.connection = if keys.is_empty() && !helps { "Connected · no visible keys" } else { "Connected to blooddeck" }
     for p in s.peers {
         if p.name == r.name && p.oversized {
             h.problem = "The view exceeds the 64 KiB message limit."

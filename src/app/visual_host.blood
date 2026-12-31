@@ -35,14 +35,17 @@ fn is_helper(s: blooddeck.state.State, fd: i32) -> bool {
     false
 }
 
-/// Takes the newest of the frames that arrived together. Its problem counts even if nothing can be drawn.
-fn take_frame(mut s: blooddeck.state.State, fd: i32, frame: blooddeck.plugins.Message) {
+/// Takes the newest of the frames that arrived together. Its problem counts even if nothing can be drawn,
+/// but only a frame that can be drawn and has no problem is an update.
+fn take_frame(mut s: blooddeck.state.State, fd: i32, frame: blooddeck.plugins.Message, now: u64) {
     if !is_helper(s, fd) { return }
     for p in s.peers {
         if p.fd != fd { continue }
-        let _ = s.put_frame(p.name, frame.values)
+        let updated = s.put_frame(p.name, frame.values) && frame.problem.trim().is_empty()
         for r in mut s.runs {
-            if r.name == p.name { r.problem = blooddeck.state.short_note(frame.problem) }
+            if r.name != p.name { continue }
+            r.problem = blooddeck.state.short_note(frame.problem)
+            if updated { r.updated = .Some(now) }
         }
     }
 }

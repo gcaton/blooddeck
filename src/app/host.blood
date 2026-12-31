@@ -527,7 +527,7 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
         if m.event == "set_devices" { s.set_devices(name, m.name, m.devices) }
         if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
     }
-    if frame is .Some(m) { take_frame(mut s, fd, m) }
+    if frame is .Some(m) { take_frame(mut s, fd, m, std.sys.Clock.now()) }
     if broken {
         for p in s.peers {
             if p.fd != fd { continue }
