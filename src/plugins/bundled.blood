@@ -48,6 +48,7 @@ struct Plugin {
     /// What was measured, one for each source that keys ask for.
     meters: Vec<blooddeck.measuring.Meter> = []
     lights: blooddeck.keylight.Lights = blooddeck.keylight.Lights {}
+    agents: Agents = Agents {}
 }
 
 /// What to put on a key.
@@ -109,6 +110,7 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
                 if m.event == "retry" {
                     if name == "command-status" { p.retry_checks() }
                     if name == "weather" { p.forecasts = [] }
+                    if name == "coding-agent" { p.agents.look_at = 0 }
                 }
                 if m.event == "invoke" && m.ticket is .Some(ticket) {
                     let settings: std.json.Value = if m.settings is .Some(v) { v.clone() } else { std.json.object().finish() }
@@ -172,6 +174,10 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
         // The same for every key, so it is only asked once.
         if name == "command-status" {
             p.run_checks(fd.borrow().raw_fd())
+            if pending(fd.borrow().raw_fd()) { continue }
+        }
+        if name == "coding-agent" {
+            for m in p.check_agents(fd.borrow().raw_fd()) { std.sys.Net.send(fd, blooddeck.plugins.encode(m))? }
             if pending(fd.borrow().raw_fd()) { continue }
         }
         if name == "temperatures" { p.temperatures = blooddeck.sensors.temperatures() }
@@ -315,6 +321,7 @@ fn Plugin.press(mut p: Plugin, i: u64) -> Option<std.json.Value> needs { std.sys
     }
     match p.name {
         "bing-wallpaper" => { if market(settings) is .Some(code) { p.wallpaper(code, false) } }
+        "coding-agent" => { p.keys[i].failure = p.open_agent(settings) }
         "keylight" => { if settings.is_object() { let _ = p.lights.press(settings) } }
         "counter" => {
             let new = blooddeck.plugins.with_number(settings, "count", counted(number(settings, "count", number(settings, "start", 0)), number(settings, "step", 1), text(settings, "way") == "down"))
@@ -424,6 +431,7 @@ fn Plugin.face(mut p: Plugin, i: u64, now: u64) -> Face needs { std.sys.Process,
         "bing-wallpaper" => p.wallpaper_face(settings, own)
         "weather" => p.weather(settings, own, now)
         "command-status" => p.status_face(settings, own)
+        "coding-agent" => p.agent_face(settings, own, now)
         "clock" | "date" => p.keys[i].calendar(name)
         "temperatures" => {
             let list = blooddeck.measuring.overview(settings, p.temperatures)

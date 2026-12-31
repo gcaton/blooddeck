@@ -1,0 +1,339 @@
+/// What each AI coding agent accepts on its command line, and the scripts that open one in a terminal
+/// and report how it is doing. Nothing here does input or output.
+namespace blooddeck.agents
+
+/// An agent's options. An empty list means it has no such thing.
+pub struct Agent {
+    id: str
+    title: str
+    program: str
+    /// Goes on with the last session.
+    again: Vec<str> = []
+    /// Lets the user pick a session.
+    choose: Vec<str> = []
+    model: Vec<str> = []
+    /// What comes before an opening prompt.
+    prompt: Vec<str> = []
+    /// Whether it takes a prompt at all, as `prompt` can be empty for one that does.
+    asks: bool = false
+}
+
+pub fn all() -> Vec<Agent> {
+    [
+        Agent { id: "claude", title: "Claude Code", program: "claude", again: ["--continue"], choose: ["--resume"], model: ["--model"], asks: true }
+        // Without the dashes, a prompt such as "review" would be a subcommand.
+        Agent { id: "codex", title: "Codex", program: "codex", again: ["resume", "--last"], choose: ["resume"], model: ["--model"], prompt: ["--"], asks: true }
+        Agent { id: "gemini", title: "Gemini CLI", program: "gemini", again: ["--resume", "latest"], model: ["--model"], prompt: ["--prompt-interactive"], asks: true }
+        Agent { id: "copilot", title: "GitHub Copilot", program: "copilot", again: ["--continue"], choose: ["--resume"], model: ["--model"], prompt: ["--interactive"], asks: true }
+        Agent { id: "opencode", title: "OpenCode", program: "opencode", again: ["--continue"], prompt: ["--prompt"], asks: true }
+        // Its --message exits after the reply.
+        Agent { id: "aider", title: "Aider", program: "aider", again: ["--restore-chat-history"], model: ["--model"] }
+        Agent { id: "qwen", title: "Qwen Code", program: "qwen", again: ["--continue"], choose: ["--resume"], model: ["--model"] }
+    ]
+}
+
+/// A command of the user's own.
+pub const CUSTOM: str = "custom"
+
+pub fn find(id: str) -> Option<Agent> {
+    for a in all() {
+        if a.id == id { return .Some(a.clone()) }
+    }
+    .None
+}
+
+/// Whether the agent called `id` can do what `value` of the setting `field` asks for.
+pub fn supports(id: str, field: str, value: str) -> bool {
+    let .Some(a) = find(id) else { return field == "agent" || (field == "start" && value.is_empty()) }
+    match field {
+        "start" => value.is_empty() || (value == "continue" && !a.again.is_empty()) || (value == "pick" && !a.choose.is_empty())
+        "model" => !a.model.is_empty()
+        "prompt" => a.asks
+        _ => true
+    }
+}
+
+/// Which agent a key opens.
+pub fn chosen(settings: std.json.Value) -> str {
+    let id = text(settings, "agent")
+    if id.is_empty() { "claude" } else { id }
+}
+
+fn text(settings: std.json.Value, name: str) -> str { blooddeck.measuring.text(settings, name).trim().clone() }
+
+/// Claude Code runs these as the session changes. They replace nothing of the user's: hooks add up.
+/// The file is gone once the session ends, and a late hook mustn't bring it back.
+fn hooks() -> str {
+    let events: [(str, str, str); 7] = [
+        ("UserPromptSubmit", "", "working"), ("PostToolUse", "", "working")
+        ("PermissionRequest", "", "needs"), ("Notification", "permission_prompt|elicitation_dialog|agent_needs_input", "needs")
+        ("Notification", "idle_prompt", "done"), ("Stop", "", "done"), ("Interrupt", "", "done")
+    ]
+    let names: Vec<str> = []
+    for e in events {
+        if !names.contains(e.0) { names.push(e.0.clone()) }
+    }
+    let out: Vec<str> = []
+    for name in names {
+        let groups: Vec<str> = []
+        for e in events {
+            if e.0 != name { continue }
+            let command = "[ ! -e \"$$BLOODDECK_AGENT_STATE\" ] || echo ${e.2} > \"$$BLOODDECK_AGENT_STATE\""
+            let matcher = if e.1.is_empty() { "" } else { "\"matcher\":${std.json.encode(e.1)}," }
+            groups.push("{$matcher\"hooks\":[{\"type\":\"command\",\"command\":${std.json.encode(command)}}]}")
+        }
+        out.push("${std.json.encode(name)}:[${std.text.join(groups, ",")}]")
+    }
+    "{\"hooks\":{${std.text.join(out, ",")}}}"
+}
+
+/// The words that start the agent as the key's settings ask, without what we add to follow it.
+/// Empty if there is nothing to run or a quote never ends.
+pub fn command(settings: std.json.Value) -> Vec<str> { words(settings, false) }
+
+/// Settings an agent doesn't have are left out. Options that take an optional value come before others,
+/// and the user's own arguments first, so that none of them swallows the prompt.
+fn words(settings: std.json.Value, follow: bool) -> Vec<str> {
+    let id = chosen(settings)
+    let .Some(a) = find(id) else { return if id == CUSTOM { blooddeck.command.split(text(settings, "command")) ?? [] } else { [] } }
+    let out: Vec<str> = [a.program.clone()]
+    let own: Vec<str> = blooddeck.command.split(text(settings, "args")) ?? return []
+    // Claude Code takes only one --settings. The user's comes first, at the cost of live status.
+    let hooked = follow && id == "claude"
+    for w in own {
+        if w == "--settings" || w.starts_with("--settings=") { hooked = false }
+        out.push(w.clone())
+    }
+    let start = text(settings, "start")
+    let session = if start == "continue" { a.again.clone() } else if start == "pick" { a.choose.clone() } else { [] }
+    for w in session { out.push(w.clone()) }
+    let model = text(settings, "model")
+    if !model.is_empty() && !a.model.is_empty() {
+        for w in a.model { out.push(w.clone()) }
+        out.push(move model)
+    }
+    if hooked {
+        out.push("--settings")
+        out.push(hooks())
+    }
+    let prompt = text(settings, "prompt")
+    if !prompt.is_empty() && a.asks {
+        for w in a.prompt { out.push(w.clone()) }
+        out.push(move prompt)
+    }
+    out
+}
+
+/// Tells sessions apart by what they work on, so that keys for the same project agree.
+pub fn session(settings: std.json.Value) -> str {
+    let id = chosen(settings)
+    let own = if id == CUSTOM { text(settings, "command") } else { "" }
+    let h = std.hash.Xxh64.new(0)
+    h.update(std.bytes.of_str("$id\n${folder(settings)}\n$own"))
+    "${h.finish()}"
+}
+
+pub fn folder(settings: std.json.Value) -> str {
+    let at = text(settings, "folder")
+    while at.len() > 1 && at.ends_with("/") { at = at[0..at.len() - 1].clone() }
+    if at == "~" { "" } else { at }
+}
+
+/// What to call the project: the last part of its folder.
+pub fn project(settings: std.json.Value) -> str {
+    let parts = folder(settings).split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// One word for `sh`.
+pub fn quote(word: str) -> str { "'${word.replace("'", "'\\''")}'" }
+
+/// Where sessions keep their state. Only the user can read it.
+const FOLDER: str = """
+    dir="$${XDG_RUNTIME_DIR:-/run/user/$$(id -u)}/blooddeck-agents"
+    place() {
+        case $$1 in
+            '') printf %s "$$HOME" ;;
+            '~/'*) printf '%s/%s' "$$HOME" "$${1#'~/'}" ;;
+            *) printf %s "$$1" ;;
+        esac
+    }
+
+    """
+
+/// The top of what the terminal runs, after `id`, `folder`, `tree` and `title`. The state file is
+/// named after this shell, which lasts as long as the session.
+const SESSION: str = """
+    rm -f -- "$$0"
+    state=
+    stay() {
+        [ -z "$$state" ] || rm -f -- "$$state"
+        trap - EXIT HUP INT TERM
+        printf '\\n%s\\n' "$$1"
+        exec "$${SHELL:-/bin/sh}"
+    }
+    where=$$(place "$$folder")
+    cd -- "$$where" || stay "blooddeck: there is no folder $$where"
+    if [ "$$tree" = yes ]; then
+        root=$$(git rev-parse --show-toplevel) || stay 'blooddeck: a worktree needs a git repository'
+        name=agent-$$(date +%Y%m%d-%H%M%S)
+        git worktree add -b "$$name" "$$root-$$name" || stay 'blooddeck: git could not add a worktree'
+        cd -- "$$root-$$name" || stay 'blooddeck: git could not add a worktree'
+    fi
+    mkdir -p -- "$$dir"
+    state=$$dir/$$id.$$$$
+    export BLOODDECK_AGENT_STATE="$$state"
+    echo running > "$$state"
+    trap 'rm -f -- "$$state"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 143' TERM
+    trap : INT
+    case $${SHELL##*/} in
+        fish) "$$SHELL" -ilc 'exec $$argv' "$$@" ;;
+        bash|zsh|ksh|mksh|dash|ash|sh) "$$SHELL" -ilc 'exec "$$@"' sh "$$@" ;;
+        *) sh -ilc 'exec "$$@"' sh "$$@" ;;
+    esac
+    code=$$?
+    case $$code in
+        0|130) exit ;;
+        *) stay "$$title ended with code $$code. This is a shell in the same folder." ;;
+    esac
+
+    """
+
+/// What the terminal runs, or `.None` if the settings don't say.
+pub fn script(settings: std.json.Value) -> Option<str> {
+    let run = words(settings, true)
+    if run.is_empty() || run[0].is_empty() { return .None }
+    let title = if find(chosen(settings)) is .Some(a) { a.title.clone() } else { run[0].clone() }
+    let tree = if text(settings, "start").is_empty() && settings.get_view("worktree") is .Some(v) && v.encode() == "true" { "yes" } else { "no" }
+    let quoted = [quote(w) for w in run]
+    .Some("id=${session(settings)}\nfolder=${quote(folder(settings))}\ntree=$tree\ntitle=${quote(title)}\nset -- ${std.text.join(quoted, " ")}\n$FOLDER$SESSION")
+}
+
+/// Terminals by program, in the order they are tried, with what comes before a command.
+pub const TERMINALS: [(str, str, str); 13] = [
+    ("xdg-terminal-exec", "Desktop default", "")
+    ("ptyxis", "Ptyxis", "--")
+    ("konsole", "Konsole", "-e")
+    ("gnome-terminal", "GNOME Terminal", "--")
+    ("kgx", "GNOME Console", "--")
+    ("xfce4-terminal", "Xfce Terminal", "-x")
+    ("mate-terminal", "MATE Terminal", "-x")
+    ("ghostty", "Ghostty", "-e")
+    ("kitty", "kitty", "")
+    ("alacritty", "Alacritty", "-e")
+    ("wezterm", "WezTerm", "start --")
+    ("foot", "foot", "")
+    ("xterm", "xterm", "-e")
+]
+
+/// Writes the script `$1` to a file and opens it in terminal `$2`, or the first one there is.
+/// A file, because some terminals join a command's words again.
+pub fn opener() -> str {
+    let cases = ["${t.0}) set -- ${t.0} ${t.2} ;;" for t in TERMINALS]
+    let names = [t.0.clone() for t in TERMINALS]
+    """
+    $FOLDER
+    PATH="$$PATH:$$HOME/.local/bin"
+    unset BLOODDECK_SOCKET
+    script=$$1 wanted=$$2
+    [ -n "$$wanted" ] || for t in ${std.text.join(names, " ")}; do
+        if command -v "$$t" >/dev/null; then wanted=$$t; break; fi
+    done
+    [ -n "$$wanted" ] && command -v "$$wanted" >/dev/null || exit 3
+    case $$wanted in
+        ${std.text.join(cases, "\n        ")}
+        *) exit 3 ;;
+    esac
+    umask 077
+    mkdir -p -- "$$dir" || exit 1
+    file=$$(mktemp "$$dir/open.XXXXXX") || exit 1
+    printf %s "$$script" > "$$file" || exit 1
+    exec setsid --fork "$$@" sh "$$file" </dev/null >/dev/null 2>&1
+
+    """
+}
+
+/// Prints the program of each agent and terminal there is, as the user's login shell finds them.
+pub fn finder() -> str {
+    let agents = [a.program.clone() for a in all()]
+    let terminals = [t.0.clone() for t in TERMINALS]
+    """
+    found=$$(setsid -w "$${SHELL:-/bin/sh}" -ilc 'printf "\\nblooddeck:%s\\n" "$$PATH"' </dev/null 2>/dev/null | sed -n 's/^blooddeck://p' | tail -n 1)
+    for t in ${std.text.join(terminals, " ")}; do
+        PATH="$$PATH:$$HOME/.local/bin" command -v "$$t" >/dev/null && echo "$$t"
+    done
+    PATH="$$found:$$PATH"
+    for a in ${std.text.join(agents, " ")}; do command -v "$$a" >/dev/null && echo "$$a"; done
+    echo end
+
+    """
+}
+
+/// Prints a line for each pair of session and folder given: whether the folder is there, its branch, and
+/// the state of every session. Sessions that were killed go.
+pub fn poller() -> str {
+    """
+    $FOLDER
+    while [ $$# -gt 1 ]; do
+        states=
+        for f in "$$dir/$$1".*; do
+            [ -e "$$f" ] || continue
+            if kill -0 "$${f##*.}" 2>/dev/null; then
+                s=
+                read -r s < "$$f"
+                states="$$states $${s:-running}"
+            else rm -f -- "$$f"; fi
+        done
+        where=$$(place "$$2")
+        there=no branch=
+        if [ -d "$$where" ]; then
+            there=yes
+            branch=$$(git -C "$$where" branch --show-current 2>/dev/null)
+        fi
+        printf '%s\\t%s\\t%s\\n' "$$there" "$$branch" "$$states"
+        shift 2
+    done
+
+    """
+}
+
+/// How a project is doing.
+@derive(Eq)
+pub struct Status {
+    there: bool = true
+    branch: str = ""
+    /// The state that matters most, or empty if no session is open.
+    state: str = ""
+    sessions: u64 = 0
+}
+
+/// Reads one line of `poller`.
+pub fn status(line: str) -> Option<Status> {
+    let parts = line.split("\t")
+    if parts.len() != 3 { return .None }
+    let open = [s.clone() for s in parts[2].split(" ") if !s.is_empty()]
+    let state = ""
+    for s in ["running", "done", "working", "needs"] {
+        if open.contains(s) { state = s.clone() }
+    }
+    .Some(Status { there: parts[0] == "yes", branch: parts[1].clone(), state, sessions: open.len() })
+}
+
+/// The state in words, or empty if no session is open.
+pub fn Status.words(s: Status) -> str {
+    let name = match s.state {
+        "" => return ""
+        "needs" => "Needs you"
+        "working" => "Working"
+        "done" => "Done"
+        _ => "Running"
+    }
+    if s.sessions > 1 { "$name (${s.sessions})" } else { name }
+}
+
+/// Whether it is busy, for the key's two colours. Nothing if no session is open.
+pub fn Status.busy(s: Status) -> Option<bool> {
+    if s.state.is_empty() { .None } else { .Some(s.state == "working" || s.state == "running") }
+}

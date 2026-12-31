@@ -1,0 +1,59 @@
+namespace blooddeck.agents
+
+fn of(json: str) -> std.json.Value { std.json.Value.parse(json) ?? .Null }
+
+test "each agent gets its own options" {
+    assert command(of("{}")) == ["claude"]
+    assert command(of("{\"agent\":\"claude\",\"start\":\"pick\",\"model\":\"opus\",\"prompt\":\"Review it\"}")) == ["claude", "--resume", "--model", "opus", "Review it"]
+    assert command(of("{\"agent\":\"codex\",\"start\":\"continue\",\"args\":\"--search\",\"prompt\":\"review\"}")) == ["codex", "--search", "resume", "--last", "--", "review"]
+    assert command(of("{\"agent\":\"gemini\",\"start\":\"continue\",\"prompt\":\"hi\"}")) == ["gemini", "--resume", "latest", "--prompt-interactive", "hi"]
+    assert command(of("{\"agent\":\"copilot\",\"prompt\":\"hi\"}")) == ["copilot", "--interactive", "hi"]
+    assert command(of("{\"agent\":\"custom\",\"command\":\"my 'own agent'\",\"prompt\":\"hi\"}")) == ["my", "own agent"]
+}
+
+test "an option the agent lacks is left out" {
+    assert command(of("{\"agent\":\"aider\",\"start\":\"pick\",\"prompt\":\"hi\",\"model\":\"x\"}")) == ["aider", "--model", "x"]
+    assert command(of("{\"agent\":\"opencode\",\"model\":\"x\"}")) == ["opencode"]
+    assert !supports("gemini", "start", "pick") && supports("codex", "start", "pick") && supports("custom", "start", "") && !supports("custom", "model", "")
+    assert command(of("{\"agent\":\"nope\"}")).is_empty() && command(of("{\"agent\":\"custom\"}")).is_empty()
+    assert command(of("{\"args\":\"'open\"}")).is_empty() && script(of("{\"args\":\"'open\"}")).is_none()
+}
+
+test "Claude Code reports its state unless the user brings settings of their own" {
+    let run = words(of("{\"prompt\":\"hi\"}"), true)
+    assert run.len() == 4 && run[1] == "--settings" && run[3] == "hi"
+    let hooks = std.json.Value.parse(run[2])?
+    let .Some(events) = hooks.get_view("hooks") else { fail NotFound {} }
+    for name in ["UserPromptSubmit", "PostToolUse", "PermissionRequest", "Notification", "Stop", "Interrupt"] {
+        assert events.get_view(name).is_some()
+    }
+    assert words(of("{\"args\":\"--settings mine.json\"}"), true) == ["claude", "--settings", "mine.json"]
+    assert words(of("{\"agent\":\"codex\"}"), true) == ["codex"]
+}
+
+test "nothing in the settings can leave its quotes in the script" {
+    assert quote("it's") == "'it'\\''s'"
+    let .Some(s) = script(of("{\"folder\":\"/a'; touch x; '\",\"agent\":\"codex\",\"prompt\":\"$$(touch y)\"}")) else { fail NotFound {} }
+    assert s.contains("folder='/a'\\''; touch x; '\\'''\n") && s.contains("'$$(touch y)'")
+}
+
+test "a worktree is only for a new session" {
+    let .Some(yes) = script(of("{\"worktree\":true}")) else { fail NotFound {} }
+    let .Some(no) = script(of("{\"worktree\":true,\"start\":\"continue\"}")) else { fail NotFound {} }
+    assert yes.contains("tree=yes\n") && no.contains("tree=no\n")
+}
+
+test "keys for the same project share a session" {
+    let a = session(of("{\"folder\":\"~/repos/x/\",\"prompt\":\"a\"}"))
+    assert a == session(of("{\"agent\":\"claude\",\"folder\":\"~/repos/x\"}"))
+    assert a != session(of("{\"agent\":\"codex\",\"folder\":\"~/repos/x\"}")) && a != session(of("{}"))
+    assert project(of("{\"folder\":\"~/repos/x/\"}")) == "x" && project(of("{\"folder\":\"~\"}")).is_empty()
+}
+
+test "the state that matters most wins" {
+    assert status("yes\tmain\t done needs working") == .Some(Status { branch: "main", state: "needs", sessions: 3 })
+    assert status("no\t\t") == .Some(Status { there: false })
+    assert status("").is_none()
+    assert (Status { state: "needs", sessions: 1 }).words() == "Needs you" && (Status { state: "working", sessions: 2 }).words() == "Working (2)"
+    assert (Status { state: "working" }).busy() == .Some(true) && (Status { state: "done" }).busy() == .Some(false) && (Status {}).busy().is_none()
+}

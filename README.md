@@ -14,6 +14,7 @@ get everything ready for a meeting with one press.
 ## What you can do with it
 
 - [Start an app or run a command](#apps-and-commands), send a keyboard shortcut or play a [macro](#macro).
+- Open an [AI coding agent](#coding-agent) in your project and see when it needs you.
 - Check [system readings](#system-readings-and-looks), the [weather](#weather) or the [days left to an event](#clocks-timers-and-counters).
 - [Test your internet speed](#internet-speed-test) and change [Bing wallpapers](#bing-wallpaper) on a schedule or with a key.
 - Control [sound and playback](#audio-and-playback), a [monitor](#monitor), [Elgato Key Lights](#key-light) or [Philips Hue](#philips-hue).
@@ -371,6 +372,7 @@ plugin's name to your [config](#config). Change or clear any keys that use it be
 | [Key Light](#key-light) | `keylight` | Control Elgato lights and groups over Wi-Fi, adjust levels and save presets |
 | [Philips Hue](#philips-hue) | `hue` | Control lights, plugs, rooms, zones and scenes or show live sensor readings |
 | [Macro](#macro) | `macro` | Record, edit and repeat keystrokes and clicks with delays |
+| [Coding agent](#coding-agent) | `coding-agent` | Open Claude Code, Codex or another agent in a terminal and see when it is working or needs you |
 | [Command status](#command-status) | `command-status` | Run a local check on a timer and show the first line or a percentage |
 | [OBS Studio](#obs-studio-and-home-assistant) | `obs` | Switch scenes, record or stream and show live status |
 | [Home Assistant](#obs-studio-and-home-assistant) | `home-assistant` | Show sensors, control lights and switches or activate scenes |
@@ -557,6 +559,51 @@ Australia's latest wallpaper after 7:30 am. For a half-hourly rotation, use
 ```json
 { "key": 1, "plugin": "bing-wallpaper", "settings": { "region": "en-AU", "schedule": "daily", "after": "07:30" } }
 ```
+
+### Coding agent
+
+Install **Coding agent** from **Add more plugins** and put it on a key. Pick the agent and type your
+project's folder. A press opens the agent there in a new terminal, ready to type.
+
+| Agent | Last session | Pick a session | Opening prompt | Model | Live state |
+|---|---|---|---|---|---|
+| Claude Code | Yes | Yes | Yes | Yes | Running, Working, Needs you, Done |
+| Codex | Yes | Yes | Yes | Yes | Running |
+| Gemini CLI | Yes | | Yes | Yes | Running |
+| GitHub Copilot | Yes | Yes | Yes | Yes | Running |
+| OpenCode | Yes | | Yes | | Running |
+| Aider | Yes | | | Yes | Running |
+| Qwen Code | Yes | Yes | | Yes | Running |
+| Your own command | | | | | Running |
+
+The form hides what an agent can't do and says which agents aren't installed. The agent runs through your
+login shell, so one installed with nvm or Bun is found and has the API keys your shell sets. If it fails,
+the terminal stays open with a shell in the project.
+
+While no session is open, the key shows the project's git branch. Keys with the same agent and folder share
+their state, and several sessions show the one that needs you most. The state is checked every two seconds.
+Set separate colours for **Working** and **Waiting** under **Key colour**. For the live state, Claude Code gets
+extra hooks for that session with `--settings`. Your own settings and hooks still apply and aren't changed.
+If **Extra arguments** has a `--settings` of its own, the key only shows Running.
+
+Each press opens another session, except within two seconds of the last. The key can't bring an open terminal
+to the front. **New worktree** adds a git worktree and branch for each session, called `agent-DATE-TIME`, in a folder
+beside the project. Remove it with `git worktree remove` when you are done.
+
+**Automatic** uses `xdg-terminal-exec` if you have it, then the first of Ptyxis, Konsole, GNOME Terminal, GNOME
+Console, Xfce Terminal, MATE Terminal, Ghostty, kitty, Alacritty, WezTerm, foot and xterm.
+
+Agents ask for permission as usual. Think before adding an argument that turns this off: one accidental press
+then starts an agent that asks nothing, with your opening prompt. The import preview shows the full command of
+each of these keys.
+
+```json
+{ "key": 4, "plugin": "coding-agent",
+  "settings": { "agent": "claude", "folder": "~/repos/app", "prompt": "Review my uncommitted changes" } }
+```
+
+`start` is `""`, `"continue"` or `"pick"`. `worktree` is `true` or `false`. The other settings are `model`, `args`,
+`terminal` (the program, such as `"ghostty"`) and, with `"agent": "custom"`, `command`.
 
 ### Command status
 

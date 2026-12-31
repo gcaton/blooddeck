@@ -1,0 +1,132 @@
+/// Keys that open an AI coding agent in a terminal and show how it is doing.
+namespace blooddeck.bundled
+
+/// Agents are installed rarely, and finding them starts the user's login shell.
+const LOOK_AGAIN: u64 = 300 * SECOND
+
+struct Opened {
+    session: str
+    at: u64
+}
+
+struct Agents {
+    /// The agents' programs and terminals that were found, once `known`.
+    found: Vec<str> = []
+    known: bool = false
+    look_at: u64 = 0
+    /// By session.
+    states: Vec<(str, blooddeck.agents.Status)> = []
+    opened: Vec<Opened> = []
+}
+
+fn Agents.status(a: Agents, session: str) -> Option<blooddeck.agents.Status> {
+    for s in a.states {
+        if s.0 == session { return .Some(s.1.clone()) }
+    }
+    .None
+}
+
+fn Agents.is_missing(a: Agents, id: str) -> bool {
+    let .Some(agent) = blooddeck.agents.find(id) else { return false }
+    a.known && !a.found.contains(agent.program)
+}
+
+/// Whether the key opened a session less than `seconds` ago.
+fn Agents.is_opening(a: Agents, session: str, now: u64, seconds: u64) -> bool {
+    for o in a.opened {
+        if o.session == session && now < o.at + seconds * SECOND { return true }
+    }
+    false
+}
+
+/// The choices for the form.
+fn Agents.choices(a: Agents) -> Vec<blooddeck.plugins.Message> {
+    let agents = [blooddeck.plugins.Device { id: g.id.clone(), title: if a.found.contains(g.program) { g.title.clone() } else { "${g.title} (not installed)" } } for g in blooddeck.agents.all()]
+    let terminals = [blooddeck.plugins.Device { id: t.0.clone(), title: t.1.clone() } for t in blooddeck.agents.TERMINALS if a.found.contains(t.0)]
+    let first = blooddeck.plugins.set_devices(move agents)
+    first.name = "agent"
+    let second = blooddeck.plugins.set_devices(move terminals)
+    second.name = "terminal"
+    [move first, move second]
+}
+
+/// Looks at what is installed now and then, and at the sessions of all visible keys. Returns choices for
+/// the form if they were looked up. A message from the app interrupts it.
+fn Plugin.check_agents(mut p: Plugin, fd: i32) -> Vec<blooddeck.plugins.Message> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let out: Vec<blooddeck.plugins.Message> = []
+    let now = std.sys.Clock.now()
+    p.agents.opened.retain { o => now < o.at + 60 * SECOND }
+    if now >= p.agents.look_at {
+        match query(["sh", "-c", blooddeck.agents.finder()], fd, 8, MAX_STATUS) {
+            .Interrupted => return out
+            // Keep what was known, and don't hold up the keys by trying every time.
+            .Failed { .. } => { p.agents.look_at = std.sys.Clock.now() + LOOK_AGAIN }
+            .Printed { text } => {
+                p.agents.found = [l.clone() for l in text.split("\n") if !l.is_empty()]
+                p.agents.known = true
+                p.agents.look_at = std.sys.Clock.now() + LOOK_AGAIN
+                out = p.agents.choices()
+            }
+        }
+    }
+    let words: Vec<str> = ["sh", "-c", blooddeck.agents.poller(), "blooddeck"]
+    let sessions: Vec<str> = []
+    for k in p.keys {
+        let session = blooddeck.agents.session(k.settings)
+        if sessions.contains(session) { continue }
+        words.push(session.clone())
+        words.push(blooddeck.agents.folder(k.settings))
+        sessions.push(move session)
+    }
+    if query(move words, fd, 4, 65536) is .Printed { text } {
+        let lines = text.split("\n")
+        p.agents.states = []
+        for i in 0..sessions.len() {
+            if i < lines.len() && blooddeck.agents.status(lines[i]) is .Some(s) { p.agents.states.push((sessions[i].clone(), move s)) }
+        }
+    }
+    out
+}
+
+/// Opens the agent. Returns what went wrong, or nothing.
+fn Plugin.open_agent(mut p: Plugin, settings: std.json.Value) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let session = blooddeck.agents.session(settings)
+    // A key pressed twice by accident opens one terminal.
+    if p.agents.is_opening(session, std.sys.Clock.now(), 2) { return "" }
+    if p.agents.is_missing(blooddeck.agents.chosen(settings)) {
+        p.agents.look_at = 0
+        return "Not installed"
+    }
+    let .Some(script) = blooddeck.agents.script(settings) else { return "Set command" }
+    if ask("sh", ["-c", blooddeck.agents.opener(), "blooddeck", move script, text(settings, "terminal")], 5).is_none() { return "No terminal" }
+    p.agents.opened.push(Opened { session: move session, at: std.sys.Clock.now() })
+    ""
+}
+
+fn Plugin.agent_face(p: Plugin, settings: std.json.Value, own: str, now: u64) -> Face {
+    let id = blooddeck.agents.chosen(settings)
+    let session = blooddeck.agents.session(settings)
+    let agent = if blooddeck.agents.find(id) is .Some(a) { a.title.clone() } else { "Agent" }
+    let status = p.agents.status(session) ?? blooddeck.agents.Status {}
+    let project = blooddeck.agents.project(settings)
+    let title = if !own.is_empty() { own.clone() } else if project.is_empty() { agent.clone() } else { short_text(project, 16) }
+    let problem = if p.agents.is_missing(id) { "$agent is not installed." }
+        else if !status.there { "The folder ${blooddeck.agents.folder(settings)} is missing." }
+        else { "" }
+    let words = status.words()
+    let second = if !words.is_empty() { words.clone() }
+        else if p.agents.is_opening(session, now, 8) { "Opening…" }
+        else if p.agents.is_missing(id) { "Not installed" }
+        else if !status.there { "No folder" }
+        else { short_text(status.branch, 16) }
+    let shape = match status.state {
+        "" => "coding-agent"
+        "running" => "coding-agent-on"
+        _ => "coding-agent-${status.state}"
+    }
+    let r = blooddeck.meters.switch("Agent", if second.is_empty() { "Ready" } else { second.clone() }, status.busy())
+    r.icon = shape.clone()
+    let place = if status.branch.is_empty() { "" } else { " · branch ${status.branch}" }
+    r.detail = if !problem.is_empty() { problem.clone() } else { "$agent · ${if words.is_empty() { "not open" } else { words.clone() }}$place" }
+    Face { label: if second.is_empty() { title } else { "$title\n$second" }, icon: "${blooddeck.glyphs.PREFIX}$shape", problem, reading: .Some(move r) }
+}

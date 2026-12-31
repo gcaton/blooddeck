@@ -850,6 +850,10 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             }
             draw_tip(mut v, "desktop", tip)
         }
+        if e.plugin == "coding-agent" && !e.options.is_empty() {
+            draw_tip(mut v, "agent", "Each press opens a new terminal. Press Enter after typing. Claude Code also shows when it is working or needs you.")
+            if e.picked("worktree") == "true" && e.picked("start") == "\"\"" { draw_tip(mut v, "worktree", "Each press adds a git worktree and branch beside the project. Remove them yourself when you are done.") }
+        }
         if e.plugin == "command-status" {
             draw_tip(mut v, "trust", "Only use a trusted read-only command. It runs repeatedly while this key is visible.")
             if e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "result", r.detail) }
@@ -911,7 +915,7 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
 
 /// Whether an option comes before the looks: it is declared before them, or it is a macro's steps.
 fn leads(e: blooddeck.editor.Editor, option: u64) -> bool {
-    if e.plugin == "bing-wallpaper" || e.plugin == "weather" || e.options[option].setting.words { return true }
+    if e.plugin == "bing-wallpaper" || e.plugin == "weather" || e.plugin == "coding-agent" || e.options[option].setting.words { return true }
     for i in option + 1..e.options.len() {
         if e.options[i].setting.drawn { return true }
     }
@@ -1279,7 +1283,7 @@ fn draw_option(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width
         let list = "list$option"
         draw_select(s, mut v, list, o.setting.picks[o.pick].title, width)
         if s.open_list == list { draw_list(mut v, "picks", titles, now, |i| .Choice { option, index: offered[i] }) }
-        if !e.wants_hue() && (o.setting.source == e.plugin || (e.plugin == "monitor" && o.setting.source == "monitors")) && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
+        if !e.wants_hue() && o.setting.name != "terminal" && (o.setting.source == e.plugin || (e.plugin == "monitor" && o.setting.source == "monitors")) && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
             draw_tip(mut v, "detail", r.detail)
             if e.plugin == "keylight" && !r.lights.is_empty() && !e.is_changed() {
                 button(mut v, "capture", "Save current levels as a preset", .Outlined, .Fill, TALL, .CaptureLights)
