@@ -15,6 +15,7 @@ const BETWEEN: f32 = 24.0
 const PAD: f32 = 24.0
 /// The height of buttons and fields, and so of the header.
 const TALL: f32 = 44.0
+const OPEN_METEO: str = "https://open-meteo.com/"
 /// Shares of a key: a gap between keys, the deck's rim, and how round a key is.
 const GAP: f32 = 0.1206
 const RIM: f32 = 0.187
@@ -409,8 +410,12 @@ fn draw_top(s: blooddeck.state.State, mut v: ui.View<Msg>) {
         draw_own(s, mut v, "@logo", 32.0, 32.0)
         write(mut v, "profile", s.profile_name(), blooddeck.fonts.BOLD, 26.0, ink())
         let notice = s.notice()
-        let status = v.style(ui.Style { color: .Some(if notice.is_empty() { quiet() } else { ink() }), font: ui.Font { size_pt: 15.0, face: blooddeck.fonts.REGULAR } })
-        v.text_box("status", if notice.is_empty() { "Changes go to the deck as you make them" } else { notice }, .Fill, .Hug, status)
+        if notice.is_empty() && s.shows_weather() {
+            button(mut v, "weather", "Open-Meteo", .Bare, .Fill, TALL, .Open { what: OPEN_METEO })
+        } else {
+            let status = v.style(ui.Style { color: .Some(if notice.is_empty() { quiet() } else { ink() }), font: ui.Font { size_pt: 15.0, face: blooddeck.fonts.REGULAR } })
+            v.text_box("status", if notice.is_empty() { "Changes go to the deck as you make them" } else { notice }, .Fill, .Hug, status)
+        }
         let faint = v.style(ui.Style { opacity: if s.history.is_empty() { 0.45 } else { 1.0 } })
         v.col("undo-cell", ui.Box { w: .Hug, style: faint }) { mut v => button(mut v, "undo", "Undo", .Bare, .Hug, TALL, .Undo) }
         button(mut v, "settings", "Settings", .Bare, .Hug, TALL, .OpenSettings)
@@ -814,6 +819,10 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         if e.plugin == "weather" && !e.options.is_empty() {
             draw_location(e, mut v)
             if e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "forecast", r.detail) }
+            v.row("credits", ui.Box { gap: 8.0 }) { mut v =>
+                button(mut v, "source", "Data by Open-Meteo", .Bare, .Fill, 32.0, .Open { what: OPEN_METEO })
+                button(mut v, "licence", "CC BY 4.0", .Bare, .Hug, 32.0, .Open { what: "https://creativecommons.org/licenses/by/4.0/" })
+            }
         }
         if e.plugin == "bing-wallpaper" && !e.options.is_empty() {
             let timing = match e.picked("schedule") {
@@ -856,7 +865,6 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         }
         if e.plugin == "weather" && !e.options.is_empty() {
             draw_tip(mut v, "location", "Search sends your query to Open-Meteo. Forecasts use coordinates rounded to two decimals. Free for non-commercial use.")
-            button(mut v, "source", "Weather data by Open-Meteo", .Bare, .Fill, TALL, .Open { what: "https://open-meteo.com/" })
         }
         if looks is .Some(option) { draw_looks(s, mut v, option, width) }
         if (e.plugin == "network" || e.plugin == "speed-test") && looks.is_some() {
@@ -926,6 +934,7 @@ fn draw_location(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
             if !e.search.matches.is_empty() {
                 draw_list(mut v, "results", [p.title.clone() for p in e.search.matches], .None, |i| .ChoosePlace { index: i })
             }
+            button(mut v, "geonames", "Places by GeoNames", .Bare, .Fill, 32.0, .Open { what: "https://www.geonames.org/" })
         }
         button(mut v, "coordinates", if e.search.coordinates { "Search by name" } else { "Enter coordinates" }, .Bare, .Fill, 32.0, .ToggleCoordinates)
     }
@@ -1772,8 +1781,9 @@ fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             }
             v.row("links", ui.Box { gap: 10.0 }) { mut v =>
                 button(mut v, "source", "Source code", .Outlined, .Fill, TALL, .Open { what: blooddeck.about.SOURCE })
-                button(mut v, "problems", "Report a problem", .Outlined, .Fill, TALL, .Open { what: blooddeck.about.PROBLEMS })
+                button(mut v, "problems", "Report a bug", .Outlined, .Fill, TALL, .Open { what: blooddeck.about.PROBLEMS })
             }
+            button(mut v, "credits", "Credits and licences", .Outlined, .Fill, TALL, .Open { what: blooddeck.about.CREDITS })
             draw_tip(mut v, "licence", "Free software under the GNU GPL, version 3 or later, with no warranty. Not affiliated with Elgato. The font is Sofia Sans, under the SIL Open Font License.")
         }
     }

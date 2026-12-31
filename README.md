@@ -196,10 +196,11 @@ work during a drag, including when dragging from the library.
 ### Settings and the tray
 
 Open **Settings** from the window or tray to check the connected model and firmware, adjust brightness,
-choose a startup profile, open the config folder or check the app version. By default, closing the window
-hides it in the tray. Open blooddeck again or choose **Show window** in the tray to return to
-the same window. Choose **Quit** under **When I close the window** to exit instead. Without
-a tray icon, closing always quits.
+choose a startup profile, open the config folder or check the app version. **Credits and licences**
+opens the [third-party notices](THIRD-PARTY-NOTICES.md).
+By default, closing the window hides it in the tray. Open blooddeck again or choose **Show window**
+in the tray to return to the same window. Choose **Quit** under **When I close the window** to exit
+instead. Without a tray icon, closing always quits.
 
 **Profile on startup** offers **First profile**, **Last used** and each named profile. Last used
 remembers switches from the deck and the window in a private `last-profile` file beside `config.json`.
@@ -599,9 +600,10 @@ so you can put several on a profile. Hidden keys make no forecast requests.
 { "key": 2, "plugin": "weather", "settings": { "place": "Brisbane, Queensland, Australia", "location": "-27.47,153.03", "shows": "tomorrow", "metric": "chance" } }
 ```
 
-[Weather data by Open-Meteo](https://open-meteo.com/) is available under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [free service](https://open-meteo.com/en/terms)
-is for non-commercial use.
+[Weather data by Open-Meteo](https://open-meteo.com/) and [location data by GeoNames](https://www.geonames.org/)
+via Open-Meteo are available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+blooddeck rounds readings, converts units and translates weather codes into words and icons.
+The [free service](https://open-meteo.com/en/terms) is for non-commercial use.
 
 ### Monitor
 
@@ -1000,6 +1002,7 @@ Blood unit tests sit beside what they test, as `NAME_tests.blood`.
 | [`tests/e2e/`](tests/e2e/) | End-to-end tests |
 | [`.github/workflows/`](.github/workflows/) | Build the Flatpaks and [publish a GitHub release](packaging/README.md#a-new-version) |
 | [`packaging/`](packaging/) | Prerequisite installer, Flatpak, desktop entry, app icon, font licence and udev rules |
+| [`LICENSES/`](LICENSES/) | Licence texts for the code and libraries listed in [Credits and licences](THIRD-PARTY-NOTICES.md) |
 | `build/` | Local programs built by `just`, ignored by Git |
 
 To add a model that uses an existing protocol, add a row to `all` in [`devices.blood`](src/deck/devices.blood)
@@ -1008,12 +1011,20 @@ with its USB product ID, columns, rows, picture size and rotation. A new protoco
 
 ## Licence
 
-GPL-3.0-or-later, see [`LICENSE.md`](LICENSE.md). Informed by [OpenDeck](https://github.com/nekename/OpenDeck)
-(GPL-3.0-or-later). `protocol.blood` and `devices.blood` are derived from
-[elgato-streamdeck](https://github.com/OpenActionAPI/rust-elgato-streamdeck) (MPL-2.0).
+blooddeck is distributed under [GPL-3.0-or-later](LICENSE.md). [OpenDeck](https://github.com/nekename/OpenDeck)
+was a reference for how it behaves. [`protocol.blood`](src/deck/protocol.blood) and
+[`devices.blood`](src/deck/devices.blood) are derived from
+[elgato-streamdeck](https://github.com/OpenActionAPI/rust-elgato-streamdeck) and remain available
+under [MPL-2.0](LICENSES/MPL-2.0.txt).
 
 [`packaging/fonts/make.py`](packaging/fonts/make.py) generates `src/looks/typeface.blood` and
-`outlines.blood` from [Sofia Sans](https://github.com/lettersoup/Sofia-Sans), distributed under
-the [SIL Open Font License](packaging/fonts/OFL.txt).
+`outlines.blood` from [Sofia Sans and Sofia Sans Semi Condensed](https://github.com/lettersoup/Sofia-Sans),
+distributed under the [SIL Open Font License](packaging/fonts/OFL.txt).
+
+See [Credits and licences](THIRD-PARTY-NOTICES.md) for Blood, wgpu-native and their dependencies.
+To read the installed notices offline, open the `files/share/licenses/io.github.gcaton.blooddeck`
+folder under the path printed by `flatpak info --show-location io.github.gcaton.blooddeck`.
+
+OpenAI Codex helped write and test parts of the app, documentation, packaging and GitHub Actions workflow.
 
 Not affiliated with Elgato.

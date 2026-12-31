@@ -147,6 +147,21 @@ test "what a bundled plugin drew stays through a change of the config" {
     assert s.labels[2] == "" && s.labels[3] == "" && s.reading(2).is_none()
 }
 
+test "the provider credit follows live readings from the bundled weather plugin only" {
+    let s = State.new(blooddeck.config.parse("""
+        {"profiles":[{"name":"A","keys":[{"key":2,"plugin":"weather"}]}],"plugins":[{"name":"weather"}]}
+        """)?)
+    let reading = blooddeck.meters.Reading { name: "Temperature", value: "20°C", percent: 0 }
+    assert !s.shows_weather()
+    s.put_reading("weather", 2, reading)
+    assert s.shows_weather()
+    s.reset_plugin_keys("weather")
+    assert !s.shows_weather()
+    s.config.plugins[0].run = ["custom-weather"]
+    s.put_reading("weather", 2, reading)
+    assert !s.shows_weather()
+}
+
 test "state colours follow readings from the owner and fall back after a disconnect" {
     let text = """
     {"profiles":[{"name":"a","keys":[{"key":2,"plugin":"mute","icon":"blooddeck:mute",

@@ -7,6 +7,10 @@ from harness import Session, Window, until
 with Session() as s:
     tools = s.folder / "tools"
     tools.mkdir()
+    opened = tools / "opened"
+    opened.touch()
+    (tools / "xdg-open").write_text('#!/bin/sh\necho "$1" >> "$TOOLS/opened"\n')
+    (tools / "xdg-open").chmod(0o755)
     log = tools / "calls"
     log.touch()
     curl = tools / "curl"
@@ -39,6 +43,7 @@ esac
     assert until(lambda: len(deck.drawn) == 15)
     time.sleep(.7)
     s.check("invalid or missing coordinates make no request", not log.read_text())
+    s.check("no credit above the deck without readings", not w.place("deck/top/weather"))
     deck.tap(2)
     assert until(lambda: log.read_text())
     time.sleep(.5)
@@ -48,8 +53,16 @@ esac
             "--proto =https" in args and "-27.4698" not in args, args)
     s.check("current and forecast differ", deck.images[0] != deck.images[1])
     w.click_key(0)
-    s.check("display credits the provider and shows a live reading",
-            w.place("side/form/source") is not None and w.place("side/form/forecast") is not None)
+    s.check("the editor shows a live reading", until(lambda: w.place("side/form/forecast")))
+    for link, url in [
+        ("deck/top/weather", "https://open-meteo.com/"),
+        ("side/form/credits/source", "https://open-meteo.com/"),
+        ("side/form/credits/licence", "https://creativecommons.org/licenses/by/4.0/"),
+        ("side/form/place/geonames", "https://www.geonames.org/"),
+    ]:
+        opened.write_text("")
+        w.click_on(link)
+        s.check(f"{link} opens the right attribution", until(lambda: opened.read_text().strip() == url))
     w.press("Escape")
     deck.tap(2)
     deck.tap(2)

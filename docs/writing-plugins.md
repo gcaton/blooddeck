@@ -233,7 +233,8 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   `location` and `place` only on selection. Forecasts are cached by coordinates. The
   `metric` values `temperature`, `feels`, `condition`, `humidity`, `wind`, `gusts`, `chance`,
   `precipitation` and `uv` all come from the same response for `shows` set to `""` (now),
-  `today` or `tomorrow`. See `src/plugins/places.blood` and `src/plugins/weather.blood`.
+  `today` or `tomorrow`. The editor credits [GeoNames](https://www.geonames.org/) for locations and
+  [Open-Meteo](https://open-meteo.com/) for forecasts. See `src/plugins/places.blood` and `src/plugins/weather.blood`.
 - `set_reading` supplies preview data to the editor. For example,
   `{"event":"set_reading","key":2,"context":19,"reading":{"name":"Desk","value":"40%","percent":40}}`.
   Optional `detail` holds status text. Network uses it to explain the current scale,
@@ -328,4 +329,6 @@ that don't fit. An external replacement for a required plugin blocks that templa
    catalog has an icon. In `tests/e2e/`, `test_gauges.py` runs plugins in the real app with a pretend deck.
 5. Add it to the table in `README.md`. If it needs another host tool, add the check and package
    names to the plugin section of `packaging/prereqs.py` so `just prereqs --plugins` can install it.
+   Credit any data providers where their data appears. Include required notices for data, code
+   and artwork in [Credits and licences](../THIRD-PARTY-NOTICES.md) and [`LICENSES/`](../LICENSES/).
    Run `just test` and `just e2e`.

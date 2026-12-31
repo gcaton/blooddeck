@@ -9,6 +9,57 @@ Use `just e2e-flatpak` to test the installed launcher and tray on a [private des
 The Flatpak keeps its config in `~/.var/app/io.github.gcaton.blooddeck/config/blooddeck`.
 Keys and your own plugins start programs outside the sandbox.
 
+## Build from source
+
+Download **Source code** from the same [release](https://github.com/gcaton/blooddeck/releases)
+as the Flatpak and unpack it. On an x86_64 or aarch64 Linux host with `just` and Python 3,
+run the following from the unpacked directory. This builds a bundle for the host architecture
+without installing the app.
+
+```sh
+just prereqs
+id=io.github.gcaton.blooddeck
+out=$(mktemp -d)
+flatpak-builder --user --state-dir="$out/state" --repo="$out/repo" --default-branch=stable \
+    "$out/build" "packaging/$id.yml"
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+    "$out/repo" "blooddeck-$(flatpak --default-arch).flatpak" "$id" stable
+```
+
+The [manifest](io.github.gcaton.blooddeck.yml) uses the following upstream sources.
+
+- [Blood 0.0.26](https://github.com/anomalyco/blood/tree/v0.0.26) provides the compiler and
+  standard library. [`package.lock`](../package.lock) pins the
+  [package sources](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg).
+- [wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/tree/v29.0.1.1) supplies
+  the prebuilt shared library and headers in [`wgpu-native.json`](wgpu-native.json).
+  To build the library separately, check out that tag, run
+  `git submodule update --init ffi/webgpu-headers` and then
+  `WGPU_NATIVE_VERSION=v29.0.1.1 cargo build --locked --release` with Rust 1.93.1 and
+  libclang installed. The tag pins the
+  [WebGPU headers](https://github.com/webgpu-native/webgpu-headers/tree/673658bc2bd70ec39fc55ebe6bb0173cf6d0a603)
+  and [Rust dependencies](https://github.com/gfx-rs/wgpu-native/blob/v29.0.1.1/Cargo.lock).
+
+The [native build](../README.md#native-build) uses the same source tree.
+
+## Updating notices
+
+The Flatpak installs [Credits and licences](../THIRD-PARTY-NOTICES.md), the GPL, the font
+licence and [`LICENSES/`](../LICENSES/) under `/app/share/licenses/io.github.gcaton.blooddeck/`.
+Update the source links and notices with each dependency change.
+
+- Compare [Blood's notices](../LICENSES/blood/) with `LICENSE`, `THIRD-PARTY-NOTICES.md` and
+  `UNICODE-LICENSE.txt` in both archives pinned in [`blood.json`](blood.json).
+- For wgpu-native, check the licence at the pinned tag, the headers submodule and the
+  Rust version recorded in each binary by `readelf -p .comment`. The Rust distribution
+  contains `LICENSE-MIT` and `COPYRIGHT-library.html`.
+- From that tag, run `cargo tree --locked --edges normal --prefix none --target x86_64-unknown-linux-gnu`
+  and repeat for `aarch64-unknown-linux-gnu`. Compare the union with
+  [the dependency notices](../LICENSES/wgpu-native/DEPENDENCIES.txt). Keep copyright and
+  licence texts from the published crates. Check source file headers for extra terms, such
+  as the redistribution notice in `libm`. When a crate omits licence files, check the
+  repository revision in its `.cargo_vcs_info.json`.
+
 ## Prerequisites
 
 Use `just prereqs --help` for options. Add `--check` to check without installing. It exits with
@@ -79,9 +130,8 @@ decide whether to accept it. Research or debugging alone is exempt when no gener
 - The app and its runtime dependencies must build from source. The local build downloads a precompiled
   wgpu-native library and a build-only Blood compiler. Test on both x86_64 and aarch64 with the latest
   Flathub runtime. The local build uses 25.08 and the compiler wrapper expects LLVM 20.
-- Inspect the exported `share/licenses/io.github.gcaton.blooddeck` for each module. The local export
-  has the app and font licences. Check the missing Blood and wgpu-native notices and the licences of
-  bundled dependencies and [derived code](../README.md#licence).
+- Check the [notices](#updating-notices) against the libraries in the Flathub build, including
+  any dependency changes introduced by building wgpu-native from source.
 - Minimise static permissions and use a portal wherever it covers the use case. The linter flags
   `org.freedesktop.Flatpak` because it allows arbitrary host commands. Review command keys, external
   plugins, host tools and the monitor setup that calls `pkexec` to write a host udev rule.
@@ -132,13 +182,16 @@ when the interface changes. `just e2e about` checks the versions, captions and l
 
 To try the [Flatpak workflow](../.github/workflows/flatpak.yml) before a release, choose
 **Actions → Flatpak → Run workflow** on GitHub. Each runner builds the checked-out manifest,
-installs its bundle and checks for the window program and wgpu-native. Download the two
+installs its bundle, checks for the window program and wgpu-native, and compares the installed
+licence files with the checkout. Download the two
 `.flatpak` files from the run's **Artifacts**. Manual runs never publish a release.
 
 To publish, push a new tag matching `v` and the version in `package.blood`, for example
 `v0.1.0`. Once both builds pass, the workflow creates a GitHub release with generated notes,
-`blooddeck-x86_64.flatpak`, `blooddeck-aarch64.flatpak` and `SHA256SUMS`. If the release already
-exists, it attaches the files without replacing existing assets. The release job uses GitHub's
+`blooddeck-x86_64.flatpak`, `blooddeck-aarch64.flatpak` and `SHA256SUMS`. The notes link to the
+installation instructions, source archive, build instructions and credits for that tag.
+If the release already exists, the workflow adds the links to its notes if missing and attaches
+the files without replacing existing assets. The release job uses GitHub's
 built-in token. Downloads require repository access while the repository is private.
 
 See the [installation instructions](../README.md#flatpak). To check a single download, put

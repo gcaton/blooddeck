@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: MPL-2.0
+// Model data from elgato-streamdeck by TheJebForge, nekename and contributors.
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See LICENSES/MPL-2.0.txt or https://mozilla.org/MPL/2.0/.
+
 /// Every deck the app knows. To add one that speaks a known protocol, add a row to `all`.
-/// The facts come from the MPL-2.0 `elgato-streamdeck` Rust crate.
 namespace blooddeck.devices
 
 /// The most keys any of them has. Configs may use keys up to this, whatever deck is connected.

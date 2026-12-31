@@ -3,4 +3,5 @@ namespace blooddeck.about
 
 pub const VERSION: str = "0.1.0"
 pub const SOURCE: str = "https://github.com/gcaton/blooddeck"
+pub const CREDITS: str = "https://github.com/gcaton/blooddeck/blob/main/THIRD-PARTY-NOTICES.md"
 pub const PROBLEMS: str = "https://github.com/gcaton/blooddeck/issues"

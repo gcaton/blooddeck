@@ -52,6 +52,11 @@ jobs:
           files="$(flatpak info --user --show-location "$APP_ID")/files"
           test -x "$files/bin/blooddeck-window"
           test -f "$files/lib/libwgpu_native.so"
+          licences="$files/share/licenses/$APP_ID"
+          cmp LICENSE.md "$licences/LICENSE.md"
+          cmp THIRD-PARTY-NOTICES.md "$licences/THIRD-PARTY-NOTICES.md"
+          cmp packaging/fonts/OFL.txt "$licences/OFL.txt"
+          diff -r LICENSES "$licences/LICENSES"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -79,10 +84,20 @@ jobs:
         run: |
           bundles=(blooddeck-x86_64.flatpak blooddeck-aarch64.flatpak)
           sha256sum "${bundles[@]}" > SHA256SUMS
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+          repo="$GITHUB_SERVER_URL/$GH_REPO"
+          tag="$repo/blob/$GITHUB_REF_NAME"
+          links="[Install the Flatpak]($tag/README.md#flatpak)"
+          links+=" · [Source code]($repo/archive/refs/tags/$GITHUB_REF_NAME.tar.gz)"
+          links+=" · [Build instructions]($tag/packaging/README.md#build-from-source)"
+          links+=" · [Credits and licences]($tag/THIRD-PARTY-NOTICES.md)"
+          if gh release view "$GITHUB_REF_NAME" --json body --jq .body > notes.md; then
+            if ! grep -Fq "$links" notes.md; then
+              printf '\n%s\n' "$links" >> notes.md
+              gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+            fi
             gh release upload "$GITHUB_REF_NAME" "${bundles[@]}" SHA256SUMS
           else
             gh release create "$GITHUB_REF_NAME" "${bundles[@]}" SHA256SUMS \
               --verify-tag --title "blooddeck $GITHUB_REF_NAME" --generate-notes \
-              --notes "[Install the Flatpak]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/README.md#flatpak)"
+              --notes "$links"
           fi

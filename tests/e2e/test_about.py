@@ -78,7 +78,12 @@ with Session() as s:
     w.click_on("side/form/folder")
     s.check("the config folder opens", until(lambda: text() == [str(s.config.parent)]), text())
     w.click_on("side/form/about/links/source")
-    s.check("the source code opens", until(lambda: len(text()) == 2 and text()[1].startswith("https://")), text())
+    source = "https://github.com/gcaton/blooddeck"
+    s.check("the source code opens", until(lambda: text()[1:] == [source]), text())
+    w.click_on("side/form/about/credits")
+    credits = "THIRD-PARTY-NOTICES.md"
+    s.check("credits open the notices in this repository", (top / credits).is_file() and
+            until(lambda: text()[2:] == [f"{source}/blob/main/{credits}"]), text())
     w.shot("later.png")
 
     w.close()
@@ -89,5 +94,5 @@ with Session() as s:
     w = Window(s, app)
     w.shot("tray.png")
     w.click_on("side/form/about/links/source")
-    s.check("which are showing", until(lambda: len(text()) == 3), text())
+    s.check("which are showing", until(lambda: text()[3:] == [source]), text())
     s.check("still running", app.alive())

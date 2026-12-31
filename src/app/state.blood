@@ -616,6 +616,21 @@ pub fn State.plugin_keys(s: State, name: str) -> Vec<u64> {
     [k.key for k in s.config.profiles[s.profile].keys if s.visible_plugin(k, name)]
 }
 
+/// Only the bundled weather plugin gets its readings from Open-Meteo.
+pub fn State.shows_weather(s: State) -> bool {
+    if s.readings.is_empty() { return false }
+    for p in s.config.plugins {
+        if p.name == "weather" && !p.run.is_empty() { return false }
+    }
+    for k in s.config.profiles[s.profile].keys {
+        if !s.visible_plugin(k, "weather") { continue }
+        for m in s.readings {
+            if m.key == k.key { return true }
+        }
+    }
+    false
+}
+
 /// Those keys with their settings, as told to the plugin.
 pub fn State.plugin_view(s: State, name: str) -> Vec<blooddeck.plugins.PluginKey> {
     let out: Vec<blooddeck.plugins.PluginKey> = []

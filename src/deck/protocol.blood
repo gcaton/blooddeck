@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: MPL-2.0
+// Adapted from elgato-streamdeck by TheJebForge, nekename and contributors.
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. See LICENSES/MPL-2.0.txt or https://mozilla.org/MPL/2.0/.
+
 /// Stream Deck wire formats. Pure code: no device access.
-/// Derived from the MPL-2.0 `elgato-streamdeck` Rust crate.
 namespace blooddeck.protocol
 
 /// Longer than any deck's input report.
