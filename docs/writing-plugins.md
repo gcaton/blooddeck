@@ -241,6 +241,11 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
 
 Bundled plugins are part of the app's program, show in the library, and have options in the form.
 
+Profile templates in `src/app/templates.blood` use ordinary library entries. A template key names
+a bundled plugin by its matching library ID and can supply a settings preset. Put the most useful
+controls first. The preview and the saved profile reserve the last key for Back and omit controls
+that don't fit. An external replacement for a required plugin blocks that template.
+
 1. **`src/plugins/catalog.blood`**: add an `Entry` to `all` with its name, what it does, `options`, and `presses: true` if it
    does something when pressed. Otherwise the user can say what a press does. Add an `Item` to `listed` for the library, with its title,
    group, usual label and settings to start with, and `extra: true` if it has to be installed first. The form draws the options by itself:

@@ -1,0 +1,59 @@
+namespace blooddeck.config
+
+test "templates fit every deck, only enable the keys shown and always lead back" {
+    let original = parse(EXAMPLE)?
+    for model in blooddeck.devices.all() {
+        let slots = model.keys()
+        let cards = templates(slots)
+        assert cards.len() == 4
+        for card in cards {
+            let c = original.clone()
+            c.add_template(card, card.title, "more", slots)?
+            let saved = parse(format(c)?)?
+            assert saved.profiles.slice(0, 2) == original.profiles && saved.start_index() == 0
+            let added = saved.profiles[2]
+            assert added.name == card.title && added.keys.len() == card.keys.len() + 1
+            assert card.keys.len() >= 2 && added.keys.len() <= slots
+            let used: Set<str> = Set.new()
+            for i in 0..card.keys.len() {
+                let k = added.keys[i]
+                assert k.key == i && k.plugin == card.keys[i].plugin
+                assert k.run.is_empty() && k.hotkey.is_empty() && k.sequence.is_none()
+                if !card.keys[i].preset.is_empty() { assert k.settings == .Some(std.json.Value.parse(card.keys[i].preset)?) }
+                let _ = used.insert(k.plugin.clone())
+            }
+            assert used.len() == saved.plugins.len()
+            for p in saved.plugins { assert p.run.is_empty() && used.contains(p.name) }
+            let back = added.keys[card.keys.len()]
+            assert back.key == slots - 1 && action(saved, back)? == .Profile { index: 1 }
+        }
+    }
+}
+
+test "templates choose a free name and reuse installed plugins without removing any" {
+    let c = with_plugins("{\"name\":\"microphone\"},{\"name\":\"cpu\"}")?
+    c.startup_profile = "main"
+    let meeting = templates(3)[0]
+    for title in ["Meeting", "Meeting 2", "Meeting 3"] {
+        let name = c.template_name(meeting.title)
+        assert name == title
+        c.add_template(meeting, name, "main", 3)?
+        assert c.plugins.len() == 2 && c.startup_profile == "main"
+    }
+    let saved = parse(format(c)?)?
+    let keys = saved.profiles[1].keys
+    assert saved.can_use(keys[0]) && saved.can_use(keys[1])
+    assert keys[0].settings != keys[1].settings
+}
+
+test "templates refuse external replacements only if the layout needs them" {
+    let c = with_plugins("{\"name\":\"mute\",\"run\":[\"custom\"]}")?
+    let prior = c.clone()
+    let meeting = templates(6)[0]
+    assert meeting.problem(c).contains("mute")
+    assert (try c.add_template(meeting, "Meeting", "main", 6)).is_err()
+    assert (try c.add_template(meeting, "Meeting", "main", 3)).is_err()
+    assert c == prior
+    c.add_template(templates(3)[0], "Meeting", "main", 3)?
+    assert c.plugins[0] == prior.plugins[0] && c.plugins.len() == 2
+}

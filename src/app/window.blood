@@ -528,6 +528,13 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         cmds.focus(ui.key("all").child("root").child("side").child(form_key(s)).child("name"))
                     }
                     .NewProfile => add_profile(mut s, mut config_text, at)
+                    .OpenTemplates => {
+                        if s.panel != .Library || s.chosen.is_some() { return }
+                        s.library_error = ""
+                        s.open_list = ""
+                        s.panel = .Templates
+                    }
+                    .AddTemplate { index } => add_template(mut s, index, mut config_text, at)
                     .ProfileName { change } => { let _ = s.profile_form.name.apply_change(change) }
                     .ChangeProfile { change } => change_profile(mut s, change, mut config_text, at)
                     .Edit { field, change } => {
@@ -621,7 +628,10 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         s.editor.choose(option, index)
                         let _ = save_form(mut s, mut config_text, "", at)
                     }
-                    .Toggle { list } => { s.open_list = if s.open_list == list { "" } else { list } }
+                    .Toggle { list } => {
+                        if s.panel == .Templates { s.library_error = "" }
+                        s.open_list = if s.open_list == list { "" } else { list }
+                    }
                     .Search { change } => { let _ = s.search.apply_change(change) }
                     .MorePlugins => { s.adding = !s.adding }
                     .Install { name } => change_plugin(mut s, name, .Install, mut config_text, at)

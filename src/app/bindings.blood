@@ -14,6 +14,8 @@ pub struct Change {
     bindings: Vec<Binding>
     /// Import replaces the whole deck, including the profile being shown.
     restore_profile: Option<str> = .None
+    /// Where to return if Undo removes the profile just added from a template.
+    added_from: Option<str> = .None
 }
 
 /// Keep identities for edits in place. A removed key cannot receive a late save.

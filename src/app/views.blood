@@ -143,6 +143,8 @@ pub enum Msg {
     Turn { by: i64 }
     ShowProfile { index: u64 }
     NewProfile
+    OpenTemplates
+    AddTemplate { index: u64 }
     ProfileName { change: ui.FieldChange }
     ChangeProfile { change: blooddeck.profiles.Change }
     /// The desktop sent something to the tray icon.
@@ -343,6 +345,7 @@ pub fn draw(s: blooddeck.state.State, mut v: ui.View<Msg>) {
             v.col("side", ui.Box { w: .Fixed(at.side), h: .Fill, style: paper }) { mut v =>
                 match s.panel {
                     .Library => draw_library(s, mut v, at)
+                    .Templates => draw_templates(s, mut v, at.side - PAD * 2.0)
                     .EditKey => draw_form(s, mut v, at.side - PAD * 2.0)
                     .PickIcon => draw_browser(s, mut v)
                     .EditProfile => draw_profile_form(s, mut v, at.side - PAD * 2.0)
@@ -621,6 +624,7 @@ fn body() -> ui.Box { ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets { left: PAD, 
 fn form_key(s: blooddeck.state.State) -> str {
     match s.panel {
         .Library => if s.adding { "form-adding" } else { "form" }
+        .Templates => "form-templates"
         .EditKey => "form-${s.editor.profile}-${s.editor.key}-${s.editor.plugin}"
         .PickIcon => "form-icons"
         .EditProfile => "form-profile"
@@ -686,6 +690,9 @@ fn draw_library(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
     v.scroll(form_key(s), body()) { mut v =>
         // The list starts where it can be seen.
         if s.adding { draw_plugins(s, mut v, found) }
+        if !s.adding && s.chosen.is_none() && query.is_empty() {
+            button(mut v, "templates", "Profile templates", .Outlined, .Fill, TALL, .OpenTemplates)
+        }
         for g in 0..blooddeck.catalog.GROUPS.len() {
             let some = [i.clone() for i in found if i.group == g && i.installed]
             if some.is_empty() { continue }
@@ -702,6 +709,43 @@ fn draw_library(s: blooddeck.state.State, mut v: ui.View<Msg>, at: Layout) {
         }
         if !any { draw_tip(mut v, "nothing", "Nothing here matches that. Try a shorter word, or look in the plugins you can add.") }
         if !s.adding { draw_plugins(s, mut v, found) }
+    }
+}
+
+/// The numbered preview includes only the keys the current deck can show.
+fn draw_templates(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
+    v.col("head", head()) { mut v =>
+        draw_heading(mut v, "Profile templates", "Back")
+        draw_tip(mut v, "intro", "Preview a layout for ${s.model.keys()} keys. Add it as a new profile with its bundled plugins.")
+    }
+    let cards = blooddeck.config.templates(s.model.keys())
+    v.scroll(form_key(s), body()) { mut v =>
+        for i in 0..cards.len() {
+            let card = cards[i]
+            let list = "template-$i"
+            v.col("card-$i", group()) { mut v =>
+                draw_select(s, mut v, list, card.title, width)
+                if s.open_list == list {
+                    draw_tip(mut v, "setup", card.setup)
+                    for j in 0..card.keys.len() {
+                        let k = card.keys[j]
+                        v.row("key-$j", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                            draw_own(s, mut v, if k.plugin == "microphone" { "discord" } else { k.plugin.clone() }, 20.0, 20.0)
+                            draw_caption(mut v, "key", "${j + 1}. ${k.title}")
+                        }
+                    }
+                    v.row("return", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                        draw_own(s, mut v, "back", 20.0, 20.0)
+                        draw_caption(mut v, "key", "${s.model.keys()}. Back to ${blooddeck.state.short_note(s.profile_name())}")
+                    }
+                    let problem = card.problem(s.config)
+                    draw_error(if problem.is_empty() { s.library_error.clone() } else { problem.clone() }, mut v)
+                    if problem.is_empty() {
+                        button(mut v, "add", "Add ${s.config.template_name(card.title)}", .Solid, .Fill, TALL, .AddTemplate { index: i })
+                    }
+                }
+            }
+        }
     }
 }
 

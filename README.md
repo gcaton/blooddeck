@@ -135,7 +135,7 @@ the shell explicitly with `sh -c 'xdg-open "$HOME/Documents"'`.
 
 ### Profiles
 
-A profile is a full set of keys. **New profile** adds one. Click a profile card to switch to it,
+A profile is a full set of keys. **New profile** adds a blank one. Click a profile card to switch to it,
 then click it again to rename it, change its theme or delete it. To switch from the deck, put
 **Profile** on a key and pick the destination. Add a key there to take you back.
 Give each profile a unique, nonblank name. The same rule applies separately to plugin names
@@ -144,6 +144,26 @@ Keys follow a rename. Remove references to a profile before deleting it.
 If the deck reports several presses together, they all use the original profile. The first
 profile switch in key order takes effect after those presses, including a switch at the end
 of a multi-action.
+
+With no key selected, open **Library → Profile templates** to preview a layout for the current deck.
+
+| Template | Keys on a 15-key deck |
+| --- | --- |
+| **Meeting** | Separate microphone mute and unmute, volume controls, output switching, clock, 30-minute timer and stopwatch |
+| **Streaming** | Start and stop recording in OBS, stream status, microphone controls, stopwatch, clock, CPU, memory and network |
+| **System Monitor** | CPU, memory, download and upload, disk usage, processor temperature, GPU, fan and clock |
+| **Productivity** | 25-minute focus timer with 5-minute breaks, stopwatch, task counter, clock, date, Do not disturb and playback |
+
+Smaller layouts keep the first controls that fit. The last key is always **Back** to the profile
+you started from. **Add** opens the new profile and enables its bundled plugins. It keeps existing
+profiles and the startup setting. A name already in use gets a number, such as **Meeting 2**.
+Edit the keys as usual, or use **Undo** to take back the whole addition in one go.
+
+Audio controls use `wpctl`. Streaming uses your saved OBS connection, which you can set up on any
+OBS key. Opening the profile doesn't start recording or streaming. Sensor availability varies by
+computer. If an external plugin replaces a required bundled one, the preview explains the conflict.
+
+![Previewing the Meeting template and its Back key on a 15-key deck](docs/images/templates.png)
 
 Drag one key onto another to swap them. To move a key to a different profile, hold it over the
 profile card until it opens, then drop it where you want it. You can also drop it straight onto
@@ -818,7 +838,7 @@ Blood unit tests sit beside what they test, as `NAME_tests.blood`.
 
 | Folder | What is in it |
 |---|---|
-| [`src/app/`](src/app/) | `window` runs the main loop, `views` and `theme_form` draw the window, `surface` applies themes, `host` runs plugins and `deck` handles hardware. Also `state`, `config`, `saving`, `transfer`, `backup` and the CLI (`main`) |
+| [`src/app/`](src/app/) | `window` runs the main loop, `views` and `theme_form` draw the window, `surface` applies themes, `host` runs plugins and `deck` handles hardware. Also `state`, `config`, `templates`, `saving`, `transfer`, `import_review`, `backup` and the CLI (`main`) |
 | [`src/deck/`](src/deck/) | Deck models, wire formats, Linux hidraw access, drawing and encoding key pictures |
 | [`src/forms/`](src/forms/) | Key and profile editors, app picker and icon browser |
 | [`src/looks/`](src/looks/) | Icons, colours, palettes, animations, fonts and plugin drawings |

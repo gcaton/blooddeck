@@ -420,7 +420,10 @@ fn undo(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys
         s.forget_drawn()
         use_config(mut s, text, profile, at)
         s.transfer.note = "Restored the previous configuration."
-    } else { load_config(mut s, text, s.profile_name(), at, same_bindings) }
+    } else {
+        let show = if s.profile + 1 == s.config.profiles.len() { before.added_from.clone() ?? s.profile_name() } else { s.profile_name() }
+        load_config(mut s, text, show, at, same_bindings)
+    }
     refresh(mut s)
 }
 
@@ -458,6 +461,30 @@ fn add_profile(mut s: blooddeck.state.State, mut text: str, at: Places) needs { 
     }
     commit(mut s, mut text, next, "", at)
     turn_to(mut s, s.config.profiles.len() - 1, mut text, at)
+}
+
+/// Add the profile and all its plugins in one edit. Go straight to its keys,
+/// without restarting any checks on the profile we are leaving.
+fn add_template(mut s: blooddeck.state.State, index: u64, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
+    if s.panel != .Templates || s.open_list != "template-$index" { return }
+    let slots = s.model.keys()
+    let cards = blooddeck.config.templates(slots)
+    if index >= cards.len() { return }
+    let home = s.profile_name()
+    let name = s.config.template_name(cards[index].title)
+    if save_settings(mut s, text, at.config) is .Some(next) { text = next }
+    let next = change(s, text, at.config) { mut c => c.add_template(cards[index], name, home, slots)? } catch {
+        blooddeck.config.Invalid { reason } => {
+            s.library_error = reason
+            return
+        }
+    }
+    s.remember(text, "")
+    s.history[s.history.len() - 1].added_from = .Some(move home)
+    text = next
+    use_config(mut s, text, name, at)
+    s.chosen = .None
+    show_key(mut s)
 }
 
 /// Renames or deletes a profile. On a mistake the form says why.

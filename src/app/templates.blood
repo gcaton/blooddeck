@@ -1,0 +1,129 @@
+/// Starting points for ordinary, editable profiles. The preview and the
+/// saved profile use the same list, shortened to fit the current deck.
+namespace blooddeck.config
+
+pub struct TemplateKey {
+    plugin: str
+    title: str
+    /// Empty keeps the library item's usual settings.
+    preset: str = ""
+    on: str = ""
+    off: str = ""
+}
+
+pub struct Template {
+    title: str
+    setup: str
+    keys: Vec<TemplateKey>
+}
+
+pub fn templates(slots: u64) -> Vec<Template> {
+    if slots == 0 { return [] }
+    let mute = TemplateKey { plugin: "microphone", title: "Mute microphone", preset: "{\"press\":\"mute\"}", on: "#1f6136", off: "#7d1f30" }
+    let unmute = TemplateKey { plugin: "microphone", title: "Unmute microphone", preset: "{\"press\":\"unmute\"}", on: "#1f6136", off: "#7d1f30" }
+    let clock = TemplateKey { plugin: "clock", title: "Local time", preset: "{\"style\":\"digital\"}" }
+    let stopwatch = TemplateKey { plugin: "stopwatch", title: "Stopwatch", preset: "{\"style\":\"ring\"}" }
+    let cpu = TemplateKey { plugin: "cpu", title: "CPU usage", preset: "{\"style\":\"chart\"}" }
+    let memory = TemplateKey { plugin: "memory", title: "Memory use" }
+    let network = TemplateKey { plugin: "network", title: "Download and upload", preset: "{\"shows\":\"both\",\"style\":\"chart\"}" }
+    let cards: Vec<Template> = [
+        Template {
+            title: "Meeting", setup: "Audio keys use wpctl and the default devices. Mic controls affect every app."
+            keys: [
+                mute.clone(), unmute.clone()
+                TemplateKey { plugin: "volume-down", title: "Volume down" }
+                TemplateKey { plugin: "volume-up", title: "Volume up" }
+                TemplateKey { plugin: "mute", title: "Volume and speaker mute" }
+                TemplateKey { plugin: "audio-device", title: "Cycle outputs" }
+                clock.clone()
+                TemplateKey { plugin: "timer", title: "30-minute timer", preset: "{\"style\":\"ring\",\"minutes\":30,\"press\":\"pause\"}" }
+                stopwatch.clone()
+            ]
+        }
+        Template {
+            title: "Streaming", setup: if slots > 4 { "Set up OBS once on any OBS key. Mic controls use wpctl and affect every app." } else { "Set up OBS once on either recording key." }
+            keys: [
+                TemplateKey { plugin: "obs", title: "Start recording", preset: "{\"action\":\"start-recording\"}", on: "#7d1f30", off: "#253270" }
+                TemplateKey { plugin: "obs", title: "Stop recording", preset: "{\"action\":\"stop-recording\"}", on: "#7d1f30", off: "#253270" }
+                TemplateKey { plugin: "obs", title: "Stream status only", preset: "{\"action\":\"live\"}", on: "#7d1f30" }
+                mute.clone(), unmute.clone(), stopwatch.clone(), clock.clone(), cpu.clone(), memory.clone(), network.clone()
+            ]
+        }
+        Template {
+            title: "System Monitor", setup: if slots > 5 { "Hardware readings depend on the sensors available on this computer." } else { "These keys show live readings." }
+            keys: [
+                cpu.clone(), memory.clone(), network.clone()
+                TemplateKey { plugin: "disk", title: "Disk usage" }
+                TemplateKey { plugin: "temperature", title: "CPU temperature", preset: "{\"style\":\"thermometer\"}" }
+                TemplateKey { plugin: "gpu", title: "GPU usage" }
+                TemplateKey { plugin: "fan", title: "Fan speed" }
+                clock.clone()
+            ]
+        }
+        Template {
+            title: "Productivity", setup: "Tap the focus timer to start, pause or resume. Hold to reset."
+            keys: [
+                TemplateKey { plugin: "timer", title: "25 min focus, 5 min break", preset: "{\"style\":\"ring\",\"minutes\":25,\"then\":\"focus\",\"break\":5,\"press\":\"pause\"}" }
+                stopwatch.clone()
+                TemplateKey { plugin: "counter", title: "Count tasks, hold to reset", preset: "{\"style\":\"number\",\"hold\":\"zero\"}" }
+                clock.clone()
+                TemplateKey { plugin: "date", title: "Today" }
+                TemplateKey { plugin: "desktop", title: "Do not disturb", preset: "{\"does\":\"quiet\"}" }
+                TemplateKey { plugin: "play-pause", title: "Play or pause" }
+            ]
+        }
+    ]
+    // Leave the last position free for the way back, even on a Pedal.
+    for card in mut cards {
+        if card.keys.len() >= slots { card.keys = card.keys.slice(0, slots - 1) }
+    }
+    cards
+}
+
+pub fn Config.template_name(c: Config, title: str) -> str {
+    if (try c.find_profile(title)).is_err() { return title.clone() }
+    let n: u64 = 2
+    loop {
+        let name = "$title $n"
+        if (try c.find_profile(name)).is_err() { return name }
+        n += 1
+    }
+}
+
+pub fn Template.problem(t: Template, c: Config) -> str {
+    for p in c.plugins {
+        if p.run.is_empty() { continue }
+        for k in t.keys {
+            if p.name == k.plugin { return "An external plugin uses the name “${p.name}”. This profile needs the bundled one." }
+        }
+    }
+    ""
+}
+
+/// Resolve the library entries before changing anything. Reuse installed
+/// plugins and leave even unused ones alone, so Undo restores the exact deck.
+pub fn Config.add_template(mut c: Config, card: Template, name: str, home: str, slots: u64) fails { Invalid } {
+    let _ = c.find_profile(home)?
+    c.check_new_name(name)?
+    if card.keys.len() >= slots || slots > blooddeck.devices.MOST_KEYS { fail Invalid { reason: "This profile does not fit the deck." } }
+    let problem = card.problem(c)
+    if !problem.is_empty() { fail Invalid { reason: problem } }
+    let items = blooddeck.catalog.items(c)
+    let keys: Vec<Key> = []
+    for choice in card.keys {
+        let item = for i in items {
+            if i.id == choice.plugin && i.plugin == choice.plugin { break i.clone() }
+        } else { fail Invalid { reason: "Missing library item: ${choice.plugin}." } }
+        if !choice.preset.is_empty() { item.preset = choice.preset.clone() }
+        let k = item.entry(keys.len(), "")
+        k.color_on = choice.on.clone()
+        k.color_off = choice.off.clone()
+        keys.push(move k)
+    }
+    for k in keys { c.add_plugin(k.plugin) }
+    keys.push(Key {
+        key: slots - 1, label: "Back", icon: "${blooddeck.glyphs.PREFIX}back", color: ""
+        profile: home.clone(), run: [], hotkey: "", plugin: "", settings: .None
+    })
+    c.profiles.push(Profile { name: name.clone(), keys: move keys })
+}

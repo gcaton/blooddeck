@@ -5,6 +5,7 @@ namespace blooddeck.state
 @derive(Copy, Eq, Show)
 pub enum Panel {
     Library
+    Templates
     EditKey
     PickIcon
     EditProfile
