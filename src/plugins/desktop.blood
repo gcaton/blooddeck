@@ -93,7 +93,9 @@ fn Desk.paint(mut d: Desk, deck: std.os.Fd) needs { std.sys.Net } fails { std.sy
         if d.shown[i] == stamp { continue }
         d.shown[i] = move stamp
         let reading = blooddeck.meters.switch("Desktop", face.0, on)
-        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, reading), k.context ?? 0))?
+        let problem = if face.1 == "cross" { face.0.clone() } else { "" }
+        let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_reading(k.key, reading), problem)
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(move reply, k.context ?? 0))?
         std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, face.0), k.context ?? 0))?
         std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, "${blooddeck.glyphs.PREFIX}${face.1}"), k.context ?? 0))?
     }

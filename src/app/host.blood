@@ -105,8 +105,10 @@ fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys
     if name.is_empty() || s.has_peer(name) { return }
     s.discovered.retain { f => f.source != name }
     s.reset_plugin_keys(name)
-    for r in s.runs {
-        if r.name == name { finish_child(r, true) }
+    for r in mut s.runs {
+        if r.name != name { continue }
+        if r.problem.is_empty() { r.problem = "Plugin disconnected." }
+        if r.pid != 0 { finish_child(r, true) }
     }
 }
 
@@ -282,6 +284,7 @@ fn tend_plugins(mut s: blooddeck.state.State, socket: str) needs { std.sys.Clock
     }
     s.leaving = move still
     let now = std.sys.Clock.now()
+    s.health_now = now
     let env = s.child_env.clone()
     env.push("BLOODDECK_SOCKET=$socket")
     for i in 0..s.runs.len() {
@@ -289,6 +292,7 @@ fn tend_plugins(mut s: blooddeck.state.State, socket: str) needs { std.sys.Clock
         if s.runs[i].pid != 0 || s.has_peer(s.runs[i].name) { continue }
         if s.runs[i].start_at == 0 {
             let wait = s.runs[i].stopped(now)
+            if s.runs[i].problem.is_empty() { s.runs[i].problem = "Process exited before connecting." }
             s.status = "Plugin ${s.runs[i].name} stopped, starting it again in $wait s"
         }
         if !s.runs[i].is_due(now) { continue }
@@ -300,8 +304,29 @@ fn tend_plugins(mut s: blooddeck.state.State, socket: str) needs { std.sys.Clock
         } catch {
             blooddeck.launch.Failed { program } => {
                 let wait = s.runs[i].stopped(now)
+                s.runs[i].problem = blooddeck.state.short_note("Could not start $program")
                 s.status = "Plugin ${s.runs[i].name}: could not start $program, trying again in $wait s"
             }
+        }
+    }
+}
+
+/// Re-evaluate the row when clicked. Never repeat a key event, restart a
+/// running process or send service requests to a plugin supplied by the user.
+fn retry_plugin(mut s: blooddeck.state.State, name: str, socket: str) needs { std.sys.Clock, std.sys.Process, std.sys.ProcSys, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    for i in 0..s.runs.len() {
+        if s.runs[i].name != name || s.health(s.runs[i]).retry.is_empty() { continue }
+        if !s.has_peer(name) {
+            s.runs[i].start_at = 1
+            return tend_plugins(mut s, socket)
+        }
+        for p in s.peers {
+            if p.name != name { continue }
+            if !tell(p, blooddeck.plugins.key_event("retry", 0)) {
+                let fd = p.fd
+                drop_peer(mut s, fd)
+            }
+            return
         }
     }
 }
@@ -358,7 +383,7 @@ fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, con
 }
 
 /// Reads what a plugin sent. Hanging up or breaking the protocol closes the connection.
-fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.ProcSys } {
+fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.ProcSys, std.sys.Clock } {
     // The connection may have been dropped while this event waited its turn.
     let known = false
     for p in s.peers {
@@ -394,7 +419,10 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
                 broken = true
                 break
             }
-            if s.status.starts_with("Plugin ${m.name} ") { s.status = "" }
+            if s.status.starts_with("Plugin ${m.name} ") || s.status.starts_with("Plugin ${m.name}:") { s.status = "" }
+            for r in mut s.runs {
+                if r.name == m.name { r.problem = "" }
+            }
             for i in 0..s.peers.len() {
                 if s.peers[i].fd == fd && !send_view(mut s, i) { broken = true }
             }
@@ -424,14 +452,28 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
         }
         let context = m.context ?? 0
         if name.is_empty() || (context != 0 && m.event != "set_settings" && s.context(name, m.key) != context) { continue }
-        if m.event == "set_label" { let _ = s.plugin_label(name, m.key, m.label) }
+        if m.event == "set_label" && s.plugin_label(name, m.key, m.label) {
+            // A decorative label accompanying a reading isn't a second success.
+            if !m.problem.is_empty() || s.reading(m.key).is_none() { s.report(name, m.key, m.problem, std.sys.Clock.now()) }
+        }
         if m.event == "set_settings" {
             let taken = if m.settings is .Some(v) { s.save_reply(name, m.key, context, v) } else { false }
             if !taken { s.status = "Plugin $name: can't save those settings for ${s.place(m.key)}" }
         }
-        if m.event == "set_reading" && m.reading is .Some(r) { s.put_reading(name, m.key, r) }
+        if m.event == "set_reading" && m.reading is .Some(r) {
+            s.put_reading(name, m.key, r)
+            s.report(name, m.key, m.problem, std.sys.Clock.now())
+        }
         if m.event == "set_devices" { s.set_devices(name, m.name, m.devices) }
         if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
     }
-    if broken { drop_peer(mut s, fd) }
+    if broken {
+        for p in s.peers {
+            if p.fd != fd { continue }
+            for r in mut s.runs {
+                if r.name == p.name { r.problem = "Invalid message or interrupted plugin connection." }
+            }
+        }
+        drop_peer(mut s, fd)
+    }
 }

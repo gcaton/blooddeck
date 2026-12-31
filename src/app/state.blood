@@ -117,6 +117,9 @@ pub struct State {
     sandboxed: bool = false
     settings_error: str = ""
     transfer: Transfer = Transfer {}
+    health_open: bool = false
+    health_now: u64 = 0
+    issues: Vec<Issue> = []
     /// The key that was clicked, on the profile that is showing.
     chosen: Option<u64> = .None
     /// The looks to pick from for the key in the form, and the amounts to draw them with.
@@ -202,6 +205,7 @@ pub fn State.show_profile(mut s: State, index: u64) {
     s.prepare_surface(turning)
     s.sequence = Sequence {}
     s.readings = []
+    s.issues = []
     s.labels = Vec.filled(blooddeck.devices.MOST_KEYS, "")
     s.icon_names = Vec.filled(blooddeck.devices.MOST_KEYS, "")
     for k in s.config.profiles[index].keys {
@@ -631,6 +635,7 @@ pub fn State.has_peer(s: State, name: str) -> bool {
 
 /// Puts back the labels and icons from the config on the keys of plugin `name`.
 pub fn State.reset_plugin_keys(mut s: State, name: str) {
+    s.issues.retain { issue => issue.name != name }
     for k in s.config.profiles[s.profile].keys {
         if name.is_empty() || k.plugin != name { continue }
         s.readings.retain { m => m.key != k.key }

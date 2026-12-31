@@ -9,6 +9,7 @@ const LONGEST_WAIT: u64 = 60
 /// One plugin the config asks for.
 pub struct Run {
     name: str
+    title: str
     command: Vec<str>
     /// Whether it comes with the app, and so runs wherever the app does.
     bundled: bool = false
@@ -19,13 +20,17 @@ pub struct Run {
     failures: u64 = 0
     /// When to start it, or 0 if that isn't decided.
     start_at: u64 = 0
+    /// The last successful key update can predate the current process.
+    updated: Option<u64> = .None
+    problem: str = ""
 }
 
 /// A plugin to start right away.
 pub fn Run.new(spec: blooddeck.config.PluginSpec) -> Run {
     // This program is also every bundled plugin, and this path finds it even after an update.
     let command: Vec<str> = if spec.run.is_empty() { ["/proc/self/exe", "--plugin", spec.name.clone()] } else { spec.run.clone() }
-    Run { name: spec.name.clone(), command: move command, bundled: spec.run.is_empty(), start_at: 1 }
+    let title = if spec.run.is_empty() { blooddeck.catalog.plugin_title(spec.name) } else { spec.name.clone() }
+    Run { name: spec.name.clone(), title, command: move command, bundled: spec.run.is_empty(), start_at: 1 }
 }
 
 /// Seconds to wait after this many failures in a row: 1, 2, 4 and so on.
@@ -57,4 +62,5 @@ pub fn Run.launched(mut r: Run, pid: i32, now: u64) {
     r.pid = pid
     r.started = .Some(now)
     r.start_at = 0
+    r.problem = ""
 }

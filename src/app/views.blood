@@ -120,6 +120,8 @@ pub enum Msg {
     Install { name: str }
     Remove { name: str }
     OpenSettings
+    PluginHealth
+    RetryPlugin { name: str }
     Preference { pick: Preference }
     ChooseConfig { exporting: bool }
     ConfigPath { change: ui.FieldChange }
@@ -617,7 +619,7 @@ fn form_key(s: blooddeck.state.State) -> str {
         .EditKey => "form-${s.editor.profile}-${s.editor.key}-${s.editor.plugin}"
         .PickIcon => "form-icons"
         .EditProfile => "form-profile"
-        .Settings => "form-settings"
+        .Settings => if s.health_open { "form-health" } else { "form-settings" }
     }
 }
 
@@ -1495,7 +1497,28 @@ fn draw_transfer(t: blooddeck.state.Transfer, mut v: ui.View<Msg>) {
     draw_error(t.error, mut v)
 }
 
+fn draw_health(s: blooddeck.state.State, mut v: ui.View<Msg>) {
+    v.col("head", head()) { mut v => draw_heading(mut v, "Plugin health", "Back") }
+    v.scroll(form_key(s), body()) { mut v =>
+        if s.runs.is_empty() { draw_tip(mut v, "empty", "No plugins installed. Add one from the library.") }
+        for i in 0..s.runs.len() {
+            let r = s.runs[i]
+            let h = s.health(r)
+            v.col("plugin-$i", group()) { mut v =>
+                draw_caption(mut v, "name", blooddeck.state.short_note(r.title))
+                draw_tip(mut v, "connection", h.connection)
+                draw_tip(mut v, if r.updated.is_some() { "updated" } else { "waiting" }, h.update)
+                draw_error(h.problem, mut v)
+                if !h.retry.is_empty() {
+                    button(mut v, "retry", h.retry, .Outlined, .Fill, TALL, .RetryPlugin { name: r.name.clone() })
+                }
+            }
+        }
+    }
+}
+
 fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
+    if s.health_open { return draw_health(s, mut v) }
     v.col("head", head()) { mut v => draw_heading(mut v, "Settings", "Done") }
     v.scroll(form_key(s), body()) { mut v =>
         v.col("model", group()) { mut v =>
@@ -1505,6 +1528,7 @@ fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             draw_tip(mut v, "brightness-caption", if s.config.brightness.is_none() { "Brightness: as the deck has it" } else { "Brightness: $now%" })
             ui.kit.slider(mut v, "brightness", "Brightness", now.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width }, .Dark, |to| .Brightness { percent: to.to_u64() })
         }
+        button(mut v, "health", "Plugin health", .Outlined, .Fill, TALL, .PluginHealth)
         draw_theme(s, mut v, width, .None)
         v.col("transfer", group()) { mut v => draw_transfer(s.transfer, mut v) }
         v.col("login", group()) { mut v =>

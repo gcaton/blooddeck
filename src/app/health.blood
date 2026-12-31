@@ -1,0 +1,85 @@
+/// Current key problems are separate from the lifetime of a plugin process.
+namespace blooddeck.state
+
+const SECOND: u64 = 1000000000
+
+pub struct Issue {
+    name: str
+    key: u64
+    reason: str
+}
+
+pub struct Health {
+    connection: str
+    update: str
+    problem: str = ""
+    retry: str = ""
+}
+
+/// Keep diagnostics short and on one line, even from external plugins.
+pub fn short_note(note: str) -> str {
+    let line = note.replace("\n", " ").replace("\r", " ").trim().clone()
+    if line.len() <= 160 { return line }
+    "${line[0..line.floor_char_boundary(157)]}…"
+}
+
+/// Success on one key can't hide a failure on another.
+pub fn State.report(mut s: State, name: str, key: u64, problem: str, now: u64) {
+    if !s.plugin_keys(name).contains(key) { return }
+    s.issues.retain { issue => issue.name != name || issue.key != key }
+    if !problem.trim().is_empty() {
+        s.issues.push(Issue { name: name.clone(), key, reason: short_note(problem) })
+        return
+    }
+    for r in mut s.runs {
+        if r.name == name { r.updated = .Some(now) }
+    }
+}
+
+fn last_update(now: u64, updated: Option<u64>) -> str {
+    let .Some(at) = updated else { return "No successful update yet" }
+    let seconds = (std.num.max(now, at) - at) / SECOND
+    if seconds < 2 { return "Updated just now" }
+    if seconds < 60 { return "Updated $seconds s ago" }
+    if seconds < 3600 { return "Updated ${seconds / 60} min ago" }
+    "Updated ${seconds / 3600} h ago"
+}
+
+pub fn State.health(s: State, r: blooddeck.supervisor.Run) -> Health {
+    let h = Health { connection: "Starting", update: last_update(s.health_now, r.updated), problem: r.problem.clone() }
+    if !s.has_peer(r.name) {
+        if r.pid != 0 {
+            h.connection = "Running · waiting for connection"
+        } else if r.start_at > s.health_now {
+            let seconds = (r.start_at - s.health_now + SECOND - 1) / SECOND
+            h.connection = "Stopped · retry in $seconds s"
+            h.retry = "Retry now"
+        }
+        return h
+    }
+    let keys = s.plugin_keys(r.name)
+    h.connection = if keys.is_empty() { "Connected · no visible keys" } else { "Connected to blooddeck" }
+    for p in s.peers {
+        if p.name == r.name && p.oversized {
+            h.problem = "The view exceeds the 64 KiB message limit."
+            return h
+        }
+    }
+    if r.name == "microphone" && s.mute_pending {
+        h.problem = "Check the microphone. Muting is still pending."
+        return h
+    }
+    let problems = ["${s.place(i.key)} · ${i.reason}" for i in s.issues if i.name == r.name && keys.contains(i.key)]
+    if !problems.is_empty() {
+        h.problem = std.text.join(problems, "\n")
+        if r.bundled {
+            h.retry = match r.name {
+                "home-assistant" | "obs" | "discord" | "hue" => "Reconnect"
+                "command-status" => "Retry failed checks"
+                "weather" => "Refresh weather"
+                _ => ""
+            }
+        }
+    }
+    h
+}

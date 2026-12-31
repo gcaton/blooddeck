@@ -27,6 +27,8 @@ pub struct Message {
     /// All configured keys of this plugin, including those on hidden profiles.
     @std.Json(omit_empty: true) active: Vec<u64> = []
     @std.Json(default: true, omit_empty: true) label: str
+    /// A short diagnosis for a failed reading, independent of any custom label.
+    @std.Json(omit_empty: true) problem: str = ""
     @std.Json(default: true, omit_empty: true) icon: str
     @std.Json(default: true, omit_empty: true) keys: Vec<PluginKey>
     @std.Json(default: true, omit_empty: true) settings: Option<std.json.Value>
@@ -182,6 +184,11 @@ pub fn set_icon(key: u64, icon: str) -> Message {
 pub fn set_reading(key: u64, reading: blooddeck.meters.Reading) -> Message {
     let m = message("set_reading", key)
     m.reading = .Some(reading.clone())
+    m
+}
+
+pub fn diagnosed(move m: Message, problem: str) -> Message {
+    m.problem = problem.clone()
     m
 }
 

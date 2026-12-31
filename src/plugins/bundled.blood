@@ -27,6 +27,7 @@ struct Shown {
     name: str
     label: str = ""
     icon: str = ""
+    problem: str = ""
     reading: Option<blooddeck.meters.Reading> = .None
 }
 
@@ -51,6 +52,7 @@ struct Plugin {
 struct Face {
     label: str
     icon: str
+    problem: str = ""
     /// The amount it shows, if it is one.
     reading: Option<blooddeck.meters.Reading> = .None
 }
@@ -97,6 +99,10 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
             if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
             let .Some(messages) = peer.from_host(chunk.view_of()) else { return }
             for m in messages {
+                if m.event == "retry" {
+                    if name == "command-status" { p.retry_checks() }
+                    if name == "weather" { p.forecasts = [] }
+                }
                 if m.event == "invoke" && m.ticket is .Some(ticket) {
                     let settings: std.json.Value = if m.settings is .Some(v) { v.clone() } else { std.json.object().finish() }
                     if name == "keylight" && blooddeck.keylight.automatic(settings) && p.lights.search(std.sys.Clock.now()) is .Some(found) {
@@ -160,23 +166,30 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
             let face = p.face(i, now)
             let label = face.label.clone()
             let icon = face.icon.clone()
+            let problem = p.diagnosis(i, face)
+            let changed = problem != p.keys[i].problem
+            p.keys[i].problem = problem.clone()
             if face.reading.is_none() && (name == "microphone" || name == "audio-device" || name == "play-pause" || name == "mute") {
                 let on: Option<bool> = if p.keys[i].failure.is_empty() && p.mutes.is_empty() { p.keys[i].on } else { .None }
                 face.reading = .Some(blooddeck.meters.switch(name, label, on))
             }
             if face.reading is .Some(r) {
                 let old = if p.keys[i].reading is .Some(was) { was == r } else { false }
-                if !old {
-                    std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_reading(p.keys[i].key, r), p.keys[i].context)))?
+                if !old || changed {
+                    let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_reading(p.keys[i].key, r), problem)
+                    std.sys.Net.send(fd, blooddeck.plugins.encode_for(move reply, p.keys[i].context))?
                     p.keys[i].reading = .Some(r.clone())
                 }
+            } else {
+                p.keys[i].reading = .None
             }
             if icon != p.keys[i].icon {
                 std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_icon(p.keys[i].key, icon), p.keys[i].context)))?
                 p.keys[i].icon = move icon
             }
-            if label == p.keys[i].label { continue }
-            std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.addressed(blooddeck.plugins.set_label(p.keys[i].key, label), p.keys[i].context)))?
+            if label == p.keys[i].label && !changed { continue }
+            let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_label(p.keys[i].key, label), problem)
+            std.sys.Net.send(fd, blooddeck.plugins.encode_for(move reply, p.keys[i].context))?
             p.keys[i].label = move label
         }
     }
@@ -380,7 +393,10 @@ fn Plugin.face(mut p: Plugin, i: u64, now: u64) -> Face needs { std.sys.Process,
         p.meters[index].update(settings, now)
         let reading = p.meters[index].display(settings)
         let label = p.meters[index].caption(reading)
-        return look(settings, own, usual(name, label), move reading)
+        let problem = if reading.value == "none" { p.meters[index].label.clone() } else { "" }
+        let face = look(settings, own, usual(name, label), move reading)
+        face.problem = move problem
+        return face
     }
     match name {
         "keylight" => {

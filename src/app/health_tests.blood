@@ -1,0 +1,41 @@
+namespace blooddeck.state
+
+test "plugin health distinguishes a running child, a connection and an update" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    s.runs = [blooddeck.supervisor.Run.new(s.config.plugins[0])]
+    s.health_now = 60 * SECOND
+    let _ = s.runs[0].stopped(s.health_now)
+    let stopped = s.health(s.runs[0])
+    assert stopped.connection == "Stopped · retry in 1 s" && stopped.retry == "Retry now"
+    s.runs[0].launched(3, s.health_now)
+    assert s.health(s.runs[0]).connection == "Running · waiting for connection"
+    s.peers.push(blooddeck.plugins.Peer { fd: 4, name: "p" })
+    assert s.health(s.runs[0]).connection == "Connected to blooddeck"
+    s.report("p", 0, "", 5)
+    s.report("p", 2, "Offline\nagain", 10)
+    assert s.runs[0].updated.is_none()
+    assert s.health(s.runs[0]).problem == "row 1, key 3 · Offline again"
+    s.report("p", 2, "", 30 * SECOND)
+    let good = s.health(s.runs[0])
+    assert good.update == "Updated 30 s ago" && good.problem.is_empty()
+    s.peers[0].oversized = true
+    assert s.health(s.runs[0]).problem.contains("64 KiB")
+}
+
+test "independent failures stay visible until each key recovers or leaves" {
+    let s = State.new(blooddeck.config.parse("""
+        {"profiles":[{"name":"a","keys":[{"key":0,"plugin":"obs"},{"key":1,"plugin":"obs"}]},
+        {"name":"b","keys":[]}],"plugins":[{"name":"obs"}]}
+        """)?)
+    s.runs = [blooddeck.supervisor.Run.new(s.config.plugins[0])]
+    s.peers.push(blooddeck.plugins.Peer { fd: 3, name: "obs" })
+    s.report("obs", 0, "Sign in", 1)
+    s.report("obs", 1, "", 2)
+    assert s.health(s.runs[0]).retry == "Reconnect"
+    assert s.health(s.runs[0]).problem.contains("Sign in")
+    s.runs[0].bundled = false
+    assert s.health(s.runs[0]).retry.is_empty()
+    s.show_profile(1)
+    assert s.issues.is_empty() && s.runs[0].updated == .Some(2)
+    assert s.health(s.runs[0]).connection == "Connected · no visible keys"
+}

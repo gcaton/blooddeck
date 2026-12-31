@@ -6,6 +6,7 @@ fn show_settings(mut s: blooddeck.state.State) needs { std.sys.Env, std.sys.Fs }
     s.open_list = ""
     s.search = ui.TextField {}
     s.settings_error = ""
+    s.health_open = false
     s.at_login = blooddeck.autostart.is_on()
     s.sandboxed = blooddeck.sandbox.is_inside()
     s.panel = .Settings
@@ -615,6 +616,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         s.chosen = .None
                         show_settings(mut s)
                     }
+                    .PluginHealth => {
+                        s.open_list = ""
+                        s.health_open = true
+                    }
+                    .RetryPlugin { name } => retry_plugin(mut s, name, at.socket)
                     .Undo => undo(mut s, mut config_text, at)
                     .Change => {
                         if leave_key(mut s, mut config_text, at) { s.panel = .Library }
@@ -651,6 +657,10 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         commit(mut s, mut config_text, next, "", at)
                     }
                     .Done => {
+                        if s.panel == .Settings && s.health_open {
+                            s.health_open = false
+                            return
+                        }
                         if s.panel == .PickIcon {
                             s.search = ui.TextField {}
                             s.drop_choices()

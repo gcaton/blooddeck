@@ -290,12 +290,15 @@ priv fn label(k: Shown, playing: bool, open: bool) -> str {
 
 priv fn Shown.show(k: Shown, fd: std.os.Fd, playing: bool, open: bool) needs { std.sys.Net } fails { std.sys.IoError } {
     let text = label(k, playing, open)
+    let problem = if !open { "No keyboard access." } else if blooddeck.measuring.text(k.settings, "steps").trim().is_empty() { "Record or enter some steps." } else { "" }
     if !blooddeck.measuring.text(k.settings, "repeat").is_empty() {
         let on: Option<bool> = if open && !blooddeck.measuring.text(k.settings, "steps").trim().is_empty() { .Some(playing) } else { .None }
         let reading = blooddeck.meters.switch("Macro", text, on)
-        std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, reading), k.context))?
+        let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_reading(k.key, reading), problem)
+        std.sys.Net.send(fd, blooddeck.plugins.encode_for(move reply, k.context))?
     }
-    std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, text), k.context))?
+    let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_label(k.key, text), problem)
+    std.sys.Net.send(fd, blooddeck.plugins.encode_for(move reply, k.context))?
 }
 
 /// Runs the plugin until the app closes the connection.
@@ -381,7 +384,8 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
                 } else if m.event == "key_down" {
                     let strokes = parse(blooddeck.measuring.text(k.settings, "steps"), blooddeck.measuring.text(k.settings, "speed") == "fast") catch {
                         Bad { reason } => {
-                            std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, reason), k.context))?
+                            let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_label(k.key, reason), "Check the macro steps.")
+                            std.sys.Net.send(fd, blooddeck.plugins.encode_for(move reply, k.context))?
                             continue
                         }
                     }

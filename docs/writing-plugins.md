@@ -167,6 +167,13 @@ A plugin that exits or fails to launch is tried again after 1 second, then 2, 4 
 Bad JSON, or not reading its messages, ends the connection and restarts the plugin. Removing
 it from the config, or quitting the app, stops it and everything it started.
 
+**Settings → Plugin health** tracks the connection separately from successful key updates.
+Add an optional short \`problem\` string to \`set_reading\` or a standalone \`set_label\` to report a
+failure, for example \`{"event":"set_label","key":2,"label":"Offline","problem":"No server reply."}\`.
+A successful update on the same key clears it. If a key sends readings, put the diagnosis on
+the reading. A decorative label does not clear a failed reading. Keep private data out of diagnostics.
+The host can retry a stopped process early. It never resends a press to do so.
+
 The host checks that key updates belong to the named plugin. Any program of yours can connect under
 any name. Only install trusted plugins and configs. Plugins run with your full user rights, and a
 plugin named like a bundled one replaces it. Keep credentials outside `config.json` and the socket.

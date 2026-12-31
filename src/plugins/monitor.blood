@@ -254,7 +254,12 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
             }
             let (icon, label, reading) = face(k.settings, k.name, list)
             if !(k.reading is .Some(old) && old == reading) {
-                std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key, reading), k.context))?
+                let problem = if list.is_empty() { "No monitor" } else { "" }
+                for item in list {
+                    if !item.trouble.is_empty() { problem = item.trouble.clone() }
+                }
+                let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_reading(k.key, reading), problem)
+                std.sys.Net.send(fd, blooddeck.plugins.encode_for(move reply, k.context))?
                 k.reading = .Some(reading.clone())
             }
             if icon != k.icon { std.sys.Net.send(fd, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, icon), k.context))? }

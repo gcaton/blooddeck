@@ -81,6 +81,15 @@ fn Plugin.run_checks(mut p: Plugin, fd: i32) needs { std.sys.Process, std.sys.Fs
     }
 }
 
+fn Plugin.retry_checks(mut p: Plugin) {
+    for c in mut p.checks {
+        if c.failed { c.next = 0 }
+        for k in p.keys {
+            if text(k.settings, "shows") == "percent" && c.matches(check_for(k.settings)) && percent_of(c.answer).is_none() { c.next = 0 }
+        }
+    }
+}
+
 fn percent_of(answer: str) -> Option<u64> {
     let digits = if answer.ends_with("%") { answer[0..answer.len() - 1].trim().clone() } else { answer.clone() }
     let value = std.num.parse_u64(digits) ?? 101
@@ -92,7 +101,8 @@ fn Plugin.status_face(p: Plugin, settings: std.json.Value, own: str) -> Face {
     for c in p.checks {
         if !c.matches(wanted) { continue }
         let answer = if c.answer.is_empty() { "Checking" } else { short_text(c.answer, 28) }
-        let r = blooddeck.meters.Reading { name: "Status", value: answer.clone(), percent: 0, icon: "command-status", calm: true, detail: c.answer.clone() }
+        let r = blooddeck.meters.Reading { name: "Status", value: answer.clone(), percent: 0, icon: "command-status", calm: true, detail: c.answer.clone(), tick: c.next }
+        let problem = if c.failed { c.answer.clone() } else { "" }
         if !c.answer.is_empty() && !c.failed && text(settings, "shows") == "percent" {
             if percent_of(c.answer) is .Some(amount) {
                 r.percent = amount
@@ -100,9 +110,10 @@ fn Plugin.status_face(p: Plugin, settings: std.json.Value, own: str) -> Face {
                 return look(settings, own, usual(p.name, r.value), move r)
             }
             r.value = "Need 0–100"
+            problem = "Expected a percentage from 0 to 100."
         }
         let title = if own.is_empty() { r.value.clone() } else { "$own ${r.value}" }
-        return Face { label: title, icon: icon_for(p.name, ""), reading: .Some(move r) }
+        return Face { label: title, icon: icon_for(p.name, ""), reading: .Some(move r), problem }
     }
     usual(p.name, "Checking")
 }

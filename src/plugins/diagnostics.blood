@@ -1,0 +1,27 @@
+/// Report failures independently of captions and user-supplied command output.
+namespace blooddeck.bundled
+
+fn tool_problem(tool: str, fallback: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    // A packaged app uses the host's tools. Its own PATH cannot verify them.
+    if blooddeck.sandbox.is_inside() { return "$fallback Check $tool on the host." }
+    if std.sys.which(tool, .AllowScripts).is_none() { return "Missing $tool on the host." }
+    fallback.clone()
+}
+
+fn Plugin.diagnosis(p: Plugin, i: u64, face: Face) -> str needs { std.sys.Env, std.sys.Fs } {
+    if !face.problem.is_empty() { return face.problem.clone() }
+    let k = p.keys[i]
+    if !p.mutes.is_empty() { return "Muting is still pending." }
+    if !k.failure.is_empty() { return k.failure.clone() }
+    if sound(p.name) && (k.heard.is_empty() || k.heard == "Missing" || k.heard == "No device") {
+        return tool_problem("wpctl", "Audio device unavailable.")
+    }
+    if media(p.name) && k.heard == "No player" { return tool_problem("busctl", "No matching media player.") }
+    if p.name == "weather" && face.reading.is_none() {
+        if place_query(text(k.settings, "location")).is_none() { return "Set a location on the key." }
+        return tool_problem("curl", "Forecast unavailable.")
+    }
+    if p.name == "keylight" && face.reading is .Some(r) && r.on.is_none() { return r.detail.clone() }
+    if p.name == "temperatures" && p.temperatures.is_empty() { return "No temperature sensors." }
+    ""
+}

@@ -108,8 +108,8 @@ fn Board.hear_home(mut p: Board, packet: std.json.Value, token: str) {
 
 fn home_display(k: Key) -> Display {
     let kind = domain(k.target)
-    if kind.is_empty() { return Display { label: "Set entity", icon: "home-assistant", detail: "Enter a light, switch, input_boolean, scene, sensor or binary_sensor ID." } }
-    if k.value.is_empty() || k.value == "unavailable" { return Display { label: "Missing", icon: "cross", detail: "${k.target} is unavailable." } }
+    if kind.is_empty() { return Display { label: "Set entity", icon: "home-assistant", detail: "Enter a light, switch, input_boolean, scene, sensor or binary_sensor ID.", problem: "Set an entity on this key." } }
+    if k.value.is_empty() || k.value == "unavailable" { return Display { label: "Missing", icon: "cross", detail: "${k.target} is unavailable.", problem: "Entity unavailable." } }
     let value = if kind == "scene" { "Scene" } else { "${k.value}${k.unit}" }
     let label = if k.name.is_empty() { value.clone() } else { "${k.name} $value" }
     let detail = if !k.action.is_empty() && k.action != "show" && home_service(k).is_empty() {

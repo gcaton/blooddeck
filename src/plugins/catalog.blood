@@ -485,6 +485,14 @@ fn listed() -> Vec<Item> {
     ]
 }
 
+/// The library's display name for a bundled plugin.
+pub fn plugin_title(name: str) -> str {
+    for i in listed() {
+        if i.plugin == name { return i.title.clone() }
+    }
+    name.clone()
+}
+
 /// Everything there is, with the user's own plugins last.
 pub fn items(c: blooddeck.config.Config) -> Vec<Item> {
     let out: Vec<Item> = []

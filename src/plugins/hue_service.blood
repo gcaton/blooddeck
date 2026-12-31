@@ -51,7 +51,9 @@ fn Plugin.paint(mut p: Plugin, deck: std.os.Fd) needs { std.sys.Net } fails { st
         if !k.key.label.is_empty() { r.name = brief(k.key.label, 20) }
         if k.last is .Some(old) && old == r { continue }
         let context = k.key.context ?? 0
-        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_reading(k.key.key, r), context))?
+        let problem = if !p.online { r.detail.clone() } else if !k.error.is_empty() { "The bridge declined the action." } else { "" }
+        let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_reading(k.key.key, r), problem)
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(move reply, context))?
         // The details in the editor show all the device's readings. A lux update on a
         // temperature key only needs to refresh those details, not redraw the whole key.
         if kind(s) == "sensor" && k.last is .Some(last) && last.name == r.name && last.value == r.value && last.icon == r.icon && last.percent == r.percent {
