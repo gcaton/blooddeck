@@ -183,6 +183,45 @@ def bars(s):
     s.check("the app is well", app.alive())
 
 
+def kept(s):
+    """This helper doesn't answer a view, so a frame that the app forgets stays gone."""
+    theme = dict(palette="spectrum", effect="music")
+    s.save(dict(profiles=[
+        dict(name="Music", theme=theme, keys=[dict(key=1, label="Over"), dict(key=14, label="More", profile="More")]),
+        dict(name="More", theme=theme, keys=[dict(key=14, label="Back", profile="Music")]),
+    ], plugins=[]))
+    deck = s.plug_in()
+    s.start()
+    replace_helper(s)
+    assert until(lambda: len(deck.images) == 15)
+    helper = Helper(s)
+    assert until(helper.told)
+    helper.frame([100] * 30)
+    assert until(lambda: all(segment(s, deck.images[k], k) for k in range(10)))
+    before = settled(deck)
+
+    def drawn():
+        after = settled(deck)
+        return {k: after[k] - before[k] for k in after if after[k] != before[k]}
+    edited = s.load()
+    edited["profiles"][0]["keys"][1]["label"] = "Other"
+    s.save(edited)
+    assert until(lambda: deck.drawn[14] > before[14])
+    s.check("a label edit doesn't touch the bars", drawn().keys() == {14} and len(helper.told()) > 1, drawn())
+    edited["profiles"][0]["keys"][0]["label"] = "Under"
+    before = settled(deck)
+    s.save(edited)
+    assert until(lambda: deck.drawn[1] > before[1])
+    s.check("one on a bar key draws only that key, with its bars", drawn() == {1: 1} and segment(s, deck.images[1], 1), drawn())
+    for name in ("another music profile", "and back"):
+        before = settled(deck)
+        deck.tap(14)
+        assert until(lambda: deck.drawn[14] > before[14])
+        # Key 1 has a label on one of them.
+        s.check(f"{name} goes on with the same bars", drawn().keys() <= {1, 14} and drawn().get(1, 1) == 1, drawn())
+        s.check("on every key", all(segment(s, deck.images[k], k) for k in range(10)))
+
+
 def large(s):
     s.save(config(31))
     app = s.start()
@@ -218,7 +257,7 @@ def large(s):
         settled(deck)
 
 
-TESTS = dict(bars=(bars, MK2), large=(large, XL))
+TESTS = dict(bars=(bars, MK2), kept=(kept, MK2), large=(large, XL))
 if len(sys.argv) == 1:
     running = [subprocess.Popen([sys.executable, __file__, name]) for name in TESTS]
     sys.exit(max(p.wait() for p in running))

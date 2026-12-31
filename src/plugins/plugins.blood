@@ -16,7 +16,8 @@ pub const MAX_LINE: u64 = 65536
 /// The helper of a full-profile visual gets `appear` with the deck's `columns` and `rows` in `settings`
 /// while its frames can be seen, and without `settings` to stop. It sends `set_frame` (`values`,
 /// `problem`) when its values change. After every `appear` with settings it must send one full frame,
-/// even if nothing changed since the last: the app forgets the old frame when it sends a view.
+/// even if nothing changed since the last: the app forgets the old frame when the settings differ
+/// from those it sent before.
 @derive(std.Json)
 pub struct Message {
     event: str

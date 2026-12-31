@@ -253,8 +253,9 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   to the visual. The app ignores a frame with the wrong count for the deck, or from anything but the current visual's
   helper. An optional `problem` appears in the theme form until a frame comes without one.
   The helper has no keys. Its `appear` has the deck's size in `settings`, such as `{"columns":5,"rows":3}`, while its
-  frames can be seen, and no `settings` when it should stop. The app forgets the last frame whenever it sends a view.
-  So after every `appear` with `settings`, send one full frame even if nothing changed. After that, send only changes.
+  frames can be seen, and no `settings` when it should stop. The app may send the same view again, and then
+  keeps the last frame. It forgets it when `settings` change or go away, and when the helper disconnects. The helper can't
+  tell which happened, so after every `appear` with `settings`, send one full frame even if nothing changed. After that, send only changes.
 - Multi-action keys use `invoke` and `complete` internally. A step can refer to a hidden key.
   The host handles an optional `delay_ms` of up to 60000 before sending the request. A delay
   between steps starts after the previous completion and does not consume the next reply timeout.

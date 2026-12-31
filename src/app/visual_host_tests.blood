@@ -62,6 +62,22 @@ test "two helpers are each told once, and frames survive later rounds" {
     }
 }
 
+test "a view that is sent again unchanged keeps the frame, and a changed one forgets it" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let (s, ends) = two_visuals()?
+        sync_visuals(mut s)
+        assert s.put_frame(MUSIC, Vec.filled(30, 50u64))
+        announce(mut s)
+        assert heard(ends[0]) == ["show", "show"] && s.surface.values.len() == 30
+        s.power.mode = .Off
+        assert send_view(mut s, 0) && heard(ends[0]) == ["stop"] && s.surface.values.is_empty()
+        s.power.mode = .Normal
+        // Another connection has not been told anything yet.
+        assert s.put_frame(MUSIC, Vec.filled(30, 50u64)) && send_view(mut s, 0) && s.surface.values.is_empty()
+        close_all(s, ends)
+    }
+}
+
 test "informing or losing a helper that isn't showing keeps the current frame" {
     provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
         let (s, ends) = two_visuals()?
