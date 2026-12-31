@@ -66,7 +66,12 @@ with Session() as s:
     s.check("desktop IDs find apps too", until(lambda: s.entry(0).get("run") == ["gtk-launch", "org.demo.Editor07"]), s.entry(0))
     s.check("an app without an icon gets the default", s.entry(0).get("icon") == "blooddeck:app", s.entry(0))
     w.fill(TARGET, "games-org.demo.play.desktop")
-    s.check("a full desktop ID finds a nested exported launcher", w.place(PICK + "0") and not w.place(PICK + "1"))
+    # Typing can still be reaching the window. Inspect both rows in the same frame.
+    def one_match():
+        first, second_row = w.places(PICK + "0", PICK + "1")
+        return first and not second_row
+
+    s.check("a full desktop ID finds a nested exported launcher", until(one_match))
     w.press("Return")
     s.check("a unique desktop ID can be entered directly", until(lambda: s.entry(0).get("run") == ["gtk-launch", "games-org.demo.Play"]), s.entry(0))
     s.check("typing picks up the app's picture file", s.entry(0).get("icon") == str(game) and until(lambda: deck.middle(0)[0] > 200 and deck.middle(0)[1] < 60), s.entry(0))
