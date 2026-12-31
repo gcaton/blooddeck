@@ -121,10 +121,22 @@ pub const EXAMPLE: str = """
 }
 """
 
+/// Names identify the target of an edit or press. Validate the two sets
+/// separately before resolving any references or starting any programs.
+fn check_names(kind: str, names: Vec<str>) fails { Invalid } {
+    let seen: Set<str> = Set.new()
+    for i in 0..names.len() {
+        if names[i].trim().is_empty() { fail Invalid { reason: "$kind ${i + 1} needs a name" } }
+        if !seen.insert(names[i].clone()) { fail Invalid { reason: "$kind ${names[i]} is listed twice" } }
+    }
+}
+
 /// Reads and checks config text.
 pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
     let c = std.json.decode<Config>(text)?
     if c.profiles.is_empty() { fail Invalid { reason: "there are no profiles" } }
+    check_names("profile", [p.name.clone() for p in c.profiles])?
+    check_names("plugin", [p.name.clone() for p in c.plugins])?
     if !c.startup_profile.is_empty() { let _ = c.find_profile(c.startup_profile)? }
     if c.theme is .Some(t) && !t.problem().is_empty() { fail Invalid { reason: "deck theme: ${t.problem()}" } }
     for profile in c.profiles {
@@ -337,7 +349,7 @@ pub fn Config.start_index(c: Config) -> u64 {
 }
 
 fn Config.check_new_name(c: Config, name: str) fails { Invalid } {
-    if name.is_empty() { fail Invalid { reason: "Type a name." } }
+    if name.trim().is_empty() { fail Invalid { reason: "Type a name." } }
     for p in c.profiles {
         if p.name == name { fail Invalid { reason: "There is already a profile called $name." } }
     }

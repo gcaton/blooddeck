@@ -74,3 +74,14 @@ test "a backup refuses traversal, unreferenced pictures, bad data and unknown ve
         assert std.sys.Fs.list("/cfg/staging")?.is_empty()
     }
 }
+
+test "plain and bundled imports reject ambiguous plugin and profile names" {
+    provide { std.sys.MemFs } {
+        let config = """
+        {"profiles":[{"name":"Main","keys":[]}],"plugins":[{"name":"mute"},{"name":"mute"}]}
+        """
+        assert refused(config)?
+        assert refused("{\"blooddeck\":1,\"config\":$config,\"pictures\":[]}")?
+        assert refused("{\"profiles\":[{\"name\":\"Twins\",\"keys\":[]},{\"name\":\"Twins\",\"keys\":[]}]}")?
+    }
+}

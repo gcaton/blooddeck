@@ -191,3 +191,14 @@ test "startup preferences default to the first profile and follow renaming and d
     assert c.startup_profile.is_empty() && c.start_index() == 0
     assert parse(format(c)?)?.quit_on_close == .Some(true)
 }
+
+test "nonblank names are unique among profiles and among plugins" {
+    let text = """
+    {"profiles":[{"name":"mute","keys":[]},{"name":"Team","keys":[]}],"plugins":[{"name":"mute"},{"name":"cpu"}]}
+    """
+    assert reason(text) == "ok"
+    assert reason(text.replace("Team", "mute")) == "profile mute is listed twice"
+    assert reason(text.replace("cpu", "mute")) == "plugin mute is listed twice"
+    assert reason(text.replace("Team", "  ")) == "profile 2 needs a name"
+    assert reason(text.replace("cpu", "")) == "plugin 2 needs a name"
+}

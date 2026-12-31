@@ -138,6 +138,8 @@ the shell explicitly with `sh -c 'xdg-open "$HOME/Documents"'`.
 A profile is a full set of keys. **New profile** adds one. Click a profile card to switch to it,
 then click it again to rename it, change its theme or delete it. To switch from the deck, put
 **Profile** on a key and pick the destination. Add a key there to take you back.
+Give each profile a unique, nonblank name. The same rule applies separately to plugin names
+in the configuration, including files you import.
 Keys follow a rename. Remove references to a profile before deleting it.
 If the deck reports several presses together, they all use the original profile. The first
 profile switch in key order takes effect after those presses, including a switch at the end

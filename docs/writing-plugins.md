@@ -69,6 +69,9 @@ Plugins always start with `hello`. The launcher also uses this socket for a sing
 `show_window` request before registration. That request ends the connection and is
 reserved for the launcher.
 
+Declare each plugin name once in the configuration. A blank or duplicate name is a config
+error. Put as many keys as you need under the same plugin name.
+
 | From the plugin | Meaning |
 |---|---|
 | `{"event":"hello","name":"counter"}` | Must come first; the name from the config |
