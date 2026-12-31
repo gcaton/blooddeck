@@ -247,20 +247,21 @@ The limits are 4 MiB of config, 256 pictures of up to 8 MiB each and 32 MiB for 
 
 ## Multi-action keys
 
-A multi-action key runs several actions in order. The **Meeting** key below switches the sound
-to a headset, sets the lights, opens the meeting app and switches to the Calls profile.
+A multi-action key runs several actions in order. The **Meeting** key below mutes the microphone,
+selects a USB headset, waits half a second, opens the video call app and switches to the Calls profile.
 
-![The form of the Meeting key, with its label, colour and the first steps of its list](docs/images/multi-action.png)
+![Four steps on the Meeting key with a 500 ms delay before the video call app opens](docs/images/multi-action.png)
 
 Choose **Multi-action** in the library or under **When pressed** on a display key. Pick existing keys
 in order, including keys on other profiles. Each step shows its action, source profile and key number.
 **Earlier**, **Later** and **Remove** change the list. Open **Run immediately** to add a wait
 before that step, from 100 milliseconds to a minute. The wait starts when the previous action
-finishes. The deck stays responsive. In JSON, a step such as
-`{"profile":"Calls","key":0,"delay_ms":750}` waits 750 milliseconds before running the first key
-on Calls. Omit `delay_ms` for no wait.
-For a meeting, choose a specific headset and a [Key Light preset](#key-light) so pressing the
-key again keeps the same device and lighting.
+finishes. The deck stays responsive. In JSON, the third step above is
+`{"profile":"Calls","key":2,"delay_ms":500}`. Key numbers start at zero in the file.
+Omit `delay_ms` for no wait.
+
+Use **Mute microphone** and a specific headset so a second press keeps the same audio settings.
+You can also insert a [Key Light preset](#key-light) before the profile switch.
 
 A step uses the referenced key's current action. It follows a drag or a profile rename. Remove
 references before deleting a key or changing it to an unsupported action. Supported steps include
