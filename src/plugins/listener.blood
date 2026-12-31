@@ -1,0 +1,160 @@
+/// The helper behind the music animation. It hears what the computer plays through PipeWire's `pw-record`, and tells
+/// the app how high the bars are. The sound never leaves this process.
+namespace blooddeck.listener
+
+const MS: u64 = 1000000
+/// Between two frames.
+const PACE: u64 = 50 * MS
+/// `pw-record` sends nothing while the output is idle, so after this long without sound there is silence.
+const GAP: u64 = 100 * MS
+/// Before starting `pw-record` again.
+const RETRY: u64 = 5000 * MS
+const PROBLEM: str = "Can't listen. Check that pw-record, from PipeWire's tools, is installed."
+/// Records what the default output plays, not a microphone, and doesn't keep an idle output awake.
+const ARGUMENTS: [str; 11] = [
+    "--rate", "48000", "--channels", "1", "--format", "s16", "--latency", "20ms"
+    "-P", "{ stream.capture.sink = true, node.passive = true, node.name = \"blooddeck-visual\" }", "-"
+]
+
+/// Asks for plain samples. Before PipeWire 1.4 this is a mistake that ends `pw-record`, but there "-" already means
+/// plain samples. That is from reading its source: it wasn't tried on such a system.
+const RAW: str = "-a"
+/// How a sound file starts. Newer versions write one to "-" without `RAW`.
+const FILE: str = ".snd"
+
+/// Why listening ended.
+@derive(Copy)
+enum End {
+    /// The app wants something else.
+    Told
+    /// `pw-record` can't start, or ended without any samples.
+    Unheard
+    /// `pw-record` ended after it worked.
+    Lost
+}
+
+struct Listener {
+    peer: blooddeck.plugins.Peer = blooddeck.plugins.Peer { fd: 0 }
+    /// Can be read once we got a signal to stop.
+    signals: i32
+    /// How many bars the app wants, or 0 to not listen.
+    bars: u64 = 0
+    /// The frame the app has, or empty if it has none.
+    sent: Vec<u64> = []
+    problem: str = ""
+    /// Whether `pw-record` last worked without `RAW`.
+    old: bool = false
+    quit: bool = false
+}
+
+/// How many bars a view asks for.
+fn wanted(settings: Option<std.json.Value>) -> u64 {
+    let .Some(s) = settings else { return 0 }
+    let .Some(columns) = s.get_view("columns") else { return 0 }
+    (columns.as_u64() ?? 0) * blooddeck.bars.ACROSS
+}
+
+/// Waits up to `ms` for the app to say something, or without end if that is negative.
+fn Listener.input(mut l: Listener, deck: std.os.Fd, ms: i32) needs { std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let batch = std.os.poll_batch(deck.borrow().raw_fd(), std.os.POLLIN)
+    batch.items[1] = std.os.PollFd { fd: l.signals, events: std.os.POLLIN, revents: 0 }
+    if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(2), ms)? == 0 { return }
+    l.quit = true
+    if batch.items[1].revents != 0 { return }
+    let chunk = std.bytes.Bytes.new()
+    if std.sys.Net.recv(deck, mut chunk)? == 0 { return }
+    let .Some(messages) = l.peer.from_host(chunk.view_of()) else { return }
+    l.quit = false
+    for m in messages {
+        if m.event != "appear" { continue }
+        l.bars = wanted(m.settings)
+        // The app may have forgotten its frame, so it needs one even if nothing changed.
+        l.sent = []
+    }
+}
+
+fn Listener.show(mut l: Listener, deck: std.os.Fd, move values: Vec<u64>, problem: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    if values == l.sent && problem == l.problem { return }
+    std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.set_frame(values, problem)))?
+    l.sent = move values
+    l.problem = problem.clone()
+}
+
+/// Sends frames until the app wants something else or `pw-record` ends. `old` leaves out `RAW`.
+fn Listener.listen(mut l: Listener, deck: std.os.Fd, old: bool) -> End needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let words: Vec<str> = ["pw-record"]
+    if !old { words.push(RAW.clone()) }
+    for a in ARGUMENTS { words.push(a.clone()) }
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
+    let c = std.sys.command(words[0])
+    c.args = words.slice(1, words.len())
+    // It stays in our process group, which the app stops if we are killed and can't do so ourselves.
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let child = std.sys.spawn_io(c, options) ?? return .Unheard
+    defer std.sys.IoChild.abort(move child)
+    let bars = l.bars
+    let analyser = blooddeck.spectrum.Analyser.new(bars)
+    let started = std.sys.Clock.now()
+    let heard = started
+    let framed = started
+    loop {
+        l.input(deck, 0)?
+        if l.quit || l.bars != bars { return .Told }
+        let now = std.sys.Clock.now()
+        if now - framed >= PACE {
+            if now - heard >= GAP { analyser.hush() }
+            // An earlier problem is over once there is sound, or if it is only quiet and `pw-record` keeps running.
+            let works = heard != started || now - started >= 1000 * MS
+            l.show(deck, analyser.frame((now - framed) / MS), if works { "" } else { l.problem.clone() })?
+            framed = now
+        }
+        let chunk = std.bytes.Bytes.new()
+        let ended: End = if heard == started { .Unheard } else { .Lost }
+        let n = child.read_stdout_within(mut chunk, framed + PACE - now) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            std.sys.IoError { .. } => return ended
+        }
+        if n == 0 { return ended }
+        if old && heard == started && chunk.view_of().starts_with(std.bytes.of_str(FILE)) { return .Unheard }
+        l.old = old
+        heard = std.sys.Clock.now()
+        analyser.push(chunk.view_of())
+    }
+}
+
+fn Listener.run(mut l: Listener, deck: std.os.Fd, name: str) needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Net.send(deck, blooddeck.plugins.encode(blooddeck.plugins.hello(name)))?
+    let retry: u64 = 0
+    while !l.quit {
+        let now = std.sys.Clock.now()
+        if l.bars == 0 {
+            l.input(deck, -1)?
+        } else if now < retry {
+            l.show(deck, Vec.filled(l.bars * 2, 0u64), PROBLEM)?
+            l.input(deck, ((retry - now) / MS + 1).to_i32())?
+        } else {
+            let old = l.old
+            let end = l.listen(deck, old)?
+            if end is .Unheard { end = l.listen(deck, !old)? }
+            // Start over with `RAW`, which newer versions must have.
+            if end is .Unheard { l.old = false }
+            if !(end is .Told) { retry = std.sys.Clock.now() + RETRY }
+        }
+    }
+}
+
+pub fn serve(name: str) needs { std.sys.Signals, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Process.ignore_sigpipe()
+    // Being stopped by a signal must end `pw-record` too.
+    let signals = std.sys.Signals.open([.Term, .Int, .Hup])?
+    defer signals.close() catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("$name: could not stop watching signals: $kind") }
+    let deck = std.sys.Unix.connect(std.sys.Env.var("BLOODDECK_SOCKET") ?? "")?
+    defer std.sys.Net.close_quiet(move deck)
+    let l = Listener { signals: if std.sys.Signals.poll_fd(signals) is .Some(fd) { fd.raw_fd() } else { -1 } }
+    l.run(deck, name) catch {
+        // The app can quit while a frame is on its way.
+        std.sys.IoError { kind: .BrokenPipe, .. } => return
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        std.os.Errno { code } => fail std.os.Errno { code }
+    }
+}

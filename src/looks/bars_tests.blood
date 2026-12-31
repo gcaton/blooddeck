@@ -1,0 +1,151 @@
+namespace blooddeck.bars
+
+/// The levels and peaks for an MK.2, all at nothing.
+fn quiet() -> Vec<u64> { Vec.filled(30, 0u64) }
+
+fn music() -> blooddeck.visuals.Visual fails { NotFound } {
+    let .Some(v) = blooddeck.visuals.for_effect("music") else { fail NotFound {} }
+    v
+}
+
+/// How many segments of a key are lit, without peaks.
+fn level(cells: Vec<u64>) -> u64 { cells[0] + cells[2] + cells[4] }
+
+fn at(pixels: Vec<u8>, i: u64) -> blooddeck.colors.Rgb { blooddeck.colors.Rgb { r: pixels[i * 4], g: pixels[i * 4 + 1], b: pixels[i * 4 + 2] } }
+
+/// Relative luminance as in WCAG 2.
+fn luminance(c: blooddeck.colors.Rgb) -> f64 {
+    let sum: f64 = 0.0
+    let parts: Vec<(u8, f64)> = [(c.r, 0.2126), (c.g, 0.7152), (c.b, 0.0722)]
+    for part in parts {
+        let v = part.0.to_f64() / 255.0
+        sum += part.1 * (if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) })
+    }
+    sum
+}
+
+fn contrast(a: blooddeck.colors.Rgb, b: blooddeck.colors.Rgb) -> f64 {
+    let x = luminance(a) + 0.05
+    let y = luminance(b) + 0.05
+    std.num.max(x, y) / std.num.min(x, y)
+}
+
+test "the table finds music by its animation and its helper" {
+    let v = music()?
+    assert v.helper == "visual:music" && v.title == "Music animation"
+    assert v.tip == "Moves with the sound this computer plays. Nothing is recorded or saved."
+    let .Some(same) = blooddeck.visuals.for_helper("visual:music") else { fail NotFound {} }
+    assert same.effect == "music"
+    assert blooddeck.visuals.for_effect("wave").is_none() && blooddeck.visuals.for_helper("music").is_none()
+}
+
+test "bars fill every row but the last on each deck" {
+    let v = music()?
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 {
+            assert v.count(m) == 0
+            continue
+        }
+        assert v.count(m) == m.columns * 6
+        let full = Vec.filled(v.count(m), 100u64)
+        for key in 0..m.keys() {
+            let cells = v.cells(m, key, full)
+            if key >= m.keys() - m.columns {
+                assert cells.is_empty()
+                continue
+            }
+            assert cells[0] == 6 && cells[2] == 6 && cells[4] == 6
+            let side = m.side().to_u64()
+            assert v.pixels(m, cells, blooddeck.themes.PALETTES[5], (1, 2, 3)).len() == side * side * 4
+        }
+    }
+}
+
+test "levels start at the foot and neighbours change alone" {
+    let v = music()?
+    let m = blooddeck.devices.usual()
+    let values = quiet()
+    for key in 0..10u64 { assert level(v.cells(m, key, values)) == 0 }
+    values[0] = 50
+    assert v.cells(m, 5, values)[0] == 6 && level(v.cells(m, 0, values)) == 0 && level(v.cells(m, 6, values)) == 0
+    values[0] = 75
+    assert v.cells(m, 5, values)[0] == 6 && v.cells(m, 0, values)[0] == 3
+    let before = [v.cells(m, key, values) for key in 0..m.keys()]
+    values[14] = 100
+    for key in 0..m.keys() { assert (v.cells(m, key, values) != before[key]) == (key == 4 || key == 9) }
+}
+
+test "a peak shows as one segment on one key" {
+    let v = music()?
+    let m = blooddeck.devices.usual()
+    let values = quiet()
+    values[15] = 100
+    let cells = v.cells(m, 0, values)
+    assert cells[0] == 0 && cells[1] == 6 && v.cells(m, 5, values) == v.cells(m, 5, quiet())
+    // Only the top segment of the first bar is lit.
+    let p = blooddeck.themes.PALETTES[5]
+    let pixels = v.pixels(m, cells, p, (4, 8, 12))
+    let lit: u64 = 0
+    for row in 0..72u64 {
+        for col in 0..72u64 {
+            let at = (row * 72 + col) * 4
+            assert pixels[at + 3] == 255
+            if pixels[at] == 1 && pixels[at + 1] == 2 && pixels[at + 2] == 3 { continue }
+            assert row < 12 && col >= 3 && col < 21
+            lit += 1
+        }
+    }
+    assert lit == 9 * 18
+}
+
+test "colour runs from the trail at the foot to the crest at the top" {
+    let v = music()?
+    let m = blooddeck.devices.usual()
+    let p = blooddeck.themes.PALETTES[5]
+    let full = Vec.filled(30, 100u64)
+    // The middle of the first bar's top and bottom segments.
+    let top = v.pixels(m, v.cells(m, 0, full), p, (1, 2, 3))
+    let foot = v.pixels(m, v.cells(m, 5, full), p, (1, 2, 3))
+    let high = (6 * 72 + 12) * 4
+    let low = (66 * 72 + 12) * 4
+    assert "#${std.enc.hex_str([top[high], top[high + 1], top[high + 2]])}" == p.crest
+    assert "#${std.enc.hex_str([foot[low], foot[low + 1], foot[low + 2]])}" == p.trail
+}
+
+test "a frame of nothing darkens every key with bars, and no frame leaves them alone" {
+    let v = music()?
+    let m = blooddeck.devices.usual()
+    for key in 0..m.keys() {
+        assert v.cells(m, key, []).is_empty() && v.cells(m, key, Vec.filled(29, 0u64)).is_empty()
+        let cells = v.cells(m, key, quiet())
+        if key >= 10 {
+            assert cells.is_empty()
+            continue
+        }
+        let pixels = v.pixels(m, cells, blooddeck.themes.PALETTES[5], (200, 100, 40))
+        for i in 0..72 * 72u64 { assert at(pixels, i) == blooddeck.colors.Rgb { r: 50, g: 25, b: 10 } }
+    }
+}
+
+test "every segment stands out from the key behind it, on each palette and deck" {
+    let v = music()?
+    for m in blooddeck.devices.all() {
+        if v.count(m) == 0 { continue }
+        let side = m.side().to_u64()
+        let full = Vec.filled(v.count(m), 100u64)
+        for p in blooddeck.themes.PALETTES {
+            for key in 0..m.keys() - m.columns {
+                for look in [blooddeck.render.Look.Idle, blooddeck.render.Look.Empty] {
+                    let pixels = v.pixels(m, v.cells(m, key, full), p, blooddeck.render.shade(look, p.background(m, key)))
+                    // Names and icons on themed keys are light.
+                    assert contrast(blooddeck.colors.Rgb { r: 245, g: 245, b: 245 }, at(pixels, 0)) >= 4.5
+                    for segment in 0..6u64 {
+                        // Low in the segment, in the middle of the first bar.
+                        let lit = at(pixels, ((segment + 1) * side / 6 - 2) * side + side / 6)
+                        assert contrast(lit, at(pixels, 0)) >= 3.0
+                    }
+                }
+            }
+        }
+    }
+}

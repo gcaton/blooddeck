@@ -50,6 +50,7 @@ pub fn State.context(s: State, name: str, key: u64) -> u64 {
 
 pub fn State.view_for(s: State, name: str, contexts: bool) -> blooddeck.plugins.Message {
     let m = blooddeck.plugins.appear(s.plugin_view(name))
+    m.settings = s.wanted_view(name)
     if contexts {
         if name == "desktop" && blooddeck.catalog.meant(s.config, name).is_some() && s.config.brightness is .Some(level) { m.settings = .Some(std.json.Value.from_u64(level)) }
         if name == "bing-wallpaper" { m.settings = blooddeck.bundled.wallpaper_schedule(s.config) }

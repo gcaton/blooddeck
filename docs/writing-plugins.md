@@ -70,7 +70,7 @@ Plugins always start with `hello`. The launcher also uses this socket for a sing
 reserved for the launcher.
 
 Declare each plugin name once in the configuration. A blank or duplicate name is a config
-error. Put as many keys as you need under the same plugin name.
+error, and so is one starting with `visual:`, which is kept for the app. Put as many keys as you need under the same plugin name.
 
 | From the plugin | Meaning |
 |---|---|
@@ -248,6 +248,14 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   takes precedence. When showing both directions, `rates` contains download followed by upload. Each has an `amount`,
   a `unit` such as `kB` and a `history` of percentages on the shared scale, newest last.
   The fields of `Reading` are in `src/looks/meters.blood`.
+- `set_frame` carries the numbers a [full-profile visual](#adding-a-full-profile-visual) draws, for example
+  `{"event":"set_frame","values":[40,75,10,52,80,31]}`. Each is a whole number from 0 to 100 whose meaning is up
+  to the visual. The app ignores a frame with the wrong count for the deck, or from anything but the current visual's
+  helper. An optional `problem` appears in the theme form until a frame comes without one.
+  The helper has no keys. Its `appear` has the deck's size in `settings`, such as `{"columns":5,"rows":3}`, while its
+  frames can be seen, and no `settings` when it should stop. The app may send the same view again, and then
+  keeps the last frame. It forgets it when `settings` change or go away, and when the helper disconnects. The helper can't
+  tell which happened, so after every `appear` with `settings`, send one full frame even if nothing changed. After that, send only changes.
 - Multi-action keys use `invoke` and `complete` internally. A step can refer to a hidden key.
   The host handles an optional `delay_ms` of up to 60000 before sending the request. A delay
   between steps starts after the previous completion and does not consume the next reply timeout.
@@ -346,3 +354,35 @@ that don't fit. An external replacement for a required plugin blocks that templa
    Credit any data providers where their data appears. Include required notices for data, code
    and artwork in [Credits and licences](../THIRD-PARTY-NOTICES.md) and [`LICENSES/`](../LICENSES/).
    Run `just test` and `just e2e`.
+
+## Adding a full-profile visual
+
+A visual is an animation that moves with numbers from a helper process, such as Music. This is for visuals that
+ship with the app: a plugin from the config can't supply one. The app starts and stops the helper, tells it the deck's
+size, drops late frames, limits drawing time and draws icons and labels on top.
+
+1. **`src/looks/visuals.blood`**: add a `Visual` to `all`. `effect` is its ID in the theme, `helper` its process name,
+   which must start with `visual:`, `title` names the helper and `tip` is shown in the theme form.
+2. **Draw it** in a file of its own, like `src/looks/bars.blood`. `Visual.count`, `Visual.cells` and `Visual.pixels` in
+   `visuals.blood` go straight to the bars today, so make each choose by `v.effect`. Work the layout out from the
+   model's `columns`, `rows` and `pixels`, never from fixed key numbers.
+   - `count` is how many values a frame has on that deck, or 0 if it can't show any. The helper then never gets `settings`.
+   - `cells` is everything one key's picture depends on. The key is redrawn only when this or its background changes.
+     Return an empty list for a key that keeps its usual look, and for every key when `values` is empty.
+   - `pixels` turns those cells into RGBA, `side()` pixels square. `base` is the key's usual background.
+3. **Write the helper**, like `serve` in `src/plugins/listener.blood`, and start it from `run` in
+   `src/plugins/bundled.blood`. That starts `blooddeck.listener` for every visual today, so make it choose by `name`.
+   - Send `hello` with the helper's name, then follow the rules for `set_frame` [above](#messages-used-by-bundled-plugins).
+     Send at most 20 frames a second.
+   - Never block on the data source alone: keep reading the socket, and wait with a time limit. Stop work when an
+     `appear` has no `settings`.
+   - Stop any children yourself, both when the socket closes and on a stop signal. The app only closes the socket of a
+     connected helper, and signals one that hasn't connected.
+   - If the source fails, send a `problem` and try again after a pause. Exiting makes the app restart the helper.
+4. **`EFFECTS` in `src/looks/themes.blood`**: add the same ID and a title, and raise the array's length. The theme form
+   then offers it, with `tip` in place of the interval, edges and **Play now**.
+
+If it uses anything private, say so in the import preview, as `Review.listens` in `src/app/import_review.blood` does
+for Music. For a template, set `theme` in `src/app/templates.blood`, and `bottom: true` to put its controls in the
+bottom row. Test the drawing on every deck shape, as in `bars_tests.blood`. `test_visuals.py` in `tests/e2e/` stands in
+for a helper, and `test_music.py` runs the real one with a stand-in source.

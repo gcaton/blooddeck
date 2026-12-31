@@ -71,7 +71,7 @@ class PrereqsTests(unittest.TestCase):
 
     def test_plugin_tools_are_checked_on_the_host_only_when_selected(self):
         self.packages.side_effect = host_packages
-        with patch("shutil.which", side_effect=lambda name: None if name == "wpctl" else name), \
+        with patch("shutil.which", side_effect=lambda name: None if name in ("wpctl", "pw-record") else name), \
              patch.object(prereqs, "missing_refs", return_value=[]), \
              patch.object(prereqs, "succeeds", return_value=False) as probe:
             prereqs.main(["--check"])
@@ -79,6 +79,7 @@ class PrereqsTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "just prereqs --plugins"):
                 prereqs.main(["--plugins", "--check"])
             self.assertIn("wpctl", self.output.getvalue())
+            self.assertIn("pw-record", self.output.getvalue())
             self.assertIn("websocket-client", self.output.getvalue())
             self.assertEqual(probe.call_args.args[:3], ("python3", "-I", "-c"))
         self.admin.assert_not_called()
@@ -90,6 +91,7 @@ class PrereqsTests(unittest.TestCase):
                  patch("shutil.which", return_value=None), patch.object(prereqs, "succeeds", return_value=True):
                 missing = host_packages(args)
                 self.assertIn("curl", missing)
+                self.assertEqual(missing["pw-record"], ("pipewire-utils", "pipewire-bin"))
                 self.assertEqual(missing.keys() & {"gsettings", "plasma-apply-wallpaperimage"}, {wanted})
                 self.assertEqual("kscreen-doctor" in missing, desktop == "KDE")
 

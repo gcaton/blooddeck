@@ -1,56 +1,10 @@
 """Drive idle time and lock signals without changing the real desktop."""
 import signal
-import subprocess
-import threading
 import time
 
-from harness import BUS_CONFIG, Gio, GLib, Session, Window, until
+from harness import Screen, Session, Window, until
 
 POWER = "side/form/power/"
-GNOME = "org.gnome.ScreenSaver"
-IDLE = "org.gnome.Mutter.IdleMonitor"
-
-
-class Screen:
-    def __init__(self, s):
-        self.idle = 0
-        self.locked = False
-        self.queries = []
-        # Mutter already owns the real idle monitor on the harness bus.
-        path = s.folder / "run/screen"
-        config = s.folder / "screen.conf"
-        config.write_text(BUS_CONFIG.format(path=path))
-        self.daemon = subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork"], env=s.env)
-        s.desktop.processes.append(self.daemon)
-        assert until(path.exists)
-        self.address = s.env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={path}"
-        self.ready = threading.Event()
-        s.desktop.loop.get_context().invoke_full(GLib.PRIORITY_DEFAULT, self.serve)
-        assert self.ready.wait(5)
-
-    def serve(self):
-        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
-        self.bus = Gio.DBusConnection.new_for_address_sync(self.address, flags, None, None)
-        self.bus.set_exit_on_close(False)
-        for name, path, method, kind in [(GNOME, "/org/gnome/ScreenSaver", "GetActive", "b"),
-                                         (IDLE, "/org/gnome/Mutter/IdleMonitor/Core", "GetIdletime", "t")]:
-            info = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{name}"><method name="{method}">'
-                                                f'<arg type="{kind}" direction="out"/></method></interface></node>')
-            self.bus.register_object(path, info.interfaces[0], self.answer, None, None)
-            self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
-                               GLib.Variant("(su)", (name, 0)), None, Gio.DBusCallFlags.NONE, 3000, None)
-        self.ready.set()
-        return False
-
-    def answer(self, _bus, _sender, _path, _interface, method, _args, invocation):
-        self.queries.append(method)
-        value = GLib.Variant("(b)", (self.locked,)) if method == "GetActive" else GLib.Variant("(t)", (self.idle,))
-        invocation.return_value(value)
-
-    def lock(self, locked):
-        self.locked = locked
-        self.bus.emit_signal(None, "/org/gnome/ScreenSaver", GNOME, "ActiveChanged", GLib.Variant("(b)", (locked,)))
-
 
 with Session() as s:
     screen = Screen(s)

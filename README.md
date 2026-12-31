@@ -22,6 +22,7 @@ get everything ready for a meeting with one press.
 - Run several actions in order with a [multi-action key](#multi-action-keys).
 - Switch [profiles](#profiles) for work, calls and games, or [move your deck to another PC](#move-a-deck-to-another-pc).
 - Choose a [theme](#key-colours-and-themes) for each profile, animate the grid or give a key different colours for each state.
+- Turn a profile into an [equaliser](#music-animation) that moves with the sound your computer plays.
 
 blooddeck is a native app written in [Blood](https://blood-lang.org/). It comes with its own plugins
 and you can [write more](#writing-one). Plugins made for Elgato's software aren't compatible.
@@ -175,8 +176,10 @@ With no key selected, open **Library → Profile templates** to preview a layout
 | **Streaming** | Start and stop recording in OBS, stream status, microphone controls, stopwatch, clock, CPU, memory and network |
 | **System Monitor** | CPU, memory, download and upload, disk usage, processor temperature, GPU, fan and clock |
 | **Productivity** | 25-minute focus timer with 5-minute breaks, stopwatch, task counter, clock, date, Do not disturb and playback |
+| **Music** | The [Music animation](#music-animation), with previous, play/pause, next and speaker mute in the bottom row |
 
-Smaller layouts keep the first controls that fit. The last key is always **Back** to the profile
+Smaller layouts keep the first controls that fit, except for Music, which has its own set for
+[each size of deck](#music-animation). The last key is always **Back** to the profile
 you started from. **Add** opens the new profile and enables its bundled plugins. It keeps existing
 profiles and the startup setting. A name already in use gets a number, such as **Meeting 2**.
 Edit the keys as usual, or use **Undo** to take back the whole addition in one go.
@@ -264,6 +267,37 @@ and **Still**.
 
 ![A ripple crossing the Studio profile, with the Aurora palette and a six-second interval](docs/images/theme.png)
 
+### Music animation
+
+Choose **Music** under **Animation**, for the deck theme or one profile's, to turn the keys into an
+equaliser. Bass is on the left and treble on the right, in the palette's colours, and a single
+segment marks each bar's recent peak. The bars span every row except the bottom one, over a darker
+shade of each key's background. Icons and labels are drawn on top. A key with its own colour, or one
+being held, stays still. **Play now**, the interval and the choice for keys with their own colours
+don't apply.
+
+The **Music** [profile template](#profiles) sets this up with the Spectrum palette and puts controls in
+the bottom row, with **Back** last.
+
+| Deck | Bars | Rows of bars | Controls before Back |
+|---|---|---|---|
+| 6 keys, 3 × 2 | 9 | 1 | Play/pause, next |
+| Neo and +, 4 × 2 | 12 | 1 | Previous, play/pause, next |
+| 15 keys, 5 × 3 | 15 | 2 | Previous, play/pause, next, speaker mute |
+| 32 keys, 8 × 4 | 24 | 3 | The same, then volume down and up |
+| + XL, 9 × 4 | 27 | 3 | The same as with 32 keys |
+
+The bars adapt to another size of deck, but the controls keep the key positions of the deck you added
+them on. After changing to another size, add the template again. The Pedal has no screens, so it shows
+no bars and isn't offered the template.
+
+The bars follow whatever plays through the default output, including when you change it. They need
+`pw-record` on the host, from `pipewire-utils` on Fedora or `pipewire-bin` on Debian and Ubuntu.
+`just prereqs --plugins` installs it. If it is missing or can't start, the bars stay flat, the theme form says so and the app tries again every five seconds.
+
+blooddeck listens only while the current profile shows the bars, on the deck or in the open window. It
+stops on other profiles and while the keys are off on lock. The sound is never saved.
+
 ### Move a deck to another PC
 
 1. In **Settings → Configuration**, choose **Export…** and save the JSON file. Copy it to the new PC.
@@ -280,7 +314,7 @@ restarting. These local copies refer to the original pictures, which import leav
 Previewing, cancelling or restoring only missing pictures creates no backup.
 
 The preview flags automatic wallpaper changes and scheduled speed tests, including their
-shortest interval and largest transfer size.
+shortest interval and largest transfer size. It also says if a theme listens to the computer's sound.
 It lists external plugin programs, automatic status checks and commands triggered by a
 press or multi-action. It shows which ones can start immediately on this deck, groups identical
 checks by profile and shows the effective interval and timeout. Key numbers start at 1 in the
@@ -961,9 +995,9 @@ on Classic and Still even if the deck theme changes.
 | Theme field | Choices | Default |
 |---|---|---|
 | `palette` | `classic`, `aurora`, `sunset`, `ocean`, `forest`, `spectrum` | `classic` |
-| `effect` | `still`, `sweep`, `ripple`, `wave` | `still` |
-| `interval` | `6`, `15` or `30` seconds between starts | `15` |
-| `edges` | `true` lights the edges of keys with their own colours during an animation | `false` |
+| `effect` | `still`, `sweep`, `ripple`, `wave`, [`music`](#music-animation) | `still` |
+| `interval` | `6`, `15` or `30` seconds between starts. Not used by `music` | `15` |
+| `edges` | `true` lights the edges of keys with their own colours during an animation. Not used by `music` | `false` |
 
 ### Deck preferences
 
@@ -1045,7 +1079,7 @@ Blood unit tests sit beside what they test, as `NAME_tests.blood`.
 
 | Folder | What is in it |
 |---|---|
-| [`src/app/`](src/app/) | `window` runs the main loop, `views` and `theme_form` draw the window, `surface` applies themes, `host` runs plugins and `deck` handles hardware. Also `state`, `config`, `templates`, `saving`, `transfer`, `import_review`, `backup` and the CLI (`main`) |
+| [`src/app/`](src/app/) | `window` runs the main loop, `views` and `theme_form` draw the window, `surface` applies themes, `host` runs plugins, `visual_host` runs the helpers of full-profile visuals and `deck` handles hardware. Also `state`, `config`, `templates`, `saving`, `transfer`, `import_review`, `backup` and the CLI (`main`) |
 | [`src/deck/`](src/deck/) | Deck models, wire formats, Linux hidraw access, drawing and encoding key pictures |
 | [`src/forms/`](src/forms/) | Key and profile editors, app picker and icon browser |
 | [`src/looks/`](src/looks/) | Icons, colours, palettes, animations, fonts and plugin drawings |

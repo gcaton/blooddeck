@@ -734,7 +734,7 @@ fn draw_templates(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         draw_heading(mut v, "Profile templates", "Back")
         draw_tip(mut v, "intro", "Preview a layout for ${s.model.keys()} keys. Add it as a new profile with its bundled plugins.")
     }
-    let cards = blooddeck.config.templates(s.model.keys())
+    let cards = blooddeck.config.templates(s.model)
     v.scroll(form_key(s), body()) { mut v =>
         for i in 0..cards.len() {
             let card = cards[i]
@@ -747,7 +747,7 @@ fn draw_templates(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
                         let k = card.keys[j]
                         v.row("key-$j", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                             draw_own(s, mut v, if k.plugin == "microphone" { "discord" } else { k.plugin.clone() }, 20.0, 20.0)
-                            draw_caption(mut v, "key", "${j + 1}. ${k.title}")
+                            draw_caption(mut v, "key", "${card.place(j, s.model) + 1}. ${k.title}")
                         }
                     }
                     v.row("return", ui.Box { gap: 10.0, align: .Center }) { mut v =>
@@ -1588,6 +1588,9 @@ fn draw_profile_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) 
 }
 
 fn draw_review(r: blooddeck.state.Review, mut v: ui.View<Msg>) {
+    if r.listens {
+        draw_tip(mut v, "listens", "The Music animation listens to the sound this computer plays while it is showing. Nothing is saved.")
+    }
     if r.wallpaper {
         draw_tip(mut v, "wallpaper", "Bing wallpaper can change your desktop background automatically as soon as you import, across all profiles.")
     }

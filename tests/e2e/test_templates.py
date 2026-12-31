@@ -1,4 +1,4 @@
-"""Preview and add ordinary profiles on a Mini, with isolated audio tools."""
+"""Preview and add ordinary profiles on a Mini and Music on an MK.2, with isolated audio tools."""
 from harness import Model, Session, Window, until
 
 MINI = Model("0063", 3, 2, 80, "mini")
@@ -14,7 +14,8 @@ def preview(window, index):
     return card
 
 
-with Session(MINI) as s:
+def fake_wpctl(s):
+    """The folder of a wpctl that notes changes in a file, and that file."""
     tools = s.folder / "tools"
     tools.mkdir()
     wpctl = tools / "wpctl"
@@ -26,7 +27,11 @@ case "$1" in
 esac
 """)
     wpctl.chmod(0o755)
-    changes = s.folder / "changes"
+    return tools, s.folder / "changes"
+
+
+with Session(MINI) as s:
+    tools, changes = fake_wpctl(s)
     path = s.env["PATH"]
     s.env.update(PATH=str(tools), CHANGES=str(changes))
     original = dict(profiles=[dict(name="Meeting", keys=[dict(key=0, color="#ff0000")]),
@@ -92,3 +97,35 @@ esac
     card = preview(w, 0)
     s.check("a conflicting external plugin disables Add", until(lambda: w.place(card + "error"))
             and not w.place(card + "add") and s.load() == original)
+
+with Session() as s:
+    tools, changes = fake_wpctl(s)
+    path = s.env["PATH"]
+    s.env.update(PATH=f"{tools}:{s.folder}/no-sound", CHANGES=str(changes))
+    s.save(dict(profiles=[dict(name="Work", keys=[dict(key=0, color="#00ff00")])], plugins=[]))
+    before = s.config.read_bytes()
+    deck = s.plug_in()
+    app = s.start()
+    s.env["PATH"] = path
+    w = Window(s, app)
+    assert until(lambda: len(deck.images) == 15)
+    work = deck.images[0]
+    w.resize(900, 600)
+    card = preview(w, 4)
+    w.middle(card + "add")
+    w.shot("music-template.png")
+    w.click_on(card + "add")
+    assert until(lambda: len(s.load()["profiles"]) == 2)
+    saved = s.load()["profiles"][1]
+    s.check("Music brings its own theme", saved["name"] == "Music"
+            and (saved["theme"]["palette"], saved["theme"]["effect"]) == ("spectrum", "music"))
+    s.check("its controls and the way back fill the bottom row",
+            [(k["key"], k.get("plugin") or k["profile"]) for k in saved["keys"]]
+            == list(enumerate(("previous-track", "play-pause", "next-track", "mute", "Work"), 10)))
+    s.check("the deck shows it and its helper runs", until(lambda: deck.images[0] != work and s.processes("--plugin visual:music")))
+    w.resize(1200, 860)
+    w.shot("music-added.png")
+    w.click_on(UNDO)
+    s.check("one Undo removes Music and stops its helper", until(lambda: s.config.read_bytes() == before and deck.images[0] == work
+                                                                  and not s.processes("--plugin visual:music")))
+    s.check("no volume changed", not changes.exists() and app.alive())

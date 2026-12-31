@@ -46,6 +46,9 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Config
 <allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/>
 </policy></busconfig>"""
 
+GNOME = "org.gnome.ScreenSaver"
+IDLE = "org.gnome.Mutter.IdleMonitor"
+
 WATCHER = Gio.DBusNodeInfo.new_for_xml(
     """<node><interface name="org.kde.StatusNotifierWatcher">
 <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
@@ -69,6 +72,8 @@ class Deck:
         self.link, self.model = link, model
         self.drawn = collections.Counter()
         self.images = {}
+        self.order = []  # the keys in the order they were drawn
+        self.pause = 0  # seconds that each picture takes, to act as a slow deck
         self.main, self.sub = pty.openpty()
         tty.setraw(self.sub)
         os.symlink(os.ttyname(self.sub), link)
@@ -103,6 +108,8 @@ class Deck:
                 if last == 1:
                     self.images[key] = parts[key]
                     self.drawn[key] += 1
+                    self.order.append(key)
+                    time.sleep(self.pause)
 
     def wire_key(self, key):
         """The first Stream Deck counts each row from the right."""
@@ -211,6 +218,48 @@ class Desktop:
         for p in reversed(self.processes):
             p.terminate()
             p.wait()
+
+
+class Screen:
+    """Answers for how long nobody touched the desktop, and whether it is locked."""
+    def __init__(self, s):
+        self.idle = 0
+        self.locked = False
+        self.queries = []
+        # Mutter already owns the real idle monitor on the harness bus.
+        path = s.folder / "run/screen"
+        config = s.folder / "screen.conf"
+        config.write_text(BUS_CONFIG.format(path=path))
+        self.daemon = subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork"], env=s.env)
+        s.desktop.processes.append(self.daemon)
+        assert until(path.exists)
+        self.address = s.env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={path}"
+        self.ready = threading.Event()
+        s.desktop.loop.get_context().invoke_full(GLib.PRIORITY_DEFAULT, self.serve)
+        assert self.ready.wait(5)
+
+    def serve(self):
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        self.bus = Gio.DBusConnection.new_for_address_sync(self.address, flags, None, None)
+        self.bus.set_exit_on_close(False)
+        for name, path, method, kind in [(GNOME, "/org/gnome/ScreenSaver", "GetActive", "b"),
+                                         (IDLE, "/org/gnome/Mutter/IdleMonitor/Core", "GetIdletime", "t")]:
+            info = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{name}"><method name="{method}">'
+                                                f'<arg type="{kind}" direction="out"/></method></interface></node>')
+            self.bus.register_object(path, info.interfaces[0], self.answer, None, None)
+            self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                               GLib.Variant("(su)", (name, 0)), None, Gio.DBusCallFlags.NONE, 3000, None)
+        self.ready.set()
+        return False
+
+    def answer(self, _bus, _sender, _path, _interface, method, _args, invocation):
+        self.queries.append(method)
+        value = GLib.Variant("(b)", (self.locked,)) if method == "GetActive" else GLib.Variant("(t)", (self.idle,))
+        invocation.return_value(value)
+
+    def lock(self, locked):
+        self.locked = locked
+        self.bus.emit_signal(None, "/org/gnome/ScreenSaver", GNOME, "ActiveChanged", GLib.Variant("(b)", (locked,)))
 
 
 class App:
@@ -467,16 +516,21 @@ class Session:
 
     def __enter__(self):
         folder = self.folder
-        for name in ("run", "config/blooddeck", "data", "home"):
+        for name in ("run", "config/blooddeck", "data", "home", "no-sound"):
             (folder / name).mkdir(parents=True)
         (folder / "run").chmod(0o700)
         self.config = folder / "config/blooddeck/config.json"
         self.device = folder / "deck"
         (folder / "typed").touch()
+        # Never listen to the real computer. This one hears nothing, and a test can put its own before it.
+        recorder = folder / "no-sound/pw-record"
+        recorder.write_text("#!/bin/sh\nexec /usr/bin/sleep infinity\n")
+        recorder.chmod(0o755)
         real_cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
         self.env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "BLOODDECK_SOCKET")}
         self.env.update(HOME=str(folder / "home"), XDG_CONFIG_HOME=str(folder / "config"), XDG_DATA_HOME=str(folder / "data"),
-                        XDG_RUNTIME_DIR=str(folder / "run"), XDG_CACHE_HOME=real_cache, GSETTINGS_BACKEND="memory",
+                        XDG_RUNTIME_DIR=str(folder / "run"), XDG_CACHE_HOME=real_cache,
+                        PATH=f"{folder}/no-sound:{os.environ['PATH']}", GSETTINGS_BACKEND="memory",
                         BLOODDECK_DEVICE=str(self.device), BLOODDECK_UINPUT=str(folder / "typed"),
                         BLOODDECK_MONITOR=str(folder / "monitor"), BLOODDECK_PRODUCT=self.model.product,
                         BLOODDECK_PLACES=str(folder / "places"))

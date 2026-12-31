@@ -1,23 +1,32 @@
 namespace blooddeck.config
 
+const MK2: u32 = 0x0080
+const MINI: u32 = 0x0063
+const PEDAL: u32 = 0x0086
+
+fn deck(product: u32) -> blooddeck.devices.Model fails { NotFound } {
+    let .Some(m) = blooddeck.devices.by_product(product) else { fail NotFound {} }
+    m
+}
+
 test "templates fit every deck, only enable the keys shown and always lead back" {
     let original = parse(EXAMPLE)?
     for model in blooddeck.devices.all() {
         let slots = model.keys()
-        let cards = templates(slots)
-        assert cards.len() == 4
+        let cards = templates(model)
+        assert cards.len() == if model.pixels == 0 { 4 } else { 5 }
         for card in cards {
             let c = original.clone()
-            c.add_template(card, card.title, "more", slots)?
+            c.add_template(card, card.title, "more", model)?
             let saved = parse(format(c)?)?
             assert saved.profiles.slice(0, 2) == original.profiles && saved.start_index() == 0
             let added = saved.profiles[2]
-            assert added.name == card.title && added.keys.len() == card.keys.len() + 1
+            assert added.name == card.title && added.keys.len() == card.keys.len() + 1 && added.theme == card.theme
             assert card.keys.len() >= 2 && added.keys.len() <= slots
             let used: Set<str> = Set.new()
             for i in 0..card.keys.len() {
                 let k = added.keys[i]
-                assert k.key == i && k.plugin == card.keys[i].plugin
+                assert k.key == card.place(i, model) && k.key < slots - 1 && k.plugin == card.keys[i].plugin
                 assert k.run.is_empty() && k.hotkey.is_empty() && k.sequence.is_none()
                 if !card.keys[i].preset.is_empty() { assert k.settings == .Some(std.json.Value.parse(card.keys[i].preset)?) }
                 let _ = used.insert(k.plugin.clone())
@@ -30,14 +39,39 @@ test "templates fit every deck, only enable the keys shown and always lead back"
     }
 }
 
+test "the music template fills the bottom row, below its animation" {
+    let cases: Vec<(u32, u64, Vec<str>)> = [
+        (MINI, 3, ["play-pause", "next-track"])
+        (0x009a, 4, ["previous-track", "play-pause", "next-track"])
+        (MK2, 10, ["previous-track", "play-pause", "next-track", "mute"])
+        (0x006c, 24, ["previous-track", "play-pause", "next-track", "mute", "volume-down", "volume-up"])
+    ]
+    for (product, first, controls) in cases {
+        let m = deck(product)?
+        let card = templates(m)[4]
+        let c = parse(EXAMPLE)?
+        c.add_template(card, card.title, "main", m)?
+        let added = parse(format(c)?)?.profiles[2]
+        assert added.name == "Music" && added.theme == .Some(blooddeck.themes.Theme { palette: "spectrum", effect: "music" })
+        assert [k.plugin.clone() for k in added.keys.slice(0, controls.len())] == controls
+        assert [k.key for k in added.keys.slice(0, controls.len())] == [first + i for i in 0..controls.len()]
+        assert added.keys[controls.len()].key == m.keys() - 1 && added.keys[controls.len()].profile == "main"
+    }
+    for t in templates(deck(PEDAL)?) { assert t.theme.is_none() }
+    let one_row = deck(MK2)?
+    one_row.rows = 1
+    assert templates(one_row).len() == 4
+}
+
 test "templates choose a free name and reuse installed plugins without removing any" {
     let c = with_plugins("{\"name\":\"microphone\"},{\"name\":\"cpu\"}")?
     c.startup_profile = "main"
-    let meeting = templates(3)[0]
+    let pedal = deck(PEDAL)?
+    let meeting = templates(pedal)[0]
     for title in ["Meeting", "Meeting 2", "Meeting 3"] {
         let name = c.template_name(meeting.title)
         assert name == title
-        c.add_template(meeting, name, "main", 3)?
+        c.add_template(meeting, name, "main", pedal)?
         assert c.plugins.len() == 2 && c.startup_profile == "main"
     }
     let saved = parse(format(c)?)?
@@ -49,11 +83,13 @@ test "templates choose a free name and reuse installed plugins without removing 
 test "templates refuse external replacements only if the layout needs them" {
     let c = with_plugins("{\"name\":\"mute\",\"run\":[\"custom\"]}")?
     let prior = c.clone()
-    let meeting = templates(6)[0]
+    let mini = deck(MINI)?
+    let pedal = deck(PEDAL)?
+    let meeting = templates(mini)[0]
     assert meeting.problem(c).contains("mute")
-    assert (try c.add_template(meeting, "Meeting", "main", 6)).is_err()
-    assert (try c.add_template(meeting, "Meeting", "main", 3)).is_err()
+    assert (try c.add_template(meeting, "Meeting", "main", mini)).is_err()
+    assert (try c.add_template(meeting, "Meeting", "main", pedal)).is_err()
     assert c == prior
-    c.add_template(templates(3)[0], "Meeting", "main", 3)?
+    c.add_template(templates(pedal)[0], "Meeting", "main", pedal)?
     assert c.plugins[0] == prior.plugins[0] && c.plugins.len() == 2
 }

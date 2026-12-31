@@ -33,6 +33,11 @@ pub fn Run.new(spec: blooddeck.config.PluginSpec) -> Run {
     Run { name: spec.name.clone(), title, command: move command, bundled: spec.run.is_empty(), start_at: 1 }
 }
 
+/// The helper that sends a visual its frames, to start right away.
+pub fn Run.visual(v: blooddeck.visuals.Visual) -> Run {
+    Run { name: v.helper.clone(), title: v.title.clone(), command: ["/proc/self/exe", "--plugin", v.helper.clone()], bundled: true, start_at: 1 }
+}
+
 /// Seconds to wait after this many failures in a row: 1, 2, 4 and so on.
 pub fn wait_after(failures: u64) -> u64 {
     let wait: u64 = 1

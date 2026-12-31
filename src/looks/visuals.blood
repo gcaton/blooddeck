@@ -1,0 +1,44 @@
+/// Animations that fill a profile and move with numbers from a helper
+/// process, rather than with the clock.
+namespace blooddeck.visuals
+
+pub struct Visual {
+    /// Its name in `themes.EFFECTS`.
+    effect: str
+    /// The bundled plugin that sends its numbers.
+    helper: str
+    title: str
+    tip: str
+}
+
+/// Music is the only one so far, so the functions below go straight to its bars.
+pub fn all() -> Vec<Visual> {
+    [Visual { effect: "music", helper: "visual:music", title: "Music animation", tip: "Moves with the sound this computer plays. Nothing is recorded or saved." }]
+}
+
+pub fn for_effect(effect: str) -> Option<Visual> {
+    for v in all() {
+        if v.effect == effect { return .Some(v.clone()) }
+    }
+    .None
+}
+
+pub fn for_helper(name: str) -> Option<Visual> {
+    for v in all() {
+        if v.helper == name { return .Some(v.clone()) }
+    }
+    .None
+}
+
+/// How many numbers a frame has on this deck, or 0 if it can't show any.
+pub fn Visual.count(v: Visual, m: blooddeck.devices.Model) -> u64 { blooddeck.bars.count(m) }
+
+/// Everything a key's picture depends on, so equal cells need no redraw. Empty if it keeps its usual look.
+pub fn Visual.cells(v: Visual, m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
+    blooddeck.bars.cells(m, key, values)
+}
+
+/// A key's RGBA picture, where `base` is its usual background. The cells must not be empty.
+pub fn Visual.pixels(v: Visual, m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    blooddeck.bars.pixels(m, cells, p, base)
+}

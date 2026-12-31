@@ -30,7 +30,7 @@ pub const PALETTES: [Palette; 6] = [
     Palette { id: "spectrum", title: "Spectrum", stops: ["#a12544", "#9a5018", "#0b663f", "#1c529c", "#692c99"], crest: "#bc81cf", trail: "#315bea" }
 ]
 
-pub const EFFECTS: [(str, str); 4] = [("still", "Still"), ("sweep", "Sweep"), ("ripple", "Ripple"), ("wave", "Wave")]
+pub const EFFECTS: [(str, str); 5] = [("still", "Still"), ("sweep", "Sweep"), ("ripple", "Ripple"), ("wave", "Wave"), ("music", "Music")]
 pub const INTERVALS: [u64; 3] = [6, 15, 30]
 
 pub fn Theme.palette_index(t: Theme) -> u64 {
@@ -83,6 +83,9 @@ pub fn Palette.background(p: Palette, m: blooddeck.devices.Model, key: u64) -> s
     "#${std.enc.hex_str([c.r, c.g, c.b])}"
 }
 
+/// From the trailing light at 0 to the crest at 1.
+pub fn Palette.climb(p: Palette, f: f64) -> blooddeck.colors.Rgb { mix(rgb(p.trail), rgb(p.crest), f) }
+
 /// The resting part of each period needs no frame timer. Use elapsed
 /// monotonic time, so a slow deck skips frames instead of falling behind.
 const FRAME_MS: u64 = 80
@@ -97,8 +100,9 @@ pub struct Playback {
     next: u64 = 0
 }
 
+/// Visuals have no clock: they move when their helper sends something new.
 pub fn Playback.advance(mut p: Playback, theme: Theme, now: u64) {
-    if theme.effect == "still" { return }
+    if theme.effect == "still" || blooddeck.visuals.for_effect(theme.effect).is_some() { return }
     if p.start.is_none() { p.start = .Some(now) }
     let start = p.start ?? now
     let elapsed = (now - start) / 1_000_000

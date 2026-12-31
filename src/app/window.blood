@@ -346,6 +346,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
     for p in s.config.plugins {
         s.runs.push(blooddeck.supervisor.Run.new(p))
     }
+    sync_visuals(mut s)
     tend_plugins(mut s, at.socket)
     // Don't flash the active profile when starting in a locked session.
     s.power.checking = s.config.off_when_locked == .Some(true) && s.icon.fd >= 0
@@ -356,19 +357,25 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
     let reason = ""
     let exit_code: u8 = 0
     let running = true
+    let was_visible = false
     while running {
+        sync_visuals(mut s)
         if s.show_effects() { r.sample_clock() }
-        if s.show_effects() && s.advance_surface(r.now_ns()) && s.visible {
+        let moved = s.show_effects() && (s.advance_surface(r.now_ns()) || s.advance_live())
+        // Light can have moved while the window was hidden, and may stay as it is now.
+        let appeared = s.visible && !was_visible
+        was_visible = s.visible
+        if s.show_effects() && s.visible && (moved || appeared) {
             let _ = r.with_window(ui.app.MAIN) { mut w =>
                 let side = s.model.side().to_u64()
                 for l in mut s.surface.lights {
-                    if l.changed && l.phase.is_some() { l.picture = w.replace_image(l.picture, l.pixels, side, side) }
+                    if (l.changed || appeared) && l.phase.is_some() { l.picture = w.replace_image(l.picture, l.pixels, side, side) }
                 }
             }
             r.invalidate_all()
             r.wake_now()
         }
-        sync_deck(mut s, mut renderer)
+        if sync_deck(mut s, mut renderer) { r.wake_now() }
         let unused = std.mem.take(mut s.closing)
         running = r.next(
             mut s,
@@ -381,7 +388,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                 if s.sequence.pause_ms != 0 {
                     sh.every("delay ${s.sequence.ticket}", std.time.millis(s.sequence.pause_ms.to_i64()), .ResumeStep { ticket: s.sequence.ticket })
                 }
-                if s.show_effects() { sh.at("frame", s.surface.playback.next, .Frame) }
+                if s.show_effects() && s.visual().is_none() { sh.at("frame", s.surface.playback.next, .Frame) }
                 if s.transfer.stage == .Working { sh.every("transfer", std.time.millis(100), .TransferReady) }
                 if s.opening() is .Some(spot) { sh.every("hold $spot", std.time.millis(500), .Hold { spot }) }
                 if s.typed > 0 { sh.every("settle", std.time.millis(400), .Settle) }
@@ -392,7 +399,9 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
             },
             { _, s, mut v => draw(s, mut v) },
             { mut s, move msg, mut cmds =>
-                if !(msg is .Frame) { s.looks_due = true }
+                // Neither a timer for light nor a visual's frames change what the form shows.
+                let light = msg is .Frame || (msg is .PluginReady { fd } && is_helper(s, fd))
+                if !light { s.looks_due = true }
                 match msg {
                     .Frame => {}
                     .Replay => { s.surface.playback = blooddeck.themes.Playback {} }

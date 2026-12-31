@@ -9,16 +9,25 @@ pub struct Surface {
     playback: blooddeck.themes.Playback = blooddeck.themes.Playback {}
     lights: Vec<Light> = []
     edge: Vec<f64> = []
+    /// The latest frame from a visual's helper.
+    values: Vec<u64> = []
+    /// The key to go on with when drawing ran out of time.
+    resume: u64 = 0
 }
 
 pub struct Light {
     tile: blooddeck.themes.Tile
+    /// What a visual last drew here, or empty.
+    cells: Vec<u64> = []
     phase: Option<u64> = .None
     shade: (u8, u8, u8)
     pixels: Vec<u8> = []
     foreground: Option<blooddeck.render.Foreground> = .None
     picture: ui.ImageId = ui.ImageId.none()
+    /// Whether the pixels are new in this round of the loop, for the window.
     changed: bool = false
+    /// Whether the deck still has to be sent them, which can take several rounds.
+    stale: bool = false
     rim: bool = false
 }
 
@@ -79,12 +88,16 @@ pub fn State.prepare_surface(mut s: State, restart: bool) {
     let backgrounds = [palette.background(s.model, key) for key in 0..s.model.keys()]
     let lights: Vec<Light> = []
     if theme.effect != "still" {
+        let live = s.visual_for(theme.effect).is_some()
         for key in 0..s.model.keys() {
-            lights.push(Light { tile: blooddeck.themes.pattern(theme.effect, s.model, key), shade: (0, 0, 0) })
+            let tile = if live { blooddeck.themes.Tile {} } else { blooddeck.themes.pattern(theme.effect, s.model, key) }
+            lights.push(Light { tile, shade: (0, 0, 0) })
         }
     }
     let edge: Vec<f64> = if theme.edges && !lights.is_empty() { blooddeck.themes.edge_mask(s.model.side()) } else { [] }
-    s.surface = Surface { product: s.model.product, theme, backgrounds, lights, edge }
+    // The helper won't repeat a frame just because the palette changed.
+    let values: Vec<u64> = if theme.effect == s.surface.theme.effect && s.surface.product == s.model.product { s.surface.values.clone() } else { [] }
+    s.surface = Surface { product: s.model.product, theme, backgrounds, lights, edge, values }
     s.forget_drawn()
 }
 
@@ -98,8 +111,10 @@ pub fn State.show_effects(s: State) -> bool {
 }
 
 /// Only keys touched by the band get new pixels. A held key or a colour
-/// explicitly chosen for this state always wins over an effect.
+/// explicitly chosen for this state always wins over an effect. Visuals
+/// are drawn by `advance_live`.
 pub fn State.advance_surface(mut s: State, now: u64) -> bool {
+    if s.visual().is_some() { return false }
     s.surface.playback.advance(s.surface.theme, now)
     let changed = false
     for key in 0..s.surface.lights.len() {
@@ -119,7 +134,97 @@ pub fn State.advance_surface(mut s: State, now: u64) -> bool {
         s.surface.lights[key].shade = shade
         s.surface.lights[key].rim = rim
         s.surface.lights[key].changed = true
+        s.surface.lights[key].stale = true
         changed = true
     }
     changed
+}
+
+/// The visual on the current profile, if its animation is one.
+pub fn State.visual(s: State) -> Option<blooddeck.visuals.Visual> { s.visual_for(s.surface.theme.effect) }
+
+fn State.visual_for(s: State, effect: str) -> Option<blooddeck.visuals.Visual> {
+    for v in s.visuals {
+        if v.effect == effect { return .Some(v.clone()) }
+    }
+    .None
+}
+
+/// What a visual's helper needs to know while its frames can be seen, or nothing if it should stop.
+pub fn State.wanted_view(s: State, helper: str) -> Option<std.json.Value> {
+    let .Some(v) = s.visual() else { return .None }
+    if v.helper != helper || v.count(s.model) == 0 || !s.show_effects() { return .None }
+    let view = std.json.object()
+    view.push("columns", std.json.Value.from_u64(s.model.columns))
+    view.push("rows", std.json.Value.from_u64(s.model.rows))
+    .Some(view.finish())
+}
+
+/// A wanted view as text, to compare with `Peer.told`.
+pub fn told(view: Option<std.json.Value>) -> str { if view is .Some(v) { v.encode() } else { "" } }
+
+/// Forgets the latest frame if this helper sent it. One for another visual stays.
+pub fn State.forget_frame(mut s: State, helper: str) {
+    if s.visual() is .Some(v) && v.helper == helper { s.surface.values = [] }
+}
+
+/// Takes a frame for `advance_live` to draw. Refuses one that is late, from
+/// another helper, for another size of deck, or with a value over 100.
+pub fn State.put_frame(mut s: State, helper: str, values: Vec<u64>) -> bool {
+    let .Some(v) = s.visual() else { return false }
+    if v.helper != helper || values.is_empty() || values.len() != v.count(s.model) { return false }
+    for value in values {
+        if value > 100 { return false }
+    }
+    s.surface.values = values.clone()
+    true
+}
+
+/// Only keys whose lit segments changed get new pixels. The first frame also
+/// darkens the keys where nothing is lit. A held key or one
+/// with its own colour stays still, whatever the theme's `edges` says.
+pub fn State.advance_live(mut s: State) -> bool {
+    let .Some(v) = s.visual() else { return false }
+    let changed = false
+    for key in 0..s.surface.lights.len() {
+        let still = s.held[key] || !s.own_color(key).is_empty()
+        let cells: Vec<u64> = if still { [] } else { v.cells(s.model, key, s.surface.values) }
+        let shade = if cells.is_empty() { (0u8, 0u8, 0u8) } else { blooddeck.render.shade(s.look(key), s.themed(key)) }
+        s.surface.lights[key].changed = false
+        if s.surface.lights[key].cells == cells && s.surface.lights[key].shade == shade { continue }
+        let pixels: Vec<u8> = if cells.is_empty() { [] } else {
+            v.pixels(s.model, cells, blooddeck.themes.PALETTES[s.surface.theme.palette_index()], shade)
+        }
+        s.surface.lights[key].pixels = move pixels
+        s.surface.lights[key].phase = if cells.is_empty() { .None } else { .Some(0) }
+        s.surface.lights[key].cells = move cells
+        s.surface.lights[key].shade = shade
+        s.surface.lights[key].changed = true
+        s.surface.lights[key].stale = true
+        changed = true
+    }
+    changed
+}
+
+/// Everything a key's picture on the deck depends on, except for moving light.
+pub fn State.wanted(s: State, key: u64) -> str { "${s.held[key]} ${s.color_on(key)} ${s.icon_names[key]} ${s.labels[key]}" }
+
+/// Whether drawing this key can wait for the next round. A held key can't.
+pub fn State.is_live(s: State, key: u64) -> bool {
+    key < s.surface.lights.len() && !s.held[key] && (s.surface.lights[key].stale || s.surface.lights[key].phase.is_some())
+}
+
+/// The keys whose picture on the deck is out of date. Those that can wait come last, starting where
+/// drawing stopped, so that each gets its turn on a slow deck.
+pub fn State.to_draw(s: State) -> Vec<u64> {
+    let first: Vec<u64> = []
+    let live: Vec<u64> = []
+    for i in 0..s.model.keys() {
+        let key = (s.surface.resume + i) % s.model.keys()
+        let stale = key < s.surface.lights.len() && s.surface.lights[key].stale
+        if !stale && s.drawn[key] == s.wanted(key) { continue }
+        if s.is_live(key) { live.push(key) } else { first.push(key) }
+    }
+    first.append_move(live)
+    first
 }

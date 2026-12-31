@@ -1,0 +1,202 @@
+/// Turns the sound that is playing into equaliser bars. It keeps only the last moment of sound, and does no input or output.
+namespace blooddeck.spectrum
+
+/// Samples a second.
+pub const RATE: u64 = 48000
+
+/// Samples looked at for each frame, a power of two. More tell low notes apart better but answer later.
+priv const WINDOW: u64 = 4096
+/// The bands are spaced evenly by pitch from the lowest frequency, up to this many times as high.
+priv const LOWEST: f64 = 40.0
+priv const REACH: f64 = 400.0
+/// Decibels an octave that lower bands are turned down, as music is louder there. The top of the range stays as it is:
+/// raising the treble instead would lift faint noise over the silence threshold.
+priv const TILT: f64 = 3.0
+/// Decibels from an empty bar to a full one.
+priv const SPAN: f64 = 45.0
+/// The loudness of a full bar follows the music, but never goes below the floor. While the loudest band is below the
+/// silence threshold, every bar goes to zero. One value can't do both: a floor high enough to keep faint noise flat
+/// leaves quiet music with low bars. Both in dBFS, tilted.
+priv const FLOOR: f64 = -75.0
+priv const SILENCE: f64 = -95.0
+/// Decibels a second it falls when the music gets quieter: the whole span in 10 seconds.
+priv const EASE: f64 = 4.5
+/// How much of a rise is still left after 50 ms.
+priv const LAG: f64 = 0.3
+/// Points a second that bars and peaks fall, and the milliseconds a peak stays up first.
+priv const FALL: f64 = 160.0
+priv const PEAK_FALL: f64 = 60.0
+priv const HOLD: f64 = 400.0
+
+/// The FFT bins of one band, `to` not included.
+@derive(Copy)
+priv struct Band {
+    from: u64
+    to: u64
+    /// Decibels to add for the tilt, never more than 0.
+    tilt: f64
+}
+
+@derive(Copy)
+priv struct Bar {
+    level: f64 = 0.0
+    peak: f64 = 0.0
+    /// Milliseconds since the level last reached the peak.
+    held: f64 = 0.0
+}
+
+pub struct Analyser {
+    /// The last samples, from -1 to 1. The oldest is at `next`, and is overwritten first.
+    priv samples: Vec<f64>
+    priv next: u64 = 0
+    /// The first half of a sample whose second half hasn't come yet.
+    priv half: Option<u8> = .None
+    /// The loudness of a full bar, in dBFS after the tilt.
+    priv full: f64 = FLOOR
+    priv bars: Vec<Bar>
+    priv bands: Vec<Band>
+    /// Worked out once: the Hann window, the FFT's turns and where it wants each sample.
+    priv hann: Vec<f64>
+    priv cosines: Vec<f64>
+    priv sines: Vec<f64>
+    priv places: Vec<u64>
+    /// The FFT's working space.
+    priv re: Vec<f64>
+    priv im: Vec<f64>
+}
+
+pub fn Analyser.new(bars: u64) -> Analyser {
+    let a = Analyser {
+        samples: Vec.filled(WINDOW, 0.0)
+        bars: Vec.filled(bars, Bar {})
+        bands: []
+        hann: []
+        cosines: []
+        sines: []
+        places: []
+        re: Vec.filled(WINDOW, 0.0)
+        im: Vec.filled(WINDOW, 0.0)
+    }
+    for i in 0..bars {
+        a.bands.push(band(i, bars))
+    }
+    for i in 0..WINDOW {
+        let (s, c) = std.f64.sin_cos(std.f64.TAU * i.to_f64() / WINDOW.to_f64())
+        // Scaled so that a tone at full volume measures 1.
+        a.hann.push((1.0 - c) * 2.0 / WINDOW.to_f64())
+        if i < WINDOW / 2 {
+            a.cosines.push(c)
+            a.sines.push(0.0 - s)
+        }
+        // The place is the number's bits backwards.
+        let (place, left, bit) = (0u64, i, WINDOW / 2)
+        while bit > 0 {
+            place += (left % 2) * bit
+            left /= 2
+            bit /= 2
+        }
+        a.places.push(place)
+    }
+    a
+}
+
+/// The bins of band `i` of `n`. A band too narrow to have one gets the nearest.
+fn band(i: u64, n: u64) -> Band {
+    let from = std.f64.ceil(edge(i.to_f64(), n)).to_u64()
+    let to = std.f64.ceil(edge(i.to_f64() + 1.0, n)).to_u64()
+    let middle = edge(i.to_f64() + 0.5, n)
+    let tilt = TILT * std.f64.log2(middle / edge(n.to_f64(), n))
+    if from < to { return Band { from, to, tilt } }
+    let nearest = std.f64.round(middle).to_u64()
+    Band { from: nearest, to: nearest + 1, tilt }
+}
+
+/// Where band `i` of `n` starts, in bins. Half a band more is its middle.
+fn edge(i: f64, n: u64) -> f64 {
+    LOWEST * std.f64.pow(REACH, i / n.to_f64()) * WINDOW.to_f64() / RATE.to_f64()
+}
+
+/// Adds sound: signed 16-bit little-endian samples of one channel. A sample may be split between two calls.
+pub fn Analyser.push(mut a: Analyser, bytes: [u8]) {
+    for b in bytes {
+        let .Some(low) = a.half else {
+            a.half = .Some(b)
+            continue
+        }
+        a.half = .None
+        a.samples[a.next] = (low.to_u16() | (b.to_u16() << 8)).to_i16().to_f64() / 32768.0
+        a.next = (a.next + 1) % WINDOW
+    }
+}
+
+/// No samples came: what is playing is silence.
+pub fn Analyser.hush(mut a: Analyser) {
+    for i in 0..WINDOW {
+        a.samples[i] = 0.0
+    }
+}
+
+/// Every bar's level and then every bar's peak, from 0 to 100, after `ms` more milliseconds.
+pub fn Analyser.frame(mut a: Analyser, ms: u64) -> Vec<u64> {
+    a.transform()
+    let loudness: Vec<f64> = Vec.with_capacity(a.bands.len())
+    let past = ms.to_f64()
+    let loudest: f64 = -200.0
+    for b in a.bands {
+        let power: f64 = 0.0
+        for i in b.from..b.to {
+            power = std.f64.max(power, a.re[i] * a.re[i] + a.im[i] * a.im[i])
+        }
+        // The smallest amount only keeps silence from being minus infinity.
+        let db = 10.0 * std.f64.log10(power + 1.0e-20) + b.tilt
+        loudest = std.f64.max(loudest, db)
+        loudness.push(db)
+    }
+    a.full = std.f64.max(std.f64.max(a.full - EASE * past / 1000.0, FLOOR), loudest)
+    let risen = 1.0 - std.f64.pow(LAG, past / 50.0)
+    let out: Vec<u64> = Vec.with_capacity(a.bars.len() * 2)
+    for i in 0..a.bars.len() {
+        let wanted = if loudest < SILENCE { 0.0 } else { std.f64.clamp((loudness[i] - a.full + SPAN) / SPAN * 100.0, 0.0, 100.0) }
+        a.bars[i] = moved(a.bars[i], wanted, risen, past)
+        out.push(std.f64.round(a.bars[i].level).to_u64())
+    }
+    for b in a.bars {
+        out.push(std.f64.round(b.peak).to_u64())
+    }
+    out
+}
+
+/// A bar on its way to the level it should have.
+fn moved(b: Bar, wanted: f64, risen: f64, past: f64) -> Bar {
+    let level = if wanted > b.level { b.level + (wanted - b.level) * risen } else { std.f64.max(wanted, b.level - FALL * past / 1000.0) }
+    if level >= b.peak { return Bar { level, peak: level } }
+    let held = b.held + past
+    let falling = std.f64.clamp(held - HOLD, 0.0, past)
+    Bar { level, peak: std.f64.max(level, b.peak - PEAK_FALL * falling / 1000.0), held }
+}
+
+/// Splits the samples into frequencies, in `re` and `im`: a radix-2 FFT.
+fn Analyser.transform(mut a: Analyser) {
+    for i in 0..WINDOW {
+        a.re[a.places[i]] = a.samples[(a.next + i) % WINDOW] * a.hann[i]
+        a.im[i] = 0.0
+    }
+    let half: u64 = 1
+    while half < WINDOW {
+        let step = WINDOW / 2 / half
+        let start: u64 = 0
+        while start < WINDOW {
+            for k in 0..half {
+                let (c, s) = (a.cosines[k * step], a.sines[k * step])
+                let (i, j) = (start + k, start + k + half)
+                let (re, im) = (a.re[j] * c - a.im[j] * s, a.re[j] * s + a.im[j] * c)
+                a.re[j] = a.re[i] - re
+                a.im[j] = a.im[i] - im
+                a.re[i] += re
+                a.im[i] += im
+            }
+            start += half * 2
+        }
+        half *= 2
+    }
+}

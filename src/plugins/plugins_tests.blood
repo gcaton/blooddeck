@@ -80,3 +80,9 @@ test "a malformed view never leaves a plugin accepting presses" {
     let huge = std.text.from_utf8(Vec.filled(MAX_LINE, 97u8))?
     assert view_lines(appear([PluginKey { key: 1, label: move huge, settings: .Null }]), true).is_none()
 }
+
+test "a frame keeps its values and problem, and other messages carry neither" {
+    let m = std.json.decode<Message>(encode(set_frame([0, 7, 100], "no sound")))?
+    assert m.event == "set_frame" && m.values == [0, 7, 100] && m.problem == "no sound"
+    assert !encode(set_label(1, "x")).contains("values")
+}

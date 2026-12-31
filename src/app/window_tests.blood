@@ -139,3 +139,34 @@ test "many profiles show the ones around the current" {
         assert place(scene, strip.child("previous"))?.x >= EDGE - 1.0 && new.x + new.w <= place(scene, side())?.x - EDGE + 1.0
     }
 }
+
+test "only a visual's helper can report a problem with a frame, and the next good frame clears it" {
+    let s = example()?
+    let .Some(v) = blooddeck.visuals.for_effect("music") else { fail NotFound {} }
+    s.runs = [blooddeck.supervisor.Run.visual(v), blooddeck.supervisor.Run.new(blooddeck.config.PluginSpec { name: "p", run: ["p"] })]
+    s.peers = [blooddeck.plugins.Peer { fd: 8, name: v.helper.clone() }, blooddeck.plugins.Peer { fd: 9, name: "p" }]
+    assert is_helper(s, 8) && !is_helper(s, 9) && !is_helper(s, 10)
+    // No visual is showing, so there is nothing to draw it on.
+    take_frame(mut s, 8, blooddeck.plugins.set_frame([], "Install pw-record"), 1)
+    take_frame(mut s, 9, blooddeck.plugins.set_frame([], "Not a helper"), 1)
+    assert s.runs[0].problem == "Install pw-record" && s.runs[1].problem.is_empty()
+    take_frame(mut s, 8, blooddeck.plugins.set_frame([0], ""), 1)
+    assert s.runs[0].problem.is_empty() && s.runs[0].updated.is_none()
+}
+
+test "the health of a visual's helper follows the frames that can be drawn" {
+    let s = example()?
+    let .Some(v) = blooddeck.visuals.for_effect("music") else { fail NotFound {} }
+    s.config.profiles[s.profile].theme = .Some(blooddeck.themes.Theme { effect: "music" })
+    s.show_profile(s.profile)
+    s.runs = [blooddeck.supervisor.Run.visual(v)]
+    s.peers = [blooddeck.plugins.Peer { fd: 8, name: v.helper.clone() }]
+    s.health_now = 5
+    assert s.health(s.runs[0]).connection == "Connected to blooddeck"
+    let nothing = Vec.filled(v.count(s.model), 0u64)
+    take_frame(mut s, 8, blooddeck.plugins.set_frame(nothing, "Can't listen"), 5)
+    take_frame(mut s, 8, blooddeck.plugins.set_frame([0], ""), 5)
+    assert s.health(s.runs[0]).update == "No successful update yet"
+    take_frame(mut s, 8, blooddeck.plugins.set_frame(nothing, ""), 5)
+    assert s.health(s.runs[0]).update == "Updated just now" && s.health(s.runs[0]).problem.is_empty()
+}

@@ -1,0 +1,51 @@
+/// Starts, stops and informs the helpers behind full-profile visuals.
+namespace blooddeck.window
+
+/// Runs a helper for each visual the config uses and tells it when its frames can be seen, and at what
+/// size. Checked on every round of the loop, since edits, locks, hidden windows, profile switches and
+/// new decks all change the answer.
+fn sync_visuals(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcSys } {
+    for v in s.visuals.clone() {
+        let running = false
+        for r in s.runs {
+            if r.name == v.helper { running = true }
+        }
+        let used = s.config.uses_effect(v.effect)
+        if used && !running { s.runs.push(blooddeck.supervisor.Run.visual(v)) }
+        if !used && running { stop_plugin(mut s, v.helper) }
+        let wanted = blooddeck.state.told(s.wanted_view(v.helper))
+        let lost: Vec<i32> = []
+        for i in 0..s.peers.len() {
+            if s.peers[i].name == v.helper && s.peers[i].told != wanted && !send_view(mut s, i) { lost.push(s.peers[i].fd) }
+        }
+        for fd in lost {
+            drop_peer(mut s, fd)
+        }
+    }
+}
+
+/// Whether a visual's helper is at the other end of `fd`.
+fn is_helper(s: blooddeck.state.State, fd: i32) -> bool {
+    for p in s.peers {
+        if p.fd != fd { continue }
+        for v in s.visuals {
+            if v.helper == p.name { return true }
+        }
+    }
+    false
+}
+
+/// Takes the newest of the frames that arrived together. Its problem counts even if nothing can be drawn,
+/// but only a frame that can be drawn and has no problem is an update.
+fn take_frame(mut s: blooddeck.state.State, fd: i32, frame: blooddeck.plugins.Message, now: u64) {
+    if !is_helper(s, fd) { return }
+    for p in s.peers {
+        if p.fd != fd { continue }
+        let updated = s.put_frame(p.name, frame.values) && frame.problem.trim().is_empty()
+        for r in mut s.runs {
+            if r.name != p.name { continue }
+            r.problem = blooddeck.state.short_note(frame.problem)
+            if updated { r.updated = .Some(now) }
+        }
+    }
+}

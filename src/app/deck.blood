@@ -116,41 +116,60 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc
     finish_turn(mut s, turn)
 }
 
-/// Draws every deck key whose picture is out of date.
-fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.os.Libc, ui.WindowHost } {
-    if s.deck < 0 || s.model.pixels == 0 || s.power.checking { return }
+/// How long to go on drawing moving light before looking for presses again.
+const SLICE_NS: u64 = 25_000_000
+
+/// Draws the deck keys whose picture is out of date. Returns whether it stopped early, with moving light
+/// left for the next round.
+fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.os.Libc, ui.WindowHost } {
+    if s.deck < 0 || s.model.pixels == 0 || s.power.checking { return false }
     if s.power.mode == .Off {
         if !blank_deck(mut s) { lose_deck(mut s) }
-        return
+        return false
     }
     s.blanked = false
     r.fit(s.model.side())
-    for key in 0..s.model.keys() {
-        let paint = blooddeck.render.Paint { look: s.look(key), color: s.color_on(key) }
-        let want = "${s.held[key]} ${paint.color} ${s.icon_names[key]} ${s.labels[key]}"
-        let animated = key < s.surface.lights.len()
-        if s.drawn[key] == want {
-            if !animated || !s.surface.lights[key].changed { continue }
-        } else if animated { s.surface.lights[key].foreground = .None }
-        try {
-            let pixels: Vec<u8> = []
-            if animated && s.surface.lights[key].phase.is_some() {
-                if s.surface.lights[key].foreground.is_none() {
-                    let f = r.foreground(s.labels[key], s.icons, s.icon_on(key), blooddeck.colors.is_light(paint.color))?
-                    s.surface.lights[key].foreground = .Some(move f)
-                }
-                if s.surface.lights[key].foreground is .Some(f) { pixels = f.over(r.side, s.surface.lights[key].pixels) }
-            } else if s.icon_on(key) is .Some(i) { pixels = r.icon_pixels(s.labels[key], paint, s.icons[i])? } else { pixels = r.pixels(s.labels[key], paint) }
-            blooddeck.hid.draw(s.deck, s.model, key, blooddeck.art.key_picture(s.model, pixels)?)?
-        } catch {
-            std.os.Errno { .. } => {
-                lose_deck(mut s)
-                return
-            }
-            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Could not draw ${s.place(key)}" }
+    let start = std.sys.Clock.now()
+    let moved = false
+    for key in s.to_draw() {
+        let live = s.is_live(key)
+        if live && moved && std.sys.Clock.now() - start >= SLICE_NS {
+            s.surface.resume = key
+            return true
         }
-        s.drawn[key] = move want
+        if !send_key(mut s, mut r, key) {
+            lose_deck(mut s)
+            return false
+        }
+        if live { moved = true }
     }
+    false
+}
+
+/// Draws one key on the deck. Returns false if the deck is gone.
+fn send_key(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer, key: u64) -> bool needs { std.os.Libc, ui.WindowHost } {
+    let paint = blooddeck.render.Paint { look: s.look(key), color: s.color_on(key) }
+    let want = s.wanted(key)
+    let animated = key < s.surface.lights.len()
+    if animated && s.drawn[key] != want { s.surface.lights[key].foreground = .None }
+    try {
+        let pixels: Vec<u8> = []
+        if animated && s.surface.lights[key].phase.is_some() {
+            if s.surface.lights[key].foreground.is_none() {
+                let f = r.foreground(s.labels[key], s.icons, s.icon_on(key), blooddeck.colors.is_light(paint.color))?
+                s.surface.lights[key].foreground = .Some(move f)
+            }
+            if s.surface.lights[key].foreground is .Some(f) { pixels = f.over(r.side, s.surface.lights[key].pixels) }
+        } else if s.icon_on(key) is .Some(i) { pixels = r.icon_pixels(s.labels[key], paint, s.icons[i])? } else { pixels = r.pixels(s.labels[key], paint) }
+        blooddeck.hid.draw(s.deck, s.model, key, blooddeck.art.key_picture(s.model, pixels)?)?
+    } catch {
+        std.os.Errno { .. } => return false
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Could not draw ${s.place(key)}" }
+    }
+    // A picture that can't be made isn't tried again until something on the key changes.
+    if animated { s.surface.lights[key].stale = false }
+    s.drawn[key] = move want
+    true
 }
 
 /// Some decks remain readable at their lowest brightness. Send an actual

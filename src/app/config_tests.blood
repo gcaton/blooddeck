@@ -231,3 +231,10 @@ test "nonblank names are unique among profiles and among plugins" {
     assert reason(text.replace("Team", "  ")) == "profile 2 needs a name"
     assert reason(text.replace("cpu", "")) == "plugin 2 needs a name"
 }
+
+test "a plugin can't take the place of a visual's helper" {
+    for run in ["", ",\"run\":[\"x\"]"] {
+        let text = "{\"profiles\":[{\"name\":\"a\",\"keys\":[]}],\"plugins\":[{\"name\":\"visual:music\"$run}]}"
+        assert reason(text) == "visual: names are kept for the app"
+    }
+}

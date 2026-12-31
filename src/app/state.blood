@@ -188,6 +188,8 @@ pub struct State {
     closing: Vec<i32> = []
     /// The plugins the config asks for.
     runs: Vec<blooddeck.supervisor.Run> = []
+    /// The full-profile visuals there are. Only tests change them.
+    visuals: Vec<blooddeck.visuals.Visual> = blooddeck.visuals.all()
     /// Settings from plugins that aren't in the config file yet.
     unsaved: Vec<blooddeck.config.KeySettings> = []
     /// Processes told to stop that haven't exited yet.

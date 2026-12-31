@@ -22,7 +22,16 @@ def key_image(deck, key):
     return Image.open(io.BytesIO(deck.images[key])).convert("RGB")
 
 
+def recorder(s, does):
+    """Replaces the stand-in for pw-record in one step, since the helper may be starting it."""
+    new = s.folder / "recorder"
+    new.write_text(f"#!/bin/sh\n{does}\n")
+    new.chmod(0o755)
+    new.rename(s.folder / "no-sound/pw-record")
+
+
 with Session() as s:
+    recorder(s, "exit 1")
     s.save(dict(profiles=[
         dict(name="Studio", keys=[
             dict(key=0, icon="blooddeck:folder", label="Files"),
@@ -113,4 +122,21 @@ with Session() as s:
     s.check("one profile can opt out of motion", deck.drawn == still)
     deck.tap(3)
     s.check("a physical profile change starts the inherited animation", until(lambda: deck.drawn[1] > still[1] + 3, 3))
+
+    w.click_on(SETTINGS)
+    w.click_on(EFFECT + "segments/pick4")
+    s.check("the fifth animation is music", until(lambda: s.load()["theme"]["effect"] == "music"))
+    s.check("it says what it does", until(lambda: w.place(THEME + "visual/tip")))
+    s.check("and offers nothing that needs a clock", not any(w.places(
+        THEME + "interval", THEME + "edges", EFFECT + "head/replay")))
+    s.check("it says why it can't listen", until(lambda: w.place(THEME + "visual/error")))
+    w.middle(THEME + "visual/error")
+    w.shot("music-problem.png")
+    recorder(s, "exec /usr/bin/sleep infinity")
+    s.check("until it can", until(lambda: not w.place(THEME + "visual/error"), 12) and w.place(THEME + "visual/tip"))
+    w.middle(THEME + "visual/tip")
+    w.shot("music-theme.png")
+    w.click_on(EFFECT + "segments/pick1")
+    s.check("a sweep has its choices back", until(lambda: w.place(THEME + "interval")) and w.place(THEME + "edges")
+            and not w.place(THEME + "visual"))
     s.check("the window stays responsive", app.alive())

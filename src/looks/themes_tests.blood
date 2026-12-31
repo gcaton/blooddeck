@@ -35,6 +35,14 @@ test "a delayed frame skips ahead and a resting effect wakes once for the next p
     assert p.phase.is_none() && p.next == start + 18_000_000_000
 }
 
+test "music is a known effect that no clock moves" {
+    let t = Theme { effect: "music" }
+    assert t.problem().is_empty()
+    let p = Playback {}
+    p.advance(t, 2112)
+    assert p.phase.is_none() && p.next == 0
+}
+
 test "a sweep advances across pixels and a ripple starts in the middle" {
     let m = blooddeck.devices.usual()
     let first = pattern("sweep", m, 0)
