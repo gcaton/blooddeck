@@ -1,0 +1,83 @@
+/// A fixed OBS action reads the current state, writes at most once and
+/// verifies the result. No part of an action survives a lost connection.
+namespace blooddeck.remote
+
+struct StudioAction {
+    ticket: Option<u64> = .None
+    recording: Option<bool> = .None
+    scene: str = ""
+    request: str = ""
+    id: u64 = 0
+    wrote: bool = false
+    deadline: u64 = 0
+}
+
+fn StudioAction.active(a: StudioAction) -> bool { a.recording.is_some() || !a.scene.is_empty() }
+
+fn recording_goal(action: str) -> Option<bool> {
+    match action {
+        "start-recording" => .Some(true)
+        "stop-recording" => .Some(false)
+        _ => .None
+    }
+}
+
+fn fixed_action(action: str, scene: str) -> bool {
+    recording_goal(action).is_some() || ((action == "scene" || action.is_empty()) && !scene.is_empty())
+}
+
+pub fn can_control_obs(settings: std.json.Value) -> bool {
+    fixed_action(field(settings, "action"), field(settings, "scene"))
+}
+
+fn Board.request_goal(mut p: Board, kind: str) {
+    p.serial += 1
+    p.goal.id = p.serial
+    p.goal.request = kind.clone()
+    let scene = if kind == "SetCurrentProgramScene" { p.goal.scene.clone() } else { "" }
+    p.outbox.push(obs_request(p.serial, kind, scene))
+}
+
+fn Board.check_goal(mut p: Board) {
+    if !p.goal.active() { return }
+    let kind = if p.goal.recording.is_some() { "GetRecordStatus" } else { "GetSceneList" }
+    p.request_goal(kind)
+}
+
+fn Board.begin_goal(mut p: Board, action: str, scene: str, ticket: Option<u64>) -> bool {
+    if p.name != "obs" || p.goal.active() || !fixed_action(action, scene) { return false }
+    let recording = recording_goal(action)
+    p.goal = StudioAction { ticket, recording, scene: if recording.is_none() { scene.clone() } else { "" } }
+    p.warning = ""
+    if p.online { p.check_goal() }
+    true
+}
+
+fn Board.end_goal(mut p: Board, problem: str) {
+    if !p.goal.active() { return }
+    if p.goal.ticket is .Some(ticket) { p.reply = blooddeck.plugins.complete(ticket, problem) }
+    p.goal = StudioAction {}
+    p.warning = problem.clone()
+}
+
+/// A notification or an unrelated status response may update the face, but
+/// only an answer to this particular request can authorise the next step.
+fn Board.confirm_goal(mut p: Board, kind: str, id: str, success: bool) {
+    if !p.goal.active() || kind != p.goal.request || id != "${p.goal.id}" { return }
+    if !success { return p.end_goal("OBS refused $kind") }
+    if kind != "GetRecordStatus" && kind != "GetSceneList" { return p.check_goal() }
+    let change = ""
+    if p.goal.recording is .Some(want) {
+        let .Some(on) = p.obs.recording else { return p.end_goal("OBS did not report the recording state") }
+        if want && on && p.obs.paused { return p.end_goal("Recording is paused. Resume it in OBS.") }
+        if on == want { return p.end_goal("") }
+        change = if want { "StartRecord" } else { "StopRecord" }
+    } else {
+        if !p.obs.has(p.goal.scene) { return p.end_goal("OBS scene unavailable") }
+        if p.obs.current == p.goal.scene { return p.end_goal("") }
+        change = "SetCurrentProgramScene"
+    }
+    if p.goal.wrote { return p.end_goal("OBS did not confirm the change") }
+    p.goal.wrote = true
+    p.request_goal(change)
+}

@@ -62,9 +62,12 @@ fn Board.hear_obs(mut p: Board, packet: std.json.Value, password: str) {
     }
     if op == 2 && p.started && !p.online {
         p.online = true
-        p.ask_obs("GetSceneList")
-        p.ask_obs("GetRecordStatus")
-        p.ask_obs("GetStreamStatus")
+        if !p.keys.is_empty() {
+            p.ask_obs("GetSceneList")
+            p.ask_obs("GetRecordStatus")
+            p.ask_obs("GetStreamStatus")
+        }
+        p.check_goal()
         return
     }
     if !p.online { return }
@@ -83,9 +86,11 @@ fn Board.hear_obs(mut p: Board, packet: std.json.Value, password: str) {
     }
     if op != 7 { return }
     let kind = field(d, "requestType")
+    let id = field(d, "requestId")
     let status = part(d, "requestStatus")
     if !(part(status, "result").as_bool() ?? false) {
         p.warning = "OBS refused ${brief(kind, 40)}. Check its settings and retry."
+        p.confirm_goal(kind, id, false)
         return
     }
     let data = part(d, "responseData")
@@ -111,22 +116,25 @@ fn Board.hear_obs(mut p: Board, packet: std.json.Value, password: str) {
             p.obs.paused = part(data, "outputPaused").as_bool() ?? false
         }
         "GetStreamStatus" => p.obs.streaming = part(data, "outputActive").as_bool()
-        "SetCurrentProgramScene" => p.ask_obs("GetSceneList")
+        "SetCurrentProgramScene" => { if !p.goal.active() { p.ask_obs("GetSceneList") } }
         "ToggleRecord" => p.ask_obs("GetRecordStatus")
         "ToggleStream" => p.ask_obs("GetStreamStatus")
         _ => {}
     }
+    p.confirm_goal(kind, id, true)
 }
 
 fn Studio.display(s: Studio, k: Key) -> Display {
     let status = "Program scene: ${brief(s.current, 80)}"
-    if k.action == "record" || k.action == "stream" || k.action == "live" {
-        let record = k.action == "record"
+    let goal = recording_goal(k.action)
+    let record = k.action == "record" || goal.is_some()
+    if record || k.action == "stream" || k.action == "live" {
         let active = if record { s.recording } else { s.streaming }
         let .Some(on) = active else { return Display { label: "Checking", icon: "obs", detail: "Waiting for OBS status.", problem: "Waiting for OBS status." } }
         let label = if record { if s.paused { "Paused" } else if on { "Recording" } else { "Stopped" } } else if on { "Live" } else { "Offline" }
         let icon = if record && s.paused { "pause" } else if on { "record" } else { "obs" }
-        return Display { label: label.clone(), icon, detail: "OBS · $label · $status", on: active }
+        let title = if goal is .Some(start) { "${if start { "Start rec" } else { "Stop rec" }}\n$label" } else { label.clone() }
+        return Display { label: move title, icon, detail: "OBS · $label · $status", on: active }
     }
     if k.target.is_empty() { return Display { label: "Pick scene", icon: "obs", detail: status, problem: "Pick a scene." } }
     if !s.has(k.target) { return Display { label: "No scene", icon: "cross", detail: "Scene not found. $status", problem: "Scene not found." } }

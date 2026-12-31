@@ -35,6 +35,7 @@ pub fn Config.can_use(c: Config, key: Key) -> bool {
     match key.plugin {
         "macro" => blooddeck.measuring.text(settings, "repeat").is_empty()
         "microphone" => blooddeck.bundled.mic_target(settings).is_some()
+        "obs" => blooddeck.remote.can_control_obs(settings)
         "hue" => blooddeck.hue.controllable(settings)
         "audio-device" | "keylight" | "monitor" | "mute" | "volume-up" | "volume-down" | "play-pause" | "next-track" | "previous-track" => true
         _ => false

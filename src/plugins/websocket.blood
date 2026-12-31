@@ -66,7 +66,7 @@ enum Next { Stay, Retry, Quit, Lost, Refused, Missing }
 
 /// When the profile changes, keep a connection only if it still serves
 /// the requested state. A home subscription belongs to a set of entity IDs.
-fn Board.input(mut p: Board, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, ms: i32, connecting: bool) -> Next needs { std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+fn Board.input(mut p: Board, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, ms: i32, connecting: bool) -> Next needs { std.sys.Net, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, std.os.Errno } {
     let batch = std.os.poll_batch(deck.borrow().raw_fd(), std.os.POLLIN)
     if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), ms)? == 0 { return .Stay }
     let bytes = std.bytes.Bytes.new()
@@ -75,7 +75,15 @@ fn Board.input(mut p: Board, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, 
     let .Some(messages) = peer.from_host(bytes.view_of()) else { return .Quit }
     for m in messages {
         if m.event == "retry" { next = .Retry }
+        if m.event == "cancel" && m.ticket.is_some() && m.ticket == p.goal.ticket {
+            p.end_goal("OBS action cancelled")
+            next = .Retry
+        }
         if m.event == "appear" {
+            if p.goal.active() {
+                p.end_goal("OBS action cancelled on view change")
+                next = .Retry
+            }
             let keys = [key_for(p.name, k) for k in m.keys]
             if keys.is_empty() || !connecting || (p.name != "obs" && entities(keys) != entities(p.keys)) { next = .Retry }
             for k in mut keys {
@@ -88,15 +96,34 @@ fn Board.input(mut p: Board, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, 
             }
             p.keys = move keys
         }
+        if m.event == "invoke" && m.ticket is .Some(ticket) {
+            let settings = m.settings.clone() ?? std.json.Value.Null
+            if (connecting && next != .Stay) || !p.begin_goal(field(settings, "action"), field(settings, "scene"), .Some(ticket)) {
+                std.sys.Net.send(deck, blooddeck.plugins.complete(ticket, "OBS action unavailable"))?
+            } else if !connecting { next = .Retry }
+        }
         if m.event == "key_down" && next == .Stay { p.press(m.key) }
     }
+    if p.goal.active() && p.goal.deadline == 0 { p.goal.deadline = std.sys.Clock.now() + 15 * SECOND }
     next
+}
+
+fn Board.respond(mut p: Board, deck: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    if p.reply.is_empty() { return }
+    std.sys.Net.send(deck, p.reply)?
+    p.reply = ""
 }
 
 fn Board.exchange(mut p: Board, mut child: std.sys.IoChild, deck: std.os.Fd, mut peer: blooddeck.plugins.Peer, secret: str) -> Next needs { std.sys.Net, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let line = std.bytes.Bytes.new()
     let deadline = std.sys.Clock.now() + 12 * SECOND
     loop {
+        p.respond(deck)?
+        if p.keys.is_empty() && !p.goal.active() { return .Retry }
+        if p.goal.active() && std.sys.Clock.now() >= p.goal.deadline {
+            p.end_goal("Timed out waiting for OBS")
+            return .Lost
+        }
         if !p.online && std.sys.Clock.now() >= deadline { return .Lost }
         let next = p.input(deck, mut peer, 0, true)?
         if next != .Stay { return next }
@@ -146,22 +173,34 @@ pub fn serve(name: str) needs { std.sys.Unix, std.sys.Net, std.sys.Process, std.
     loop {
         let next = p.input(deck, mut peer, wait, false)?
         if next == .Quit { return }
-        if p.keys.is_empty() { wait = -1
+        p.respond(deck)?
+        if p.keys.is_empty() && !p.goal.active() { wait = -1
             continue }
         if next != .Retry && wait < 0 { continue }
         let .Some(login) = blooddeck.accounts.saved(name) else {
+            p.end_goal("Set up the OBS connection first")
+            p.respond(deck)?
             p.paint(deck, "Set up", "Save the server and credential below to connect.")?
-            wait = 5000
+            wait = if p.keys.is_empty() { -1 } else { 5000 }
             continue
         }
         let result = p.connect(deck, mut peer, login)?
         if result == .Quit { return }
         let why = p.warning.clone()
+        p.end_goal(match result {
+            .Missing => "OBS needs Python and websocket-client"
+            .Refused => "OBS sign-in failed"
+            .Retry => "OBS action cancelled"
+            _ => "Lost the OBS connection"
+        })
+        p.respond(deck)?
         p = Board { name: name.clone(), keys: p.keys.clone(), scenes_changed: name == "obs" }
         for k in mut p.keys {
             k.value = ""
             k.unit = ""
         }
+        if p.keys.is_empty() { wait = -1
+            continue }
         if result == .Retry { wait = 0
             continue }
         wait = -1

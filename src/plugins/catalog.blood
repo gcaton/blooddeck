@@ -332,7 +332,11 @@ pub fn all() -> Vec<Entry> {
             Setting { name: "other", caption: "Alternate with", source: "audio-device", picks: [pick("\"\"", "No second device")] }
         ] }
         Entry { name: "obs", presses: true, about: "Switches scenes, controls recording and shows live OBS Studio status.", options: [
-            setting("action", "A press", [pick("\"scene\"", "Switch to scene"), pick("\"record\"", "Toggle recording"), pick("\"live\"", "Show stream status only"), pick("\"stream\"", "Start or stop streaming")])
+            setting("action", "A press", [
+                pick("\"scene\"", "Switch to scene"), pick("\"record\"", "Toggle recording")
+                pick("\"live\"", "Show stream status only"), pick("\"stream\"", "Start or stop streaming")
+                pick("\"start-recording\"", "Start recording"), pick("\"stop-recording\"", "Stop recording")
+            ])
             Setting { name: "scene", caption: "Program scene", picks: [pick("\"\"", "Choose a scene")], source: "obs", over: "action", among: ["\"scene\""] }
         ] }
         Entry { name: "home-assistant", presses: true, about: "Shows Home Assistant sensors and controls lights, switches and scenes.", options: [

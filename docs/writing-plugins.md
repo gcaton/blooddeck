@@ -221,7 +221,10 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   Use the supplied `settings` instead of looking up the visible key at that position. Send
   `{"event":"complete","ticket":17}` after finishing ticket 17, or include a non-empty `label` with
   the failure reason. The host accepts only the pending ticket from the selected connection.
-  On a macro timeout, the host sends `cancel` with the outstanding ticket to release held keys and stop playback.
+  On a macro or OBS timeout, the host sends `cancel` with the outstanding ticket. Stop outstanding
+  work and release any held inputs. OBS supports `scene` with a selected scene, `start-recording`
+  and `stop-recording`. It checks current state, sends at most one change and matches the request ID
+  on the confirmation. A lost connection drops the action, even if OBS reconnects.
   Only bundled actions explicitly allowed by `Config.can_use` can be steps.
 - The service editor sends `retry` to reconnect and `sign_out` to forget a local pairing or token.
   For Hue, `pair` carries an optional local IPv4 address in `label`. The plugin pairs after a

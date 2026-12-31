@@ -24,6 +24,10 @@ class Server:
         self.seen, self.errors, self.connections, self.closed = [], [], 0, 0
         self.current = "Camera"
         self.recording = False
+        self.refuse = ""
+        self.drop = ""
+        self.hold = ""
+        self.pending = None
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
         self.listener.listen()
@@ -80,6 +84,12 @@ class Server:
             self.send(dict(op=2, d=dict(negotiatedRpcVersion=1)))
             return
         kind = d["requestType"]
+        if kind == self.drop:
+            self.conn.shutdown(socket.SHUT_RDWR)
+            return
+        if kind == self.refuse:
+            self.send(dict(op=7, d=dict(requestType=kind, requestId=d["requestId"], requestStatus=dict(result=False))))
+            return
         answer = {}
         if kind == "GetSceneList":
             answer = dict(currentProgramSceneName=self.current, scenes=[dict(sceneName=s) for s in ["Camera", "Slides"]])
@@ -87,10 +97,16 @@ class Server:
             self.current = d["requestData"]["sceneName"]
         if kind == "ToggleRecord":
             self.recording = not self.recording
+        if kind in ("StartRecord", "StopRecord"):
+            self.recording = kind == "StartRecord"
         if kind in ("GetRecordStatus", "GetStreamStatus"):
             answer = dict(outputActive=self.recording if kind == "GetRecordStatus" else False, outputPaused=False)
-        self.send(dict(op=7, d=dict(requestType=kind, requestId=d["requestId"], requestStatus=dict(result=True),
-                                    responseData=answer)))
+        response = dict(op=7, d=dict(requestType=kind, requestId=d["requestId"], requestStatus=dict(result=True),
+                                    responseData=answer))
+        if kind == self.hold:
+            self.pending = response
+            return
+        self.send(response)
 
     def home(self, msg):
         if msg["type"] == "auth":
@@ -189,3 +205,74 @@ with Session() as s:
     deck.tap(6)
     s.check("both services resume on return", until(lambda: home.connections == 2 and obs.connections == 3))
     s.check("no protocol errors", not obs.errors and not home.errors, (obs.errors, home.errors))
+
+
+with Session() as s:
+    obs = Server(True)
+    s.config.with_name("obs.json").write_text(json.dumps(dict(url=obs.url, secret="studio123")))
+    log = s.folder / "finished"
+    log.touch()
+    finished = lambda: len(log.read_text().splitlines())
+    count = lambda kind: sum(msg["d"].get("requestType") == kind for msg in obs.seen)
+    studio = [dict(key=0, plugin="obs", settings=dict(action="start-recording")),
+              dict(key=1, plugin="obs", settings=dict(action="stop-recording")),
+              dict(key=2, plugin="obs", settings=dict(action="scene", scene="Slides")),
+              dict(key=3, run=["sh", "-c", f"echo done >> {log}"]), dict(key=4, profile="Home")]
+    plan = lambda *keys: [dict(profile="Studio", key=k) for k in keys]
+    home = [dict(key=0, sequence=plan(2, 0, 3)), dict(key=1, sequence=plan(1, 3)),
+            dict(key=2, sequence=plan(0, 3)), dict(key=4, profile="Studio")]
+    s.save(dict(profiles=[dict(name="Studio", keys=studio), dict(name="Home", keys=home)],
+                plugins=[dict(name="obs")]))
+    deck = s.plug_in()
+    app = s.start("--hidden")
+    assert until(lambda: len(deck.drawn) == 15 and len(obs.seen) >= 4)
+    deck.tap(0)
+    assert until(lambda: obs.recording and count("GetRecordStatus") >= 3)
+    deck.tap(0)
+    s.check("a second direct Start reads the state and leaves recording on",
+            until(lambda: count("GetRecordStatus") >= 4) and obs.recording and count("StartRecord") == 1)
+    deck.tap(1)
+    assert until(lambda: not obs.recording and count("StopRecord") == 1)
+    deck.tap(4)
+    assert until(lambda: obs.closed == obs.connections)
+    obs.hold = "StartRecord"
+    deck.tap(0)
+    assert until(lambda: obs.pending is not None), (obs.seen, obs.errors)
+    s.check("a hidden scene and recording step wait for the matching reply",
+            obs.current == "Slides" and obs.recording and finished() == 0)
+    obs.hold = ""
+    obs.send(obs.pending)
+    assert until(lambda: finished() == 1 and obs.closed == obs.connections)
+    deck.tap(0)
+    s.check("repeating a Studio preset avoids a second write and closes its temporary connection",
+            until(lambda: finished() == 2 and obs.closed == obs.connections) and
+            count("SetCurrentProgramScene") == 1 and count("StartRecord") == 2)
+    obs.refuse = "StopRecord"
+    deck.tap(1)
+    assert until(lambda: count("StopRecord") == 2 and obs.closed == obs.connections)
+    s.check("a refused stop prevents later actions", finished() == 2 and obs.recording)
+    obs.refuse = ""
+    deck.tap(1)
+    assert until(lambda: finished() == 3 and not obs.recording)
+    obs.drop = "StartRecord"
+    deck.tap(2)
+    assert until(lambda: count("StartRecord") == 3 and obs.closed == obs.connections)
+    obs.drop = ""
+    deck.tap(4)
+    assert until(lambda: obs.closed < obs.connections and count("GetStreamStatus") >= 2)
+    time.sleep(.5)
+    s.check("returning to OBS cannot replay a lost action", count("StartRecord") == 3 and
+            not obs.recording and finished() == 3 and not obs.errors, obs.errors)
+    deck.tap(4)
+    assert until(lambda: obs.closed == obs.connections)
+    obs.pending = None
+    obs.hold = "GetRecordStatus"
+    deck.tap(2)
+    assert until(lambda: obs.pending is not None)
+    obs.hold = ""
+    deck.tap(4)
+    assert until(lambda: count("GetStreamStatus") >= 3)
+    s.check("changing profiles during the initial read cancels the write",
+            count("StartRecord") == 3 and not obs.recording and finished() == 3)
+    s.check("a Studio preset never toggles recording or streaming",
+            not count("ToggleRecord") and not count("ToggleStream") and app.alive())

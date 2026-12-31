@@ -25,6 +25,8 @@ struct Board {
     serial: u64 = 0
     outbox: Vec<str> = []
     obs: Studio = Studio {}
+    goal: StudioAction = StudioAction {}
+    reply: str = ""
     scenes_changed: bool = false
 }
 
@@ -45,9 +47,13 @@ fn part(v: std.json.Value, name: str) -> std.json.Value {
 fn quote(value: str) -> str { std.json.encode(value) }
 
 fn Board.press(mut p: Board, key: u64) {
-    if !p.online { return }
+    if !p.online || p.goal.active() { return }
     for k in p.keys {
         if k.key != key { continue }
+        if p.name == "obs" && recording_goal(k.action).is_some() {
+            let _ = p.begin_goal(k.action, "", .None)
+            return
+        }
         let request = if p.name == "obs" { p.obs.press(k, p.serial + 1) } else { home_press(k, p.serial + 1) }
         if request.is_empty() { return }
         p.warning = ""

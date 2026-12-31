@@ -237,7 +237,7 @@ pub fn Editor.states(e: Editor) -> Option<(str, str)> {
             _ => .Some(("On", "Off"))
         }
         "obs" => match e.picked("action") {
-            "\"record\"" => .Some(("Recording", "Stopped"))
+            "\"record\"" | "\"start-recording\"" | "\"stop-recording\"" => .Some(("Recording", "Stopped"))
             "\"scene\"" => .Some(("Active", "Inactive"))
             _ => .Some(("Live", "Offline"))
         }

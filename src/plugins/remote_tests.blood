@@ -41,6 +41,47 @@ test "OBS requires authentication and scene names survive JSON escaping" {
     assert field(part(part(req, "d"), "requestData"), "sceneName") == name
 }
 
+test "fixed OBS steps wait for their own response and confirmed state" {
+    let p = Board { name: "obs", online: true }
+    assert p.begin_goal("start-recording", "", .Some(91))
+    assert p.outbox.len() == 1 && p.outbox[0].contains("GetRecordStatus")
+    assert !p.begin_goal("stop-recording", "", .Some(92))
+    p.obs.recording = .Some(false)
+    p.confirm_goal("GetRecordStatus", "other", true)
+    p.confirm_goal("GetSceneList", "1", true)
+    assert p.outbox.len() == 1 && p.reply.is_empty()
+    p.confirm_goal("GetRecordStatus", "1", true)
+    assert p.outbox[1].contains("StartRecord")
+    p.confirm_goal("StartRecord", "2", true)
+    assert p.outbox[2].contains("GetRecordStatus") && p.reply.is_empty()
+    p.obs.recording = .Some(true)
+    p.confirm_goal("GetRecordStatus", "3", true)
+    assert p.reply == blooddeck.plugins.complete(91, "") && !p.goal.active()
+    assert p.begin_goal("start-recording", "", .Some(93))
+    p.confirm_goal("GetRecordStatus", "4", true)
+    assert p.outbox.len() == 4 && p.reply == blooddeck.plugins.complete(93, "")
+    p.obs.paused = true
+    assert p.begin_goal("start-recording", "", .Some(94))
+    p.confirm_goal("GetRecordStatus", "5", true)
+    assert p.outbox.len() == 5 && p.reply.contains("paused") && !p.goal.active()
+}
+
+test "OBS never repeats a write after a mismatched readback or refusal" {
+    let p = Board { name: "obs", online: true }
+    p.obs.recording = .Some(true)
+    assert p.begin_goal("stop-recording", "", .Some(1))
+    p.confirm_goal("GetRecordStatus", "1", true)
+    p.confirm_goal("StopRecord", "2", true)
+    p.confirm_goal("GetRecordStatus", "3", true)
+    assert p.reply.contains("did not confirm") && p.outbox.len() == 3 && !p.goal.active()
+    assert p.begin_goal("scene", "Camera", .Some(2))
+    p.confirm_goal("GetSceneList", "4", false)
+    assert p.reply.contains("refused") && !p.goal.active()
+    for action in ["stream", "live", "record", "other", "scene", ""] {
+        assert !p.begin_goal(action, "", .Some(7))
+    }
+}
+
 test "Home Assistant filters subscriptions and accepts partial events and removals" {
     let p = Board { name: "home-assistant", keys: [remote_key("sensor.temp", "on"), remote_key("sensor.temp", "show"), remote_key("invalid", "toggle")] }
     p.hear_home(std.json.Value.parse("{\"type\":\"auth_required\"}")?, "secret")

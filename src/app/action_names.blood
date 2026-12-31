@@ -66,6 +66,11 @@ fn State.describe_action(s: State, k: blooddeck.config.Key) -> str {
             if press == "back" { "Seek back $seconds s" } else if press == "forward" { "Seek ahead $seconds s" } else { "Play or pause" }
         }
         "next-track" => "Next track"
+        "obs" => match blooddeck.measuring.text(settings, "action") {
+            "start-recording" => "Start OBS recording"
+            "stop-recording" => "Stop OBS recording"
+            _ => "Switch OBS to ${blooddeck.measuring.text(settings, "scene")}"
+        }
         "previous-track" => "Previous track"
         "macro" => "Run macro"
         "keylight" | "hue" => light_action(k.plugin, settings)

@@ -213,14 +213,14 @@ fn perform(mut s: blooddeck.state.State, action: blooddeck.config.Action, mut tu
     }
 }
 
-/// A macro may still have keystrokes queued when the host gives up.
+/// A macro or an OBS request can still have work queued when the host gives up.
 fn tick_actions(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcSys } {
     if s.sequence.waiting >= 0 && s.sequence.ticks == 1 {
         let cancel = blooddeck.plugins.key_event("cancel", 0)
         cancel.ticket = .Some(s.sequence.ticket)
         let lost = false
         for p in s.peers {
-            if p.fd == s.sequence.waiting && p.name == "macro" { lost = !tell(p, cancel) }
+            if p.fd == s.sequence.waiting && (p.name == "macro" || p.name == "obs") { lost = !tell(p, cancel) }
         }
         if lost {
             let fd = s.sequence.waiting

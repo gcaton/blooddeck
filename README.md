@@ -238,8 +238,8 @@ key again keeps the same device and lighting.
 A step uses the referenced key's current action. It follows a drag or a profile rename. Remove
 references before deleting a key or changing it to an unsupported action. Supported steps include
 apps and commands, hotkeys, single-run macros, audio device selection, playback controls, volume,
-fixed microphone mute and unmute,
-Key Light, Philips Hue controls and monitor actions. A profile switch must be last. Sequences can't contain other sequences.
+fixed microphone mute and unmute, OBS scene selection and fixed recording actions, Key Light,
+Philips Hue controls and monitor actions. A profile switch must be last. Sequences can't contain other sequences.
 
 Only one sequence runs at a time. A step waits for a plugin reply, up to 20 seconds or two minutes for
 a macro. Launching a program counts as starting it, without waiting for it to finish. A failure stops the
@@ -550,7 +550,8 @@ Home Assistant.
 Each optional plugin needs **Python 3 and [websocket-client](https://websocket-client.readthedocs.io/en/latest/)** on the host.
 The module must be available to `python3 -I`, including when using the Flatpak. On Fedora the package
 is `python3-websocket-client`. Each service shares one connection across its visible keys and closes it
-when the last one leaves the active profile. Changes made in the other app update the keys.
+when the last one leaves the active profile. An OBS step on a hidden profile can open a temporary
+connection for that step. Changes made in the other app update the keys.
 
 In the key editor enter a WebSocket server and its credential, then choose **Save connection**.
 Leave the address blank for the local default. Use `wss://hostname:port` for a remote server with
@@ -561,8 +562,12 @@ Redirects are disabled. Changing the address requires entering the credential ag
 - **OBS Studio** uses the [OBS WebSocket 5 protocol](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md).
   In OBS, open **Tools → WebSocket Server Settings**, enable the server and authentication, and copy
   its password. The default is `ws://127.0.0.1:4455`. Choose a program scene from the list,
-  toggle recording or show streaming status. Only **Start or stop streaming** controls the stream.
-  The check mark identifies the active scene.
+  toggle recording or show streaming status. For a repeatable preset, choose **Start recording**
+  or **Stop recording**. A multi-action checks the selected scene or recording state, changes it
+  only if needed and waits for confirmation. If a recording is paused, **Start recording** asks
+  you to resume it in OBS and ends the sequence. A failed or lost reply also ends the sequence. Check OBS
+  before retrying, since a lost reply can follow a successful action. Only **Start or stop streaming**
+  controls the stream, by direct press. The check mark identifies the active scene.
 - **Home Assistant** uses the [Home Assistant WebSocket API](https://contributors.home-assistant.io/core/internals/websocket-api/).
   Create a long-lived access token in your Home Assistant profile. The default is `ws://127.0.0.1:8123`.
   The plugin adds `/api/websocket` and subscribes to the entity IDs on the active profile.
