@@ -27,3 +27,13 @@ test "a microphone keeps its node identity apart from its changeable default" {
     assert inspected("id 0, type unknown").is_none()
     assert inspected("default missing").is_none()
 }
+
+test "fixed microphone actions need a matching volume readback" {
+    assert confirms_mute("Volume: 0.58 [MUTED]\n", true)
+    assert confirms_mute("Volume: 0.00\n", false)
+    assert !confirms_mute("Volume: 0.58 [MUTED]", false)
+    assert !confirms_mute("Volume: 0.58", true)
+    assert !confirms_mute("Volume: unknown", false)
+    assert !confirms_mute("No such device", false)
+    assert !confirms_mute("", true)
+}

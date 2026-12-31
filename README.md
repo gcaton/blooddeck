@@ -238,6 +238,7 @@ key again keeps the same device and lighting.
 A step uses the referenced key's current action. It follows a drag or a profile rename. Remove
 references before deleting a key or changing it to an unsupported action. Supported steps include
 apps and commands, hotkeys, single-run macros, audio device selection, playback controls, volume,
+fixed microphone mute and unmute,
 Key Light, Philips Hue controls and monitor actions. A profile switch must be last. Sequences can't contain other sequences.
 
 Only one sequence runs at a time. A step waits for a plugin reply, up to 20 seconds or two minutes for
@@ -275,7 +276,7 @@ plugin's name to your [config](#config). Change or clear any keys that use it be
 | [Counter](#clocks-timers-and-counters) | `counter` | Count presses, set a starting value, step, direction and goal, or hold to reset |
 | [Volume](#audio-and-playback) | `mute` | Show the output level, toggle mute or set a fixed volume |
 | [Volume up, Volume down](#audio-and-playback) | `volume-up`, `volume-down` | Step or repeat while held, with an optional 150% ceiling for Volume up |
-| [Microphone](#audio-and-playback) | `microphone` | Toggle mute or hold to talk on a selected input |
+| [Microphone](#audio-and-playback) | `microphone` | Mute, unmute, toggle or hold to talk on a selected input |
 | [Audio device](#audio-and-playback) | `audio-device` | Set the default input or output, alternate between two or cycle |
 | [Play or pause, Next track, Previous track](#audio-and-playback) | `play-pause`, `next-track`, `previous-track` | Control the active player or a specific one, show artist and title or seek |
 | [Lock screen](#desktop-controls) | `lock` | Lock or request sleep, with an optional one-second hold before sleep |
@@ -361,6 +362,11 @@ Named devices and the **Audio device** picker need `wpctl list audio sinks` and 
 A change of default targets new streams. An existing call can stay on its original device.
 For a pair, choose two outputs or two inputs. **Volume up** and **Volume down** repeat after
 half a second if an interval is set.
+
+For repeatable presets choose **Mute microphone** or **Unmute microphone**. These work on a key
+or in a multi-action. The plugin checks the resulting state on the same input before allowing the
+next step. A toggle and Hold to talk require a direct press. While a release is waiting for a mute,
+other microphone keys cannot open the input.
 
 Hold to talk resolves the original input before unmuting it and mutes that input on release, unplug,
 profile switch or normal exit. It won't start a hold on an unidentified default input.

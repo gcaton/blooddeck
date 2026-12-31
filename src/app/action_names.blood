@@ -55,6 +55,10 @@ fn State.describe_action(s: State, k: blooddeck.config.Key) -> str {
             if other.is_empty() { "Select $first" } else { "Switch between $first and ${s.device_name(k.plugin, other)}" }
         }
         "mute" => if press == "set" { "Set volume to ${std.num.min(amount(settings, "percent", 50), 100)}%" } else { "Toggle output mute" }
+        "microphone" => {
+            let action = if press == "mute" { "Mute microphone" } else { "Unmute microphone" }
+            if device.is_empty() { action } else { "$action · ${s.device_name(k.plugin, device)}" }
+        }
         "volume-up" => "Raise volume by $step%"
         "volume-down" => "Lower volume by $step%"
         "play-pause" => {

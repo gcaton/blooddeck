@@ -34,3 +34,15 @@ test "profile changes only finish sequences and recursive references are refused
     assert (try parse_explained(STEPS.replace("\"profile\":\"tools\",\"key\":0", "\"profile\":\"home\",\"key\":0"))).is_err()
     assert (try parse_explained(STEPS.replace("\"run\":[\"example\"]", "\"label\":\"nothing\""))).is_err()
 }
+
+test "only a fixed microphone state can be a step" {
+    let text = """
+        {"profiles":[{"name":"call","keys":[{"key":0,"sequence":[{"profile":"call","key":1}]},
+        {"key":1,"plugin":"microphone","settings":{"press":"mute"}}]}],"plugins":[{"name":"microphone"}]}
+        """
+    let _ = parse(text)?
+    let _ = parse(text.replace("\"mute\"", "\"unmute\""))?
+    for press in ["", "talk", "toggle", "invalid"] {
+        assert (try parse_explained(text.replace("\"mute\"", "\"$press\""))).is_err()
+    }
+}

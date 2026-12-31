@@ -162,3 +162,51 @@ with Session() as s:
     deck.tap(2)
     time.sleep(1.7)
     s.check("a profile change cancels a delayed step", lines() == ["other", "delayed"] and app.alive())
+
+
+# A microphone step pins the input and checks the resulting state before advancing.
+with Session() as s:
+    tools = s.folder / "tools"
+    tools.mkdir()
+    log = tools / "log"
+    log.touch()
+    lines = lambda: log.read_text().splitlines()
+    wpctl = tools / "wpctl"
+    wpctl.write_text(r"""#!/bin/sh
+case "$1" in
+    list) printf '32\tboom\tAudio/Source\t \n33\twebcam\tAudio/Source\t*\n' ;;
+    inspect) printf 'id 33, type PipeWire:Interface:Node\n * node.name = "webcam"\n' ;;
+    set-mute)
+        echo "$2 $3" >> "$TOOLS/log"
+        if [ ! -e "$TOOLS/ignore" ]; then echo "$3" > "$TOOLS/$2"; fi ;;
+    get-volume)
+        if [ "$(/bin/cat "$TOOLS/$2")" = 1 ]; then echo 'Volume: 0.60 [MUTED]'; else echo 'Volume: 0.60'; fi ;;
+    *) exit 1 ;;
+esac
+""")
+    wpctl.chmod(0o755)
+    s.env.update(TOOLS=str(tools), PATH=f"{tools}:{s.env['PATH']}")
+    home = [dict(key=i, sequence=[ref(i), ref(2)]) for i in (0, 1)]
+    home.append(dict(key=3, plugin="microphone", settings=dict(device="boom", press="mute")))
+    actions = [dict(key=0, plugin="microphone", settings=dict(device="boom", press="mute")),
+               dict(key=1, plugin="microphone", settings=dict(press="unmute")),
+               dict(key=2, run=["sh", "-c", 'echo done >> "$TOOLS/log"'])]
+    s.save(dict(profiles=[dict(name="Home", keys=home), dict(name="Tools", keys=actions)],
+                plugins=[dict(name="microphone")]))
+    deck = s.plug_in()
+    app = s.start("--hidden")
+    # The process exists before its hello. Wait for a real microphone face.
+    assert until(lambda: len(deck.images) == 15 and deck.images[3] != deck.images[14])
+    for i, expected in enumerate(("32 1", "32 1", "33 0", "33 0")):
+        deck.tap(i // 2)
+        assert until(lambda: len(lines()) >= (i + 1) * 2), lines()
+        s.check("a repeated microphone preset stays in the requested state", lines()[-2:] == [expected, "done"], lines())
+    (tools / "ignore").touch()
+    (tools / "32").write_text("0")
+    deck.tap(0)
+    assert until(lambda: len(lines()) >= 9)
+    time.sleep(.5)
+    s.check("unconfirmed mute stops the sequence even when the tool returned success", lines()[8:] == ["32 1"], lines())
+    (tools / "ignore").unlink()
+    deck.tap(3)
+    s.check("a direct mute also requests the fixed state", until(lambda: (tools / "32").read_text().strip() == "1"))

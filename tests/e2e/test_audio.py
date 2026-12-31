@@ -155,7 +155,7 @@ esac
     s.env.update(TOOLS=str(tools), PATH=str(tools))
     mic = key(0, "microphone", press="talk")
     s.save(dict(profiles=[dict(name="A", keys=[mic, dict(key=14, profile="B")]),
-                          dict(name="B", keys=[dict(key=1, profile="A")])],
+                          dict(name="B", keys=[dict(key=1, profile="A"), key(2, "microphone", press="unmute")])],
                 plugins=[dict(name="microphone")]))
     deck = s.plug_in()
     app = s.start("--hidden")
@@ -173,6 +173,8 @@ esac
     serial.write_text("800")
     before = ops()
     (tools / "recovered").touch()
+    deck.tap(2)
+    s.check("an unmute cannot override a pending release", before == ops(), ops())
     time.sleep(1.5)
     s.check("a retry cannot mute a different input with a reused ID", before == ops(), ops())
     serial.write_text("799")

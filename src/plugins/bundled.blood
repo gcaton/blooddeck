@@ -271,7 +271,8 @@ pub fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process,
 fn Plugin.invoke(mut p: Plugin, settings: std.json.Value) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
     if p.name == "keylight" { return p.lights.press(settings) }
     if media(p.name) { return p.tell_player(settings) }
-    if !sound(p.name) || p.name == "microphone" { return false }
+    if p.name == "microphone" { return p.set_microphone(settings) }
+    if !sound(p.name) { return false }
     let i = p.keys.len()
     p.keys.push(Shown { key: 0, context: 0, settings: settings.clone(), name: "" })
     let ok = p.adjust(i, false)
@@ -436,7 +437,14 @@ fn Plugin.face(mut p: Plugin, i: u64, now: u64) -> Face needs { std.sys.Process,
             if !own.is_empty() && !face.icon.starts_with(blooddeck.glyphs.PREFIX) { return look(settings, own, move face, move r) }
             face
         }
-        "microphone" => usual(name, microphone_label(heard))
+        "microphone" => {
+            let face = usual(name, microphone_label(heard))
+            if mic_target(settings) is .Some(muted) {
+                let action = if !own.is_empty() { own.clone() } else if muted { "Mute" } else { "Unmute" }
+                face.label = "$action\n${face.label}"
+            }
+            face
+        }
         "play-pause" => {
             let lines = heard.split("\n")
             let face = usual(name, lines[0])

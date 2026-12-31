@@ -34,6 +34,7 @@ pub fn Config.can_use(c: Config, key: Key) -> bool {
     let settings: std.json.Value = if key.settings is .Some(v) { v.clone() } else { .Null }
     match key.plugin {
         "macro" => blooddeck.measuring.text(settings, "repeat").is_empty()
+        "microphone" => blooddeck.bundled.mic_target(settings).is_some()
         "hue" => blooddeck.hue.controllable(settings)
         "audio-device" | "keylight" | "monitor" | "mute" | "volume-up" | "volume-down" | "play-pause" | "next-track" | "previous-track" => true
         _ => false

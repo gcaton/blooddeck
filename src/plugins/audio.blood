@@ -98,6 +98,8 @@ fn Plugin.adjust(mut p: Plugin, i: u64, again: bool) -> bool needs { std.sys.Pro
         let to = switch_to(nodes, device, text(settings, "other"))
         return !to.is_empty() && ask("wpctl", ["set-default", to]).is_some()
     }
+    if input && mic_target(settings).is_some() { return p.set_microphone(settings) }
+    if input && !p.mutes.is_empty() { return false }
     if input && text(settings, "press") == "talk" {
         let .Some(source) = microphone(device) else { return false }
         // Even a failed call may have unmuted the input before timing out.

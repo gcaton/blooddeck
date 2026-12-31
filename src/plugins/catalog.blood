@@ -323,8 +323,8 @@ pub fn all() -> Vec<Entry> {
         Entry { name: "volume-down", presses: true, about: "Makes the sound quieter.", options: both(both(volume_options(), count("percent", "Percent per press", 5)), [output("volume-down"), repeat_volume()]) }
         Entry { name: "next-track", presses: true, about: "Skips to the next song or video.", options: [player("next-track")] }
         Entry { name: "previous-track", presses: true, about: "Goes back to the last song or video.", options: [player("previous-track")] }
-        Entry { name: "microphone", presses: true, about: "Turns the microphone off and on for every app.", options: [
-            setting("press", "A press", [pick("\"\"", "Turns it off or on"), pick("\"talk\"", "Hold to talk")])
+        Entry { name: "microphone", presses: true, about: "Mute or unmute an input for every app. Use a fixed action in a multi-action.", options: [
+            setting("press", "A press", [pick("\"\"", "Turns it off or on"), pick("\"talk\"", "Hold to talk"), pick("\"mute\"", "Mute microphone"), pick("\"unmute\"", "Unmute microphone")])
             Setting { name: "device", caption: "Input", source: "microphone", picks: [pick("\"\"", "Default input")] }
         ] }
         Entry { name: "audio-device", presses: true, about: "Switches the default output or microphone for new streams. Choose one device or alternate between two of the same kind.", options: [

@@ -44,6 +44,34 @@ fn Microphone.mute(m: Microphone) -> bool needs { std.sys.Process, std.sys.Fs } 
     ask("wpctl", ["set-mute", m.id.clone(), "1"]).is_some()
 }
 
+/// Only fixed states can be invoked without a release or current toggle state.
+pub fn mic_target(settings: std.json.Value) -> Option<bool> {
+    match text(settings, "press") {
+        "mute" => .Some(true)
+        "unmute" => .Some(false)
+        _ => .None
+    }
+}
+
+fn confirms_mute(printed: str, muted: bool) -> bool {
+    let words = printed.trim().split(" ")
+    if words.len() < 2 || words[0] != "Volume:" { return false }
+    let level = std.num.parse_f64(words[1]) ?? return false
+    if !level.is_finite() || level < 0.0 { return false }
+    if muted { words.len() == 3 && words[2] == "[MUTED]" } else { words.len() == 2 }
+}
+
+/// Pin the input for the write and readback. A pending Hold to Talk release
+/// always has priority over an explicit request to open an input.
+fn Plugin.set_microphone(p: Plugin, settings: std.json.Value) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let .Some(muted) = mic_target(settings) else { return false }
+    if !muted && !p.mutes.is_empty() { return false }
+    let .Some(source) = microphone(text(settings, "device")) else { return false }
+    if !muted && p.held_open(source.id) { return false }
+    let changed = if muted { source.mute() } else { ask("wpctl", ["set-mute", source.id.clone(), "0"]).is_some() }
+    changed && confirms_mute(ask("wpctl", ["get-volume", source.id.clone()]) ?? "", muted)
+}
+
 /// Numeric IDs are recycled. A delayed retry needs a matching identity.
 fn Microphone.same_input(m: Microphone) -> bool needs { std.sys.Process, std.sys.Fs } {
     if !m.serial.is_empty() {

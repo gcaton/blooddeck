@@ -199,6 +199,8 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
 - The microphone sends `mute_pending` if it cannot mute the original input after Hold to Talk.
   The host keeps a warning across profile changes until `mute_restored` confirms recovery.
   Track outstanding mutes independently of the visible keys and verify the original input before retrying.
+  Only `press: "mute"` and `press: "unmute"` support `invoke`. Resolve the input once and
+  confirm the resulting mute flag on that input before replying with success.
 - `set_devices` replaces the list of discovered choices for this plugin. Give each device a stable
   `id` and a display `title`. One list can populate several pickers such as two audio outputs.
   To update just one of several different pickers, include the setting's `name`, as Hue does
