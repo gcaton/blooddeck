@@ -163,12 +163,12 @@ with Session() as s:
     app = s.start()
     w = Window(s, app)
     assert until(lambda: len(deck.images) == 15)
-    assert until(lambda: s.processes("--plugin coding-agent"))
+    # A press before the plugin has connected goes nowhere, so wait for its first reading to reach the form.
+    w.click_key(0)
+    s.check("the form tells about the agent", until(lambda: w.place("side/form/option0/detail") is not None, 15))
     before = deck.images[0]
     deck.tap(0)
     s.check("a press on the deck opens the agent and changes the key", until(lambda: len(started()) == 1 and deck.images[0] != before, 10), started())
-    w.click_key(0)
-    s.check("the form tells about the agent", until(lambda: w.place("side/form/agent") is not None))
     w.shot("coding-agent.png")
     os.kill(app.pid, signal.SIGTERM)
     until(lambda: not s.processes("--plugin coding-agent"))
