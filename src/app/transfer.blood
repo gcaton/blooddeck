@@ -13,6 +13,14 @@ fn clear_transfer(mut s: blooddeck.state.State) needs { std.sys.Fs, std.os.Libc 
     s.icon.chooser = blooddeck.tray.Chooser {}
 }
 
+/// An undo or an edit outside the window can change which programs are
+/// already configured. Never leave their old launch plan on screen.
+fn cancel_preview(mut s: blooddeck.state.State) needs { std.sys.Fs, std.os.Libc } {
+    if s.transfer.stage != .Preview { return }
+    clear_transfer(mut s)
+    s.transfer.error = "The configuration changed. Choose the file again."
+}
+
 fn choose_file(mut s: blooddeck.state.State, exporting: bool) needs { std.sys.Fs, std.os.Libc } {
     if s.panel != .Settings || s.transfer.stage != .Idle { return }
     s.open_list = ""
@@ -56,18 +64,37 @@ fn start_transfer(mut s: blooddeck.state.State, at: Places) needs { std.sys.Rand
     }
 }
 
-fn describe(c: blooddeck.config.Config) -> str {
+fn describe(c: blooddeck.config.Config, same: bool) -> str {
     let keys: u64 = 0
     for p in c.profiles { keys += p.keys.len() }
     let profiles = if c.profiles.len() == 1 { "1 profile" } else { "${c.profiles.len()} profiles" }
     let tiles = if keys == 1 { "1 key" } else { "$keys keys" }
     let plugins = if c.plugins.len() == 1 { "1 plugin" } else { "${c.plugins.len()} plugins" }
+    if same { return "$profiles · $tiles · $plugins\nThis configuration is already in use." }
     let first = c.profiles[c.start_index()].name.clone()
     let home = if first.len() > 48 { "${first[0..first.floor_char_boundary(45)]}…" } else { first.clone() }
     "$profiles · $tiles · $plugins\nOpens on $home"
 }
 
-fn await_transfer(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys.Fs, std.os.Libc } {
+/// A different deck can make more status keys visible during a preview.
+/// Always use the staged snapshot, including when recalculating visibility.
+fn review_import(mut s: blooddeck.state.State, current: str) needs { std.sys.Fs, std.os.Libc } {
+    if s.transfer.stage != .Preview { return }
+    let c = blooddeck.config.parse_explained(s.transfer.report.text) catch {
+        blooddeck.config.Invalid { reason } => {
+            clear_transfer(mut s)
+            s.transfer.error = reason
+            return
+        }
+    }
+    let same = s.transfer.report.text == current
+    s.transfer.already_in_use = same
+    let first = if same { s.profile } else { c.start_index() }
+    s.transfer.note = describe(c, same)
+    s.transfer.review = blooddeck.state.review(c, s.config, first, s.model.keys())
+}
+
+fn await_transfer(mut s: blooddeck.state.State, current: str) needs { std.sys.ProcSys, std.sys.Fs, std.os.Libc } {
     if s.transfer.stage != .Working || !blooddeck.launch.has_exited(s.transfer.pid) { return }
     s.transfer.pid = 0
     let report = try {
@@ -88,15 +115,8 @@ fn await_transfer(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.sys
     } else if s.panel != .Settings {
         clear_transfer(mut s)
     } else {
-        let c = blooddeck.config.parse_explained(report.text) catch {
-            blooddeck.config.Invalid { reason } => {
-                clear_transfer(mut s)
-                s.transfer.error = reason
-                return
-            }
-        }
         s.transfer.stage = .Preview
-        s.transfer.note = describe(c)
         s.transfer.report = move report
+        review_import(mut s, current)
     }
 }

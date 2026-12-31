@@ -84,6 +84,8 @@ pub struct Transfer {
     folder: str = ""
     pid: i32 = 0
     report: blooddeck.backup.Report = blooddeck.backup.Report {}
+    review: Review = Review {}
+    already_in_use: bool = false
     note: str = ""
     error: str = ""
 }

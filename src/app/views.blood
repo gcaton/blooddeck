@@ -130,6 +130,9 @@ pub enum Msg {
     UsePath
     CancelTransfer
     TransferReady
+    ReviewPage { page: u64 }
+    ReviewProgram { index: u64 }
+    ReviewPart { part: u64 }
     RestoreBackup
     Brightness { percent: u64 }
     StartAtLogin { on: bool }
@@ -1467,6 +1470,47 @@ fn draw_profile_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) 
     }
 }
 
+fn draw_review(r: blooddeck.state.Review, mut v: ui.View<Msg>) {
+    if r.programs.is_empty() {
+        draw_tip(mut v, "none", "No external plugin programs or key commands.")
+        return
+    }
+    draw_caption(mut v, "title", "Programs and commands")
+    draw_tip(mut v, "count", "${r.programs.len()} listed · ${r.automatic} can start immediately")
+    if r.pages() > 1 {
+        v.row("pages", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if r.page > 0 { button(mut v, "prev", "Previous", .Outlined, .Fill, 36.0, .ReviewPage { page: r.page - 1 }) }
+            draw_tip(mut v, "page", "${r.page + 1} / ${r.pages()}")
+            if r.page + 1 < r.pages() { button(mut v, "next", "Next", .Outlined, .Fill, 36.0, .ReviewPage { page: r.page + 1 }) }
+        }
+    }
+    let first = r.page * blooddeck.state.PER_PAGE
+    for i in first..std.num.min(first + blooddeck.state.PER_PAGE, r.programs.len()) {
+        let p = r.programs[i]
+        v.col("program-$i", group()) { mut v =>
+            draw_caption(mut v, "timing", p.timing())
+            draw_tip(mut v, "source", p.source)
+            if p.when == .Invalid { return }
+            if p.interval != 0 { draw_tip(mut v, "interval", "Every ${p.interval} s · timeout ${p.timeout} s") }
+            draw_caption(mut v, "executable", p.executable())
+            let open = r.expanded == .Some(i)
+            if p.words.len() > 1 || (!p.words.is_empty() && std.json.encode(p.words[0]).len() > 160) {
+                button(mut v, "details", if open { "Hide command" } else { "Show full command" }, .Outlined, .Fill, 36.0, .ReviewProgram { index: i })
+            }
+            if open && r.part < r.parts.len() {
+                draw_tip(mut v, "arguments", r.parts[r.part])
+                if r.parts.len() > 1 {
+                    v.row("parts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        if r.part > 0 { button(mut v, "prev", "Earlier", .Outlined, .Fill, 36.0, .ReviewPart { part: r.part - 1 }) }
+                        draw_tip(mut v, "part", "${r.part + 1} / ${r.parts.len()}")
+                        if r.part + 1 < r.parts.len() { button(mut v, "next", "More", .Outlined, .Fill, 36.0, .ReviewPart { part: r.part + 1 }) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn draw_transfer(t: blooddeck.state.Transfer, mut v: ui.View<Msg>) {
     draw_caption(mut v, "caption", "Configuration")
     match t.stage {
@@ -1498,7 +1542,8 @@ fn draw_transfer(t: blooddeck.state.Transfer, mut v: ui.View<Msg>) {
             draw_caption(mut v, "source", "Import $name?")
             draw_tip(mut v, "summary", t.note)
             if t.report.included > 0 { draw_tip(mut v, "pictures", "Pictures included: ${t.report.included}") }
-            draw_tip(mut v, "warning", "This replaces your current configuration. Only import files you trust. Plugins and commands can run immediately.")
+            draw_tip(mut v, "warning", "This replaces your configuration. Only import files you trust. Bundled plugins can use host tools and saved connections.")
+            v.col("review", ui.Box { gap: 14.0 }) { mut v => draw_review(t.review, mut v) }
             v.row("confirm", ui.Box { gap: 10.0 }) { mut v =>
                 button(mut v, "cancel", "Cancel", .Outlined, .Fill, TALL, .CancelTransfer)
                 button(mut v, "restore", "Replace", .Danger, .Fill, TALL, .RestoreBackup)

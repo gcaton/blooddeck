@@ -350,6 +350,13 @@ fn restore_backup(mut s: blooddeck.state.State, mut text: str, at: Places) needs
         s.transfer.error = "Save the current changes before importing."
         return
     }
+    // Even a pending brightness save can turn a no-op into a switch to
+    // the startup profile, where a different set of checks may run.
+    if s.transfer.already_in_use && text != s.transfer.report.text {
+        review_import(mut s, text)
+        s.transfer.error = "The configuration changed. Check the updated preview before replacing it."
+        return
+    }
     let show = ""
     let pictures = !s.transfer.report.staged.is_empty()
     let next = save(s.config_error, text, at.config) { _ =>
@@ -404,6 +411,7 @@ fn undo(mut s: blooddeck.state.State, mut text: str, at: Places) needs { std.sys
             return
         }
     }
+    cancel_preview(mut s)
     let same_bindings = s.bindings == before.bindings
     s.bindings = before.bindings.clone()
     text = next

@@ -1,0 +1,56 @@
+namespace blooddeck.state
+
+const CHECKS: str = """
+    {"profiles":[{"name":"Tools","keys":[
+        {"key":0,"plugin":"command-status","settings":{"command":"watch later"}}]},
+        {"name":"Calls","keys":[
+        {"key":0,"plugin":"command-status","settings":{"command":"check 'private word'","interval":0,"timeout":120}},
+        {"key":2,"plugin":"command-status","settings":{"command":"check 'private word'","interval":1,"timeout":10}},
+        {"key":7,"plugin":"command-status","settings":{"command":"watch wide"}},
+        {"key":8,"run":["launch","private word"]}]}],
+     "startup_profile":"Calls","plugins":[{"name":"command-status"},
+        {"name":"unused","run":["/opt/my plugin","--private"]},{"name":"p","run":["p"]}]}
+    """
+
+test "preview shows plugin starts, shared checks, hidden keys and press-only commands" {
+    let c = blooddeck.config.parse(CHECKS)?
+    let current = blooddeck.config.parse(TEXT)?
+    let r = review(c, current, c.start_index(), 6)
+    assert r.automatic == 2 && r.programs.len() == 6 && r.pages() == 2
+    assert r.programs[0].when == .Start && r.programs[0].source.contains("unused")
+    assert r.programs[0].executable() == "\"/opt/my plugin\""
+    assert r.programs[1].when == .Check && r.programs[1].source.contains("keys 1, 3")
+    assert r.programs[1].words == ["check", "private word"]
+    assert r.programs[1].interval == 1 && r.programs[1].timeout == 10
+    assert r.programs[2].when == .Retained && r.programs[3].when == .Later && r.programs[4].when == .Later
+    assert r.programs[5].when == .Press && r.parts.is_empty()
+    r.reveal(1)
+    assert r.parts == ["[\"check\",\"private word\"]"]
+    r.turn(1)
+    assert r.parts.is_empty() && r.expanded.is_none()
+    r.reveal(1)
+    assert r.parts.is_empty()
+    assert review(c, current, c.start_index(), 15).automatic == 3
+}
+
+test "external status replacements never pass their settings off as automatic checks" {
+    let custom = CHECKS.replace("{\"name\":\"command-status\"}", "{\"name\":\"command-status\",\"run\":[\"other\"]}")
+    let c = blooddeck.config.parse(custom)?
+    let r = review(c, blooddeck.config.parse(TEXT)?, 1, 15)
+    assert r.automatic == 2 && r.programs.len() == 4
+    assert r.programs[0].words == ["other"] && r.programs[0].when == .Start
+    let bad = blooddeck.config.parse(CHECKS.replace("watch wide", "check 'bad"))?
+    let shown = review(bad, c, 1, 15)
+    assert shown.automatic == 1 && shown.programs[shown.programs.len() - 2].when == .Invalid
+}
+
+test "reviewing very long command arguments preserves Unicode and clears them on collapse" {
+    let long = "a"
+    for _ in 0..400 { long.push("µ") }
+    let p = Program { when: .Press, source: "Calls", words: ["program", long, "", "a\nb"] }
+    let r = Review { programs: [p.clone()] }
+    r.reveal(0)
+    assert r.parts.len() > 1 && std.text.join(r.parts, "") == std.json.encode(p.words)
+    r.reveal(0)
+    assert r.parts.is_empty() && r.expanded.is_none()
+}

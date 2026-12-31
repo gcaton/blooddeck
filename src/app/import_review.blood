@@ -1,0 +1,145 @@
+/// Show configured programs from the checked snapshot without starting them.
+namespace blooddeck.state
+
+pub const PER_PAGE: u64 = 3
+
+@derive(Copy, Eq)
+pub enum Trigger {
+    Start
+    Retained
+    Check
+    Later
+    Press
+    Invalid
+}
+
+pub struct Program {
+    when: Trigger
+    source: str
+    words: Vec<str>
+    interval: u64 = 0
+    timeout: u64 = 0
+}
+
+pub struct Review {
+    programs: Vec<Program> = []
+    automatic: u64 = 0
+    page: u64 = 0
+    expanded: Option<u64> = .None
+    parts: Vec<str> = []
+    part: u64 = 0
+}
+
+pub fn Program.timing(p: Program) -> str {
+    match p.when {
+        .Start => "External plugin · starts on import"
+        .Retained => "External plugin · already configured"
+        .Check => "Automatic check · visible on import"
+        .Later => "Automatic check · when visible"
+        .Press => "On press or in a multi-action"
+        .Invalid => "Invalid check · cannot run"
+    }
+}
+
+pub fn Program.executable(p: Program) -> str {
+    if p.words.is_empty() || p.words[0].is_empty() { return "No program" }
+    short_note(std.json.encode(p.words[0]))
+}
+
+pub fn Review.pages(r: Review) -> u64 { (r.programs.len() + PER_PAGE - 1) / PER_PAGE }
+
+pub fn Review.turn(mut r: Review, page: u64) {
+    if page >= r.pages() { return }
+    r.page = page
+    r.expanded = .None
+    r.parts = []
+    r.part = 0
+}
+
+/// Long arguments and long unbroken tokens still need to fit the form. Split
+/// at character boundaries so joining the pieces recovers the exact JSON.
+pub fn Review.reveal(mut r: Review, index: u64) {
+    if index >= r.programs.len() || index / PER_PAGE != r.page { return }
+    let opened = r.expanded == .Some(index)
+    r.parts = []
+    r.part = 0
+    r.expanded = .None
+    if opened { return }
+    r.expanded = .Some(index)
+    let text = std.json.encode(r.programs[index].words)
+    let from: u64 = 0
+    while from < text.len() {
+        let to = text.floor_char_boundary(std.num.min(from + 384, text.len()))
+        r.parts.push(text[from..to].clone())
+        from = to
+    }
+}
+
+/// The status plugin shares identical checks on a profile. Show every key
+/// that uses one and the actual, bounded interval and timeout.
+struct CheckKeys {
+    check: blooddeck.bundled.Check
+    numbers: Vec<str> = []
+    visible: bool = false
+}
+
+fn checks(profile: blooddeck.config.Profile, slots: u64) -> Vec<Program> {
+    let groups: Vec<CheckKeys> = []
+    for k in profile.keys {
+        if k.plugin != "command-status" { continue }
+        let settings = k.settings.clone() ?? std.json.Value.Null
+        let check = blooddeck.bundled.check_for(settings)
+        let found = for g in mut groups {
+            if !check.matches(g.check) { continue }
+            g.numbers.push("${k.key + 1}")
+            g.visible = g.visible || k.key < slots
+            break true
+        } else { false }
+        if !found { groups.push(CheckKeys { check: move check, numbers: ["${k.key + 1}"], visible: k.key < slots }) }
+    }
+    let out: Vec<Program> = []
+    for g in groups {
+        let words: Vec<str> = blooddeck.command.split(g.check.command) ?? []
+        let invalid = words.is_empty() || words[0].is_empty()
+        let when: Trigger = if invalid { .Invalid } else if g.visible { .Check } else { .Later }
+        let key = if g.numbers.len() == 1 { "key" } else { "keys" }
+        let source = "${short_note(std.json.encode(profile.name))} · $key ${std.text.join(g.numbers, ", ")}"
+        out.push(Program { when, source, words: move words, interval: g.check.interval, timeout: g.check.timeout })
+    }
+    out
+}
+
+/// Programs can be configured even when no key uses the plugin. An external
+/// replacement called command-status doesn't implement our automatic checks.
+pub fn review(c: blooddeck.config.Config, current: blooddeck.config.Config, first: u64, slots: u64) -> Review {
+    let immediate: Vec<Program> = []
+    let later: Vec<Program> = []
+    let manual: Vec<Program> = []
+    let status = false
+    for p in c.plugins {
+        if p.run.is_empty() {
+            if p.name == "command-status" { status = true }
+            continue
+        }
+        let active = current.plugins.contains(p)
+        let entry = Program { when: if active { .Retained } else { .Start }, source: short_note(std.json.encode(p.name)), words: p.run.clone() }
+        if active { later.push(move entry) } else { immediate.push(move entry) }
+    }
+    for i in 0..c.profiles.len() {
+        let p = c.profiles[i]
+        if status {
+            for item in checks(p, if i == first { slots } else { 0 }) {
+                if item.when == .Check { immediate.push(item.clone()) } else { later.push(item.clone()) }
+            }
+        }
+        for k in p.keys {
+            if k.run.is_empty() { continue }
+            let source = "${short_note(std.json.encode(p.name))} · key ${k.key + 1}"
+            manual.push(Program { when: .Press, source, words: k.run.clone() })
+        }
+    }
+    let automatic = immediate.len()
+    immediate.append_move(move later)
+    immediate.append_move(move manual)
+    Review { programs: move immediate, automatic }
+}

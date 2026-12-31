@@ -204,8 +204,15 @@ and **Still**.
 1. In **Settings → Configuration**, choose **Export…** and save the JSON file. Copy it to the new PC.
 2. On the new PC, choose **Import…**. You can also pick an existing `config.json`. If your desktop has
    no file dialog, enter the full path to the file.
-3. Check the number of profiles, keys and plugins, then choose **Replace**. Only import files you trust.
-   Plugins and status commands can run immediately. **Undo** brings back the previous deck during this session.
+3. Check the startup profile and **Programs and commands** before choosing **Replace**. Only import files
+   you trust. **Undo** brings back the previous deck during this session.
+
+The preview lists external plugin programs, automatic status checks and commands triggered by a
+press or multi-action. It shows which ones can start immediately on this deck, groups identical
+checks by profile and shows the effective interval and timeout. Key numbers start at 1 in the
+window. Use **Show full command** to see the exact program and arguments as a JSON array.
+Only open it where private arguments are safe to display. Changing pages hides the arguments again.
+Previewing starts none of these programs. Bundled plugins can also use host tools and saved connections.
 
 The file includes all profiles, key positions, actions, looks, colours, themes, plugin settings and deck preferences.
 It contains readable text, including commands and any private data you put into key settings. Keep it safe.

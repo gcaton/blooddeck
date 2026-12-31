@@ -4,7 +4,7 @@ namespace blooddeck.bundled
 
 const MAX_STATUS: u64 = 4096
 
-struct Check {
+pub struct Check {
     command: str
     timeout: u64
     interval: u64
@@ -13,7 +13,7 @@ struct Check {
     failed: bool = false
 }
 
-fn check_for(settings: std.json.Value) -> Check {
+pub fn check_for(settings: std.json.Value) -> Check {
     Check {
         command: text(settings, "command")
         timeout: std.num.clamp(number(settings, "timeout", 2), 1, 10)
@@ -21,7 +21,7 @@ fn check_for(settings: std.json.Value) -> Check {
     }
 }
 
-fn Check.matches(c: Check, other: Check) -> bool {
+pub fn Check.matches(c: Check, other: Check) -> bool {
     c.command == other.command && c.timeout == other.timeout && c.interval == other.interval
 }
 

@@ -182,15 +182,48 @@ with Session() as s:
     # A standalone config can start programs. The explicit review must happen before that.
     bare = s.folder / "config.json"
     log = s.folder / "external.log"
-    bare.write_text(json.dumps({"profiles": [{"name": "old", "keys": [{"key": 4, "plugin": "ext"}]}],
-                                "plugins": [{"name": "ext", "run": ["python3", str(PLUGIN), "ext", str(log)]}]}))
+    checks = s.folder / "checks"
+    check = s.folder / "check"
+    check.write_text(f'#!/bin/sh\necho "$1" >> {checks}\necho ready\n')
+    check.chmod(0o755)
+    def status(index, arg):
+        return dict(key=index, plugin="command-status", settings=dict(command=f"{check} '{arg}'", interval=3600))
+    active = status(0, "on import")
+    active["run"] = [str(check), "only on press", "x" * 550]
+    bare.write_text(json.dumps({"profiles": [{"name": "old", "keys": [active, status(1, "on import"),
+                                                                        {"key": 4, "plugin": "ext"}, status(35, "wide")]},
+                                              {"name": "later", "keys": [status(0, "later")]}],
+                                "plugins": [{"name": "ext", "run": ["python3", str(PLUGIN), "ext", str(log)]},
+                                            {"name": "command-status"}]}))
     preview(bare)
-    time.sleep(0.3)
-    s.check("a plain config does not launch any plugin during review", not log.exists())
+    review = FORM + "review/"
+    s.check("the preview lists an external plugin and a check with private arguments hidden",
+            w.place(review + "program-0/executable") and w.place(review + "program-1/interval")
+            and not w.place(review + "program-0/arguments"))
+    w.click_on(review + "program-0/details")
+    s.check("the external program can be inspected", w.place(review + "program-0/arguments"))
+    w.click_on(review + "program-1/details")
+    s.check("opening another command hides the first one",
+            w.place(review + "program-1/arguments") and not w.place(review + "program-0/arguments"))
+    w.shot("commands.png")
+    w.click_on(review + "pages/next")
+    w.click_on(review + "program-4/details")
+    w.click_on(review + "program-4/parts/next")
+    s.check("even long arguments are available to inspect", w.place(review + "program-4/parts/prev"))
+    s.check("previewing does not run programs or checks", not log.exists() and not checks.exists())
     w.click_on(CONFIRM)
     s.check("confirmation installs and launches the plugin", until(log.exists) and s.load() == json.loads(bare.read_text()))
+    s.check("only the shared visible check starts on import", until(checks.exists) and
+            checks.read_text().splitlines() == ["on import"])
+    preview(bare)
+    w.click_on("side/form/model/brightness")
+    w.click_on(CONFIRM)
+    s.check("changing the current config turns a no-op into a fresh preview",
+            until(lambda: w.place(FORM + "error")) and w.place(CONFIRM) and "brightness" in s.load())
     w.click_on(UNDO)
-    s.check("Undo stops it", until(lambda: not s.processes(str(log))) and s.config.read_bytes() == prior)
+    s.check("Undo stops the plugin and cancels a preview that counted it as retained",
+            until(lambda: not s.processes(str(log))) and s.config.read_bytes() == prior
+            and not w.place(CONFIRM) and not staged())
     preview(plain)
     s.save({"profiles": [{"name": "edited", "keys": []}]})
     s.check("an external edit cancels a pending replacement", until(lambda: not w.place(CONFIRM))

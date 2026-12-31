@@ -382,7 +382,10 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         if s.deck < 0 {
                             let previous = s.model.keys()
                             find_deck(mut s)
-                            if previous != s.model.keys() { resize_views(mut s, previous) }
+                            if previous != s.model.keys() {
+                                resize_views(mut s, previous)
+                                review_import(mut s, config_text)
+                            }
                         }
                         tend_plugins(mut s, at.socket)
                         await_access(mut s)
@@ -392,10 +395,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                             std.Malformed { .. } => config_text.clone()
                         }
                         if now != config_text {
-                            if s.transfer.stage == .Preview {
-                                clear_transfer(mut s)
-                                s.transfer.error = "The configuration changed. Choose the file again."
-                            }
+                            cancel_preview(mut s)
                             config_text = move now
                             use_config(mut s, config_text, s.profile_name(), at)
                             // The changes made here may not fit what is in the file now.
@@ -651,7 +651,12 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                     }
                     .UsePath => start_transfer(mut s, at)
                     .CancelTransfer => { if s.transfer.stage != .Working { clear_transfer(mut s) } }
-                    .TransferReady => await_transfer(mut s)
+                    .TransferReady => await_transfer(mut s, config_text)
+                    .ReviewPage { page } => s.transfer.review.turn(page)
+                    .ReviewProgram { index } => s.transfer.review.reveal(index)
+                    .ReviewPart { part } => {
+                        if part < s.transfer.review.parts.len() { s.transfer.review.part = part }
+                    }
                     .RestoreBackup => restore_backup(mut s, mut config_text, at)
                     .StartAtLogin { on } => start_at_login(mut s, on)
                     .Preference { pick } => {
