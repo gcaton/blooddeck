@@ -7,6 +7,12 @@ namespace blooddeck.config
 pub struct Step {
     profile: str
     key: u64
+    /// Wait before this action, after the preceding step has completed.
+    @std.Json(omit_empty: true) delay_ms: Option<u64> = .None
+}
+
+fn Step.at(step: Step, profile: str, key: u64) -> Step {
+    Step { profile: profile.clone(), key, delay_ms: step.delay_ms }
 }
 
 pub fn Config.lookup(c: Config, step: Step) -> Option<Key> {

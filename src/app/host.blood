@@ -234,6 +234,7 @@ fn tick_actions(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcS
 /// performs one step in its own process and the event loop waits for its reply.
 fn advance(mut s: blooddeck.state.State, mut turn: Option<u64>) needs { std.sys.ProcSys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } {
     while s.sequence.next < s.sequence.steps.len() {
+        if s.pause_step() { return }
         let step = s.sequence.steps[s.sequence.next].clone()
         let .Some(k) = s.config.lookup(step) else { return s.step_failed("Key removed") }
         if !s.config.can_use(k) { return s.step_failed("Unavailable action") }

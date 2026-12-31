@@ -7,6 +7,7 @@ pub struct Sequence {
     steps: Vec<blooddeck.config.Step> = []
     next: u64 = 0
     waiting: i32 = -1
+    pause_ms: u64 = 0
     ticket: u64 = 0
     ticks: u64 = 0
     label: str = ""
@@ -30,7 +31,7 @@ pub fn State.tick_sequence(mut s: State) {
 }
 
 pub fn State.start_steps(mut s: State, key: u64, steps: Vec<blooddeck.config.Step>) -> bool {
-    if s.sequence.waiting >= 0 {
+    if s.sequence.waiting >= 0 || s.sequence.pause_ms != 0 {
         s.status = "A multi-action is running"
         return false
     }
@@ -40,6 +41,26 @@ pub fn State.start_steps(mut s: State, key: u64, steps: Vec<blooddeck.config.Ste
         s.step_failed("Choose a step first")
         return false
     }
+    true
+}
+
+/// Consume the delay in the private copy of the plan. A queued timer from
+/// before a profile or config change must not resume a later sequence.
+pub fn State.pause_step(mut s: State) -> bool {
+    let i = s.sequence.next
+    if i >= s.sequence.steps.len() || (s.sequence.steps[i].delay_ms ?? 0) == 0 { return false }
+    s.serial += 1
+    s.sequence.ticket = s.serial
+    s.sequence.pause_ms = s.sequence.steps[i].delay_ms ?? 0
+    s.sequence.steps[i].delay_ms = .None
+    s.sequence.ticks = 0
+    s.labels[s.sequence.key] = "Wait ${i + 1}/${s.sequence.steps.len()}"
+    true
+}
+
+pub fn State.resume_step(mut s: State, ticket: u64) -> bool {
+    if s.sequence.pause_ms == 0 || s.sequence.ticket != ticket { return false }
+    s.sequence.pause_ms = 0
     true
 }
 

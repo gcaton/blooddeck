@@ -22,3 +22,33 @@ test "a stalled step fails and its original caption returns" {
     for _ in 0..6 { s.tick_sequence() }
     assert s.labels[0] == "Go"
 }
+
+test "a paused step runs only once and an old timer cannot advance a new plan" {
+    let s = State.new(blooddeck.config.parse(TEXT)?)
+    let plan: Vec<blooddeck.config.Step> = [blooddeck.config.Step { profile: "b", key: 0, delay_ms: .Some(500) }]
+    assert s.start_steps(0, plan) && s.pause_step()
+    let ticket = s.sequence.ticket
+    s.tick_sequence()
+    assert s.sequence.pause_ms == 500 && !s.start_steps(0, plan)
+    s.show_profile(1)
+    assert !s.resume_step(ticket)
+    assert s.start_steps(0, plan) && s.pause_step()
+    assert !s.resume_step(ticket)
+    let fresh = s.sequence.ticket
+    assert s.resume_step(fresh) && !s.resume_step(fresh) && !s.pause_step()
+    assert plan[0].delay_ms == .Some(500)
+}
+
+test "step descriptions use the device name and avoid private arguments" {
+    let s = State.new(blooddeck.config.parse("""
+        {"profiles":[{"name":"Studio","keys":[
+          {"key":0,"plugin":"audio-device","settings":{"device":"usb123"}},
+          {"key":1,"run":["/opt/bin/call","private-token"]},
+          {"key":2,"plugin":"mute","settings":{"press":"set","percent":65}}
+        ]}],"plugins":[{"name":"audio-device"},{"name":"mute"}]}
+        """)?)
+    s.set_devices("audio-device", "", [blooddeck.plugins.Device { id: "usb123", title: "Output · USB headset" }])
+    assert s.action_name(blooddeck.config.Step { profile: "Studio", key: 0 }) == "Select USB headset · Studio · key 1"
+    assert s.action_name(blooddeck.config.Step { profile: "Studio", key: 1 }) == "Run call · Studio · key 2"
+    assert s.action_name(blooddeck.config.Step { profile: "Studio", key: 2 }) == "Set volume to 65% · Studio · key 3"
+}

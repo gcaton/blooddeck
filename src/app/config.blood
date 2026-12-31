@@ -185,6 +185,7 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     if k.sequence is .Some(steps) {
         for i in 0..steps.len() {
             let step = steps[i]
+            if (step.delay_ms ?? 0) > 60000 { fail Invalid { reason: "$place needs a delay of 0 to 60000 ms at step ${i + 1}." } }
             let .Some(used) = c.lookup(step) else { fail Invalid { reason: "$place needs key ${step.key} on ${step.profile}. Remove that step first." } }
             if !c.can_use(used) { fail Invalid { reason: "$place can't use key ${step.key} on ${step.profile} as a step." } }
             if !used.profile.is_empty() && i + 1 != steps.len() { fail Invalid { reason: "A profile switch must be the last step." } }
@@ -225,8 +226,8 @@ pub fn Config.swap_keys(mut c: Config, profile: str, a: u64, other: str, b: u64)
         c.profiles[from].keys.push(move k)
     }
     c.retarget { step =>
-        if step.profile == profile && step.key == a { Step { profile: other.clone(), key: b } }
-        else if step.profile == other && step.key == b { Step { profile: profile.clone(), key: a } }
+        if step.profile == profile && step.key == a { step.at(other, b) }
+        else if step.profile == other && step.key == b { step.at(profile, a) }
         else { step.clone() }
     }
     for i in [from, to] {
@@ -369,7 +370,7 @@ pub fn Config.rename_profile(mut c: Config, old: str, name: str) fails { Invalid
     c.check_new_name(name)?
     c.profiles[place].name = name.clone()
     if c.startup_profile == old && !old.is_empty() { c.startup_profile = name.clone() }
-    c.retarget { step => if step.profile == old { Step { profile: name.clone(), key: step.key } } else { step.clone() } }
+    c.retarget { step => if step.profile == old { step.at(name, step.key) } else { step.clone() } }
     for p in mut c.profiles {
         for k in mut p.keys {
             if k.profile == old { k.profile = name.clone() }

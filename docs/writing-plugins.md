@@ -168,8 +168,8 @@ Bad JSON, or not reading its messages, ends the connection and restarts the plug
 it from the config, or quitting the app, stops it and everything it started.
 
 **Settings → Plugin health** tracks the connection separately from successful key updates.
-Add an optional short \`problem\` string to \`set_reading\` or a standalone \`set_label\` to report a
-failure, for example \`{"event":"set_label","key":2,"label":"Offline","problem":"No server reply."}\`.
+Add an optional short `problem` string to `set_reading` or a standalone `set_label` to report a
+failure, for example `{"event":"set_label","key":2,"label":"Offline","problem":"No server reply."}`.
 A successful update on the same key clears it. If a key sends readings, put the diagnosis on
 the reading. A decorative label does not clear a failed reading. Keep private data out of diagnostics.
 The host can retry a stopped process early. It never resends a press to do so.
@@ -214,6 +214,8 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   a `unit` such as `kB` and a `history` of percentages on the shared scale, newest last.
   The fields of `Reading` are in `src/looks/meters.blood`.
 - Multi-action keys use `invoke` and `complete` internally. A step can refer to a hidden key.
+  The host handles an optional `delay_ms` of up to 60000 before sending the request. A delay
+  between steps starts after the previous completion and does not consume the next reply timeout.
   Use the supplied `settings` instead of looking up the visible key at that position. Send
   `{"event":"complete","ticket":17}` after finishing ticket 17, or include a non-empty `label` with
   the failure reason. The host accepts only the pending ticket from the selected connection.

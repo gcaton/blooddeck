@@ -89,8 +89,16 @@ esac
     deck.tap(14)
     assert until(lambda: deck.images[14] == deck.images[8])
     w.click_key(0)
+    w.click_on("side/form/press/action1/delay-1")
+    w.click_on("side/form/press/action1/delays/pick3")
+    delayed = dict(ref(1), delay_ms=500)
+    s.check("a delay can be added before a step", until(lambda: s.entry(0)["sequence"][1] == delayed))
+    w.shot("multi-action.png")
     w.click_on("side/form/press/action1/edit/earlier")
-    s.check("a step can move in the editor", until(lambda: s.entry(0)["sequence"][:2] == [ref(1), ref(0)]))
+    s.check("the delay moves with its step", until(lambda: s.entry(0)["sequence"][:2] == [delayed, ref(0)]))
+    w.click_on("side/form/press/action0/delay-0")
+    w.click_on("side/form/press/action0/delays/pick0")
+    s.check("run immediately drops the delay field", until(lambda: s.entry(0)["sequence"][0] == ref(1)))
     w.click_on("side/form/press/action3/edit/remove")
     s.check("a step can be removed", until(lambda: ref(3) not in s.entry(0)["sequence"]))
     w.click_on("side/form/press/add")
@@ -125,3 +133,32 @@ with Session() as s:
             s.check("the host step before the switch still runs", until(step.exists))
         deck.tap(14)
         assert until(lambda: deck.images[14] == deck.images[12])
+
+
+with Session() as s:
+    log = s.folder / "steps"
+    log.touch()
+    lines = lambda: log.read_text().splitlines()
+    emit = s.folder / "emit"
+    emit.write_text(f'#!/bin/sh\necho "$1" >> {log}\n')
+    emit.chmod(0o755)
+    keys = [dict(key=0, sequence=[dict(ref(0), delay_ms=1700)]),
+            dict(key=1, run=[str(emit), "other"]), dict(key=2, profile="Tools")]
+    s.save(dict(profiles=[dict(name="Home", keys=keys),
+                          dict(name="Tools", keys=[dict(key=0, run=[str(emit), "delayed"])])]))
+    deck = s.plug_in()
+    app = s.start("--hidden")
+    assert until(lambda: len(deck.images) == 15)
+    start = time.monotonic()
+    deck.tap(0)
+    deck.tap(0)
+    deck.tap(1)
+    s.check("the deck responds during a delay", lines() == ["other"], lines())
+    s.check("a timer resumes the sequence in the background", until(lambda: "delayed" in lines()) and
+            time.monotonic() - start >= 1.65)
+    time.sleep(.6)
+    s.check("a second press during the wait cannot queue another run", lines() == ["other", "delayed"], lines())
+    deck.tap(0)
+    deck.tap(2)
+    time.sleep(1.7)
+    s.check("a profile change cancels a delayed step", lines() == ["other", "delayed"] and app.alive())

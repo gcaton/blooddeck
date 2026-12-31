@@ -680,7 +680,7 @@ pub fn State.save_reply(mut s: State, name: str, key: u64, context: u64, setting
 /// Applies a label from plugin `name`. Plugins can only change their own keys.
 pub fn State.plugin_label(mut s: State, name: str, key: u64, label: str) -> bool {
     if !s.plugin_keys(name).contains(key) { return false }
-    if s.sequence.ticks != 0 && s.sequence.key == key { s.sequence.label = label.clone() }
+    if (s.sequence.ticks != 0 || s.sequence.pause_ms != 0) && s.sequence.key == key { s.sequence.label = label.clone() }
     else { s.labels[key] = label.clone() }
     true
 }

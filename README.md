@@ -226,7 +226,12 @@ to a headset, sets the lights, opens the meeting app and switches to the Calls p
 ![The form of the Meeting key, with its label, colour and the first steps of its list](docs/images/multi-action.png)
 
 Choose **Multi-action** in the library or under **When pressed** on a display key. Pick existing keys
-in order, including keys on other profiles. **Earlier**, **Later** and **Remove** change the list.
+in order, including keys on other profiles. Each step shows its action, source profile and key number.
+**Earlier**, **Later** and **Remove** change the list. Open **Run immediately** to add a wait
+before that step, from 100 milliseconds to a minute. The wait starts when the previous action
+finishes. The deck stays responsive. In JSON, a step such as
+`{"profile":"Calls","key":0,"delay_ms":750}` waits 750 milliseconds before running the first key
+on Calls. Omit `delay_ms` for no wait.
 For a meeting, choose a specific headset and a [Key Light preset](#key-light) so pressing the
 key again keeps the same device and lighting.
 

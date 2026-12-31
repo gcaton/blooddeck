@@ -85,6 +85,8 @@ pub enum Msg {
     Step { option: u64, from: u64, to: u64 }
     AddAction { step: blooddeck.config.Step }
     EditAction { index: u64, delta: i32 }
+    DelayAction { index: u64, ms: u64 }
+    ResumeStep { ticket: u64 }
     MoveStep { option: u64, from: u64, earlier: bool }
     /// Something was done in the record pad: a step, or text that was typed.
     Recorded { step: str, typed: bool, at: u64 }
@@ -1024,10 +1026,11 @@ fn draw_list(mut v: ui.View<Msg>, key: str, titles: Vec<str>, now: Option<u64>, 
     }
 }
 
-fn action_name(s: blooddeck.state.State, step: blooddeck.config.Step) -> str {
-    let .Some(k) = s.config.lookup(step) else { return "Missing key" }
-    let what = if !k.label.is_empty() { k.label.clone() } else if !k.profile.is_empty() { "Open ${k.profile}" } else if !k.hotkey.is_empty() { k.hotkey.clone() } else if !k.run.is_empty() { k.run[0].clone() } else { k.plugin.clone() }
-    "${step.profile} · ${step.key + 1} · $what"
+const DELAYS: [u64; 12] = [0, 100, 250, 500, 1000, 2000, 3000, 5000, 10000, 15000, 30000, 60000]
+
+fn delay_name(ms: u64) -> str {
+    if ms == 0 { return "Run immediately" }
+    if ms % 1000 == 0 { "Wait ${ms / 1000} s first" } else { "Wait $ms ms first" }
 }
 
 fn draw_sequence(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
@@ -1037,7 +1040,16 @@ fn draw_sequence(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         let last = if s.config.lookup(steps[i]) is .Some(k) { !k.profile.is_empty() } else { false }
         if last { switched = true }
         v.col("action$i", group()) { mut v =>
-            draw_tip(mut v, "step", "${i + 1}. ${action_name(s, steps[i])}")
+            draw_caption(mut v, "step", "${i + 1}. ${s.action_name(steps[i])}")
+            let delay = "delay-$i"
+            draw_select(s, mut v, delay, delay_name(steps[i].delay_ms ?? 0), width)
+            if s.open_list == delay {
+                let selected: Option<u64> = .None
+                for j in 0..DELAYS.len() {
+                    if DELAYS[j] == (steps[i].delay_ms ?? 0) { selected = .Some(j) }
+                }
+                draw_list(mut v, "delays", [delay_name(ms) for ms in DELAYS], selected, |j| .DelayAction { index: i, ms: DELAYS[j] })
+            }
             v.row("edit", ui.Box { gap: 6.0 }) { mut v =>
                 if i > 0 && !last { button(mut v, "earlier", "Earlier", .Outlined, .Fill, 34.0, .EditAction { index: i, delta: -1 }) }
                 if i + 1 < steps.len() && s.config.lookup(steps[i + 1]) is .Some(next) && next.profile.is_empty() {
@@ -1058,7 +1070,7 @@ fn draw_sequence(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     }
     if choices.is_empty() {
         draw_tip(mut v, "none", "Set up a command, hotkey, profile switch, device control or one-shot macro on another key first.")
-    } else { draw_list(mut v, "available", [action_name(s, choice) for choice in choices], .None, |i| .AddAction { step: choices[i].clone() }) }
+    } else { draw_list(mut v, "available", [s.action_name(choice) for choice in choices], .None, |i| .AddAction { step: choices[i].clone() }) }
 }
 
 /// What pressing the key does.

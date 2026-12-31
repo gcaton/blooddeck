@@ -1,0 +1,92 @@
+/// Describe what a multi-action will do without showing command arguments,
+/// macro text or account credentials.
+namespace blooddeck.state
+
+fn amount(settings: std.json.Value, field: str, usual: u64) -> u64 {
+    if settings.get_view(field) is .Some(n) { n.as_u64() ?? usual } else { usual }
+}
+
+fn State.device_name(s: State, plugin: str, id: str) -> str {
+    let value = std.json.encode(id)
+    for list in s.discovered {
+        if list.source != plugin { continue }
+        for pick in list.picks {
+            if pick.value == value { return pick.title.replace("Output · ", "").replace("Input · ", "") }
+        }
+    }
+    id.clone()
+}
+
+fn light_action(plugin: str, settings: std.json.Value) -> str {
+    let hue = plugin == "hue"
+    let light = if hue { "Hue" } else { "Key Light" }
+    if hue && blooddeck.measuring.text(settings, "kind") == "scene" { return "Activate Hue scene" }
+    let percent = amount(settings, "brightness", 60)
+    let kelvin = amount(settings, "kelvin", if hue { 3000 } else { 5000 })
+    match blooddeck.measuring.text(settings, "action") {
+        "on" => "Turn on $light"
+        "off" => "Turn off $light"
+        "brightness" => "Set $light to $percent%"
+        "temperature" => "Set $light to $kelvin K"
+        "color" => "Set $light to ${blooddeck.measuring.text(settings, "rgb")}"
+        "preset" => if blooddeck.measuring.text(settings, "light") == "group" { "Apply Key Light group preset" } else { "Turn on $light at $percent% and $kelvin K" }
+        "brighter" => "Brighten $light"
+        "dimmer" => "Dim $light"
+        "warmer" => "Warm up $light"
+        "cooler" => "Cool down $light"
+        _ => "Toggle $light"
+    }
+}
+
+fn State.describe_action(s: State, k: blooddeck.config.Key) -> str {
+    if !k.profile.is_empty() { return "Open ${k.profile}" }
+    if !k.hotkey.is_empty() { return "Press ${k.hotkey}" }
+    if !k.run.is_empty() { return "Run ${std.path.file_name(k.run[0]) ?? k.run[0].clone()}" }
+    let settings = k.settings.clone() ?? std.json.Value.Null
+    let press = blooddeck.measuring.text(settings, "press")
+    let device = blooddeck.measuring.text(settings, "device")
+    let step = std.num.min(amount(settings, "percent", 5), 100)
+    match k.plugin {
+        "audio-device" => {
+            if device.is_empty() { return "Cycle audio outputs" }
+            if device == "@inputs" { return "Cycle microphones" }
+            let first = s.device_name(k.plugin, device)
+            let other = blooddeck.measuring.text(settings, "other")
+            if other.is_empty() { "Select $first" } else { "Switch between $first and ${s.device_name(k.plugin, other)}" }
+        }
+        "mute" => if press == "set" { "Set volume to ${std.num.min(amount(settings, "percent", 50), 100)}%" } else { "Toggle output mute" }
+        "volume-up" => "Raise volume by $step%"
+        "volume-down" => "Lower volume by $step%"
+        "play-pause" => {
+            let seconds = std.num.clamp(amount(settings, "seconds", 10), 1, 3600)
+            if press == "back" { "Seek back $seconds s" } else if press == "forward" { "Seek ahead $seconds s" } else { "Play or pause" }
+        }
+        "next-track" => "Next track"
+        "previous-track" => "Previous track"
+        "macro" => "Run macro"
+        "keylight" | "hue" => light_action(k.plugin, settings)
+        "monitor" => {
+            let change = blooddeck.measuring.text(settings, "does")
+            if change == "power" { return "Toggle monitor power" }
+            if change == "input" { return "Switch monitor input" }
+            let what = if change.is_empty() { "brightness" } else { change.clone() }
+            let value = amount(settings, "percent", 10)
+            match blooddeck.measuring.text(settings, "way") {
+                "set" => "Set monitor $what to $value%"
+                "pair" => "Switch monitor $what between day and evening"
+                "down" => "Lower monitor $what by $value%"
+                _ => "Raise monitor $what by $value%"
+            }
+        }
+        _ => "Unavailable action"
+    }
+}
+
+pub fn State.action_name(s: State, step: blooddeck.config.Step) -> str {
+    let source = "${step.profile} · key ${step.key + 1}"
+    let .Some(k) = s.config.lookup(step) else { return "Missing key · $source" }
+    let what = short_note(s.describe_action(k))
+    let label = short_note(k.label)
+    if !label.is_empty() && !what.contains(label) { return "$what · $label · $source" }
+    "$what · $source"
+}

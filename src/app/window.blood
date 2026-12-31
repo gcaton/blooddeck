@@ -358,6 +358,9 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                 if s.icon.fd >= 0 { sh.fd(s.icon.fd, .TrayReady) }
                 if s.deck >= 0 { sh.fd(s.deck, .DeckReady) }
                 sh.every("tick", std.time.seconds(1), .Tick)
+                if s.sequence.pause_ms != 0 {
+                    sh.every("delay ${s.sequence.ticket}", std.time.millis(s.sequence.pause_ms.to_i64()), .ResumeStep { ticket: s.sequence.ticket })
+                }
                 if s.show_effects() { sh.at("frame", s.surface.playback.next, .Frame) }
                 if s.transfer.stage == .Working { sh.every("transfer", std.time.millis(100), .TransferReady) }
                 if s.opening() is .Some(spot) { sh.every("hold $spot", std.time.millis(500), .Hold { spot }) }
@@ -476,12 +479,26 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         let _ = save_form(mut s, mut config_text, "", at)
                     }
                     .EditAction { index, delta } => {
+                        s.open_list = ""
                         let step = s.editor.sequence.remove(index) catch { NotFound { .. } => return }
                         if delta != 0 {
                             let to = if delta < 0 { index - 1 } else { index + 1 }
                             s.editor.sequence.insert(to, step) catch { NotFound { .. } => return }
                         }
                         let _ = save_form(mut s, mut config_text, "", at)
+                    }
+                    .DelayAction { index, ms } => {
+                        s.open_list = ""
+                        if index >= s.editor.sequence.len() { return }
+                        s.editor.sequence[index].delay_ms = if ms == 0 { .None } else { .Some(ms) }
+                        let _ = save_form(mut s, mut config_text, "", at)
+                    }
+                    .ResumeStep { ticket } => {
+                        if s.resume_step(ticket) {
+                            let turn: Option<u64> = .None
+                            advance(mut s, mut turn)
+                            finish_turn(mut s, turn)
+                        }
                     }
                     .MoveStep { option, from, earlier } => {
                         let (steps, start, end) = blooddeck.macros.reorder(s.editor.options[option].number.value, from, if earlier { .Earlier } else { .Later }, s.editor.picked("speed") == "\"fast\"")
