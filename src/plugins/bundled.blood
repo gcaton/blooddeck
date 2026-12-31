@@ -36,7 +36,7 @@ struct Plugin {
     keys: Vec<Shown> = []
     times: Vec<Timepiece> = []
     checks: Vec<Check> = []
-    /// A failed mute must outlive changes to the visible keys.
+    /// An unconfirmed mute must outlive changes to the visible keys.
     mutes: Vec<Microphone> = []
     next_mute: u64 = 0
     forecasts: Vec<Forecast> = []
@@ -139,8 +139,9 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
         // every turn.
         let now = std.sys.Clock.now()
         if !p.mutes.is_empty() && now >= p.next_mute {
-            p.retry_mutes()
-            p.next_mute = std.sys.Clock.now() + SECOND
+            let first = p.next_mute == 0
+            p.retry_mutes(.Some(fd.borrow().raw_fd()))
+            p.next_mute = std.sys.Clock.now() + if first { 200000000 } else { SECOND }
             refresh = 0
         }
         if warned != !p.mutes.is_empty() {

@@ -395,12 +395,13 @@ or in a multi-action. The plugin checks the resulting state on the same input be
 next step. A toggle and Hold to talk require a direct press. While a release is waiting for a mute,
 other microphone keys cannot open the input.
 
-Hold to talk resolves the original input before unmuting it and mutes that input on release, unplug,
-profile switch or normal exit. It won't start a hold on an unidentified default input.
-Releasing interrupts a slow volume poll. If muting fails, **Check mic** stays on the keys and the
-window warns you, even on another profile. Check the input in your sound settings. The plugin
-retries while it can verify the original device and makes three final attempts when quitting.
-If the audio tool stays unavailable, the input may still be open.
+Hold to talk needs an input it can identify by name or serial number. Releasing the last hold,
+unplugging, switching profiles or quitting normally mutes that original input. Release interrupts
+a slow volume poll. The plugin checks the input's identity before muting and reads back its state.
+Until it confirms the mute, **Check mic** stays on the keys and the window warns you, even on
+another profile. Check the input in your sound settings. The plugin retries while it can verify the
+original device and makes up to three final retries when quitting. If the audio tool stays unavailable
+or the device can no longer be identified, the input may still be open.
 
 Playback keys use `busctl` and [MPRIS](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html).
 They prefer a playing app and remember it when paused. Pick a specific player to keep several keys

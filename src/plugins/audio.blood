@@ -102,6 +102,8 @@ fn Plugin.adjust(mut p: Plugin, i: u64, again: bool) -> bool needs { std.sys.Pro
     if input && !p.mutes.is_empty() { return false }
     if input && text(settings, "press") == "talk" {
         let .Some(source) = microphone(device) else { return false }
+        // A numeric ID alone may belong to a different device by release.
+        if source.name.is_empty() && source.serial.is_empty() { return false }
         // Even a failed call may have unmuted the input before timing out.
         p.keys[i].talking = .Some(source.clone())
         return ask("wpctl", ["set-mute", source.id.clone(), "0"]).is_some()

@@ -30,9 +30,12 @@ list)
             printf '%s\t%s\tAudio/Sink\t%s\n' "$1" "$2" "$marker"
         done
     fi ;;
-get-volume) echo 'Volume: 0.58' ;;
+get-volume)
+    if [ "$2" = 22 ] && [ -e "$TOOLS/muted" ]; then echo 'Volume: 0.58 [MUTED]'; else echo 'Volume: 0.58'; fi ;;
 set-default) echo "$2" > "$TOOLS/default"; echo "$*" >> "$TOOLS/audio" ;;
-set-mute|set-volume) echo "$*" >> "$TOOLS/audio" ;;
+set-mute|set-volume)
+    if [ "$2 $3" = "22 1" ]; then : > "$TOOLS/muted"; fi
+    echo "$*" >> "$TOOLS/audio" ;;
 *) exit 1 ;;
 esac
 """)
@@ -130,17 +133,23 @@ with Session() as s:
 case "$1" in
 inspect)
     echo 'id 23, type PipeWire:Interface:Node'
+    [ -e "$TOOLS/anonymous" ] && exit 0
     echo " * object.serial = \"$(/bin/cat "$TOOLS/serial")\"" ;;
-list) printf '23\tboom\tAudio/Source\t*\n' ;;
+list)
+    [ -e "$TOOLS/anonymous" ] && exit 0
+    printf '23\tboom\tAudio/Source\t*\n' ;;
 get-volume)
     if [ -e "$TOOLS/open" ] && [ ! -e "$TOOLS/reading" ]; then
         /usr/bin/touch "$TOOLS/reading"
         /bin/sleep 1.5
     fi
-    echo 'Volume: 0.80' ;;
+    if [ -e "$TOOLS/open" ]; then echo 'Volume: 0.80'; else echo 'Volume: 0.80 [MUTED]'; fi ;;
 set-mute)
     if [ "$3" = 0 ]; then
         /usr/bin/touch "$TOOLS/open"
+    elif [ -e "$TOOLS/ignore" ]; then
+        echo "ignored $2" >> "$TOOLS/calls"
+        exit 0
     elif [ -e "$TOOLS/recovered" ]; then
         /usr/bin/mv "$TOOLS/open" "$TOOLS/closed"
     else
@@ -181,6 +190,33 @@ esac
     s.check("a pending mute survives the profile change", until(lambda: ops()[-1] == "23 1"), ops())
     deck.tap(1)
     assert until(lambda: deck.images[0] == original)
+
+    # Simulate a tool returning success despite leaving the live source open.
+    (tools / "ignore").touch()
+    deck.hold(0)
+    assert until(lambda: ops()[-1] == "23 0" and deck.images[0] != original)
+    live = deck.images[0]
+    deck.hold()
+    s.check("an unconfirmed mute keeps the warning and retries",
+            until(lambda: ops().count("ignored 23") >= 2 and deck.images[0] not in (original, live)), ops())
+    (tools / "ignore").unlink()
+    s.check("a muted readback clears the warning", until(lambda: ops()[-1] == "23 1" and deck.images[0] == original))
+
+    deck.hold(0)
+    assert until(lambda: ops()[-1] == "23 0")
+    before = ops()
+    serial.write_text("800")
+    deck.hold()
+    time.sleep(.6)
+    s.check("even the first release refuses a recycled input ID", before == ops(), ops())
+    serial.write_text("799")
+    assert until(lambda: ops()[-1] == "23 1" and deck.images[0] == original)
+
+    (tools / "anonymous").touch()
+    before = ops()
+    deck.tap(0)
+    s.check("an ID with no verifiable identity cannot start Talk", until(lambda: deck.images[0] != original) and before == ops())
+    (tools / "anonymous").unlink()
     (tools / "recovered").unlink()
     deck.hold(0)
     assert until(lambda: ops()[-1] == "23 0")

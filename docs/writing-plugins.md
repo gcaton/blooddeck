@@ -200,8 +200,10 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
 
 ### Messages used by bundled plugins
 
-- The microphone sends `mute_pending` if it cannot mute the original input after Hold to Talk.
-  The host keeps a warning across profile changes until `mute_restored` confirms recovery.
+- The microphone sends `mute_pending` if it cannot confirm that the original input is muted after
+  Hold to Talk. It checks the node's identity before each attempt and reads back the mute state
+  after a successful write. The host keeps a warning across profile changes until `mute_restored`
+  confirms recovery.
   Track outstanding mutes independently of the visible keys and verify the original input before retrying.
   Only `press: "mute"` and `press: "unmute"` support `invoke`. Resolve the input once and
   confirm the resulting mute flag on that input before replying with success.

@@ -72,13 +72,18 @@ fn Plugin.set_microphone(p: Plugin, settings: std.json.Value) -> bool needs { st
     changed && confirms_mute(ask("wpctl", ["get-volume", source.id.clone()]) ?? "", muted)
 }
 
-/// Numeric IDs are recycled. A delayed retry needs a matching identity.
+/// Numeric IDs are recycled. Check even the first release, since an input
+/// may have been replaced while its key was held down.
 fn Microphone.same_input(m: Microphone) -> bool needs { std.sys.Process, std.sys.Fs } {
     if !m.serial.is_empty() {
         let .Some(now) = inspected(ask("wpctl", ["inspect", m.id.clone()]) ?? "") else { return false }
         return now.id == m.id && now.serial == m.serial
     }
-    !m.name.is_empty() && audio_id(devices(true), m.name, true) == m.id
+    if m.name.is_empty() { return false }
+    if audio_id(devices(true), m.name, true) == m.id { return true }
+    // Some wpctl versions can inspect a node but cannot list audio sources.
+    let .Some(now) = inspected(ask("wpctl", ["inspect", m.id.clone()]) ?? "") else { return false }
+    now.id == m.id && now.name == m.name
 }
 
 fn Plugin.held_open(p: Plugin, id: str) -> bool {
@@ -88,39 +93,45 @@ fn Plugin.held_open(p: Plugin, id: str) -> bool {
     false
 }
 
-fn Plugin.stop_talking(mut p: Plugin, i: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn Plugin.stop_talking(mut p: Plugin, i: u64) {
     let .Some(source) = std.mem.take(mut p.keys[i].talking) else { return }
-    if p.held_open(source.id) { return }
-    if source.mute() {
-        p.mutes.retain { m => m != source }
-    } else if !p.mutes.contains(source) {
-        p.mutes.push(move source)
-        p.next_mute = std.sys.Clock.now() + 200000000
-    }
+    if p.held_open(source.id) || p.mutes.contains(source) { return }
+    p.mutes.push(move source)
+    p.next_mute = 0
 }
 
-fn Plugin.silence(mut p: Plugin) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+fn Plugin.silence(mut p: Plugin) {
     for i in 0..p.keys.len() {
         p.stop_talking(i)
     }
 }
 
-fn Plugin.retry_mutes(mut p: Plugin) needs { std.sys.Process, std.sys.Fs } {
+/// Send every release before waiting for any readback. A successful exit
+/// alone does not establish whether the source is still transmitting.
+fn Plugin.retry_mutes(mut p: Plugin, fd: Option<i32>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
     let remaining: Vec<Microphone> = []
+    let verify: Vec<Microphone> = []
     for m in p.mutes {
-        if p.held_open(m.id) || !m.same_input() || !m.mute() { remaining.push(m.clone()) }
+        if !p.held_open(m.id) && m.same_input() && m.mute() { verify.push(m.clone()) } else { remaining.push(m.clone()) }
+    }
+    for m in verify {
+        let level = if fd is .Some(raw) {
+            mic_read(["wpctl", "get-volume", m.id.clone()], raw)
+        } else { ask("wpctl", ["get-volume", m.id.clone()]) ?? "" }
+        if !confirms_mute(level, true) { remaining.push(m.clone()) }
     }
     p.mutes = move remaining
 }
 
 /// Runs in the microphone child only. Give a recovering tool a final chance
 /// after the host socket closes, without keeping the plugin alive indefinitely.
-fn Plugin.finish_holds(mut p: Plugin) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+fn Plugin.finish_holds(mut p: Plugin) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
     p.silence()
+    if !p.mutes.is_empty() && p.next_mute == 0 { p.retry_mutes(.None) }
     for ms in [100i64, 300, 600] {
         if p.mutes.is_empty() { return }
         std.sys.Clock.sleep(std.time.millis(ms))
-        p.retry_mutes()
+        p.retry_mutes(.None)
     }
     if !p.mutes.is_empty() { std.sys.Stdio.eprintln("microphone: could not confirm mute after Hold to Talk. Check your microphone.") }
 }

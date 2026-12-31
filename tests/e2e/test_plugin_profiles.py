@@ -18,11 +18,18 @@ with Session() as s:
     default = tools / "mic"
     default.write_text("23")
     audio = tools / "wpctl"
-    audio.write_text("""#!/bin/sh
+    audio.write_text(r"""#!/bin/sh
+id="$2"
+if [ "$id" = "@DEFAULT_AUDIO_SOURCE@" ]; then id=$(/bin/cat "$MIC"); fi
 case "$1" in
-inspect) echo "id $(/bin/cat "$MIC"), type PipeWire:Interface:Node" ;;
-get-volume) echo 'Volume: 0.80' ;;
-set-mute) echo "$2 $3" >> "$OPS" ;;
+inspect) printf 'id %s, type PipeWire:Interface:Node\n * object.serial = "serial-%s"\n' "$id" "$id" ;;
+get-volume)
+    if [ -e "$MIC.$id" ] && [ "$(/bin/cat "$MIC.$id")" = 1 ]; then
+        echo 'Volume: 0.80 [MUTED]'
+    else
+        echo 'Volume: 0.80'
+    fi ;;
+set-mute) echo "$3" > "$MIC.$id"; echo "$2 $3" >> "$OPS" ;;
 *) exit 2 ;;
 esac
 """)
