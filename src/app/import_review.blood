@@ -27,6 +27,8 @@ pub struct Review {
     test_minutes: u64 = 0
     test_mb: u64 = 0
     wallpaper: bool = false
+    /// The music animation hears what the computer plays.
+    listens: bool = false
     page: u64 = 0
     expanded: Option<u64> = .None
     parts: Vec<str> = []
@@ -160,5 +162,8 @@ pub fn review(c: blooddeck.config.Config, current: blooddeck.config.Config, firs
     let automatic = immediate.len()
     immediate.append_move(move later)
     immediate.append_move(move manual)
-    Review { programs: move immediate, automatic, test_minutes, test_mb, wallpaper: blooddeck.bundled.wallpaper_schedule(c).is_some() }
+    Review {
+        programs: move immediate, automatic, test_minutes, test_mb
+        wallpaper: blooddeck.bundled.wallpaper_schedule(c).is_some(), listens: c.uses_effect("music")
+    }
 }

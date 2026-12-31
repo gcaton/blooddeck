@@ -479,13 +479,13 @@ fn add_profile(mut s: blooddeck.state.State, mut text: str, at: Places) needs { 
 /// without restarting any checks on the profile we are leaving.
 fn add_template(mut s: blooddeck.state.State, index: u64, mut text: str, at: Places) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
     if s.panel != .Templates || s.open_list != "template-$index" { return }
-    let slots = s.model.keys()
-    let cards = blooddeck.config.templates(slots)
+    let model = s.model.clone()
+    let cards = blooddeck.config.templates(model)
     if index >= cards.len() { return }
     let home = s.profile_name()
     let name = s.config.template_name(cards[index].title)
     if save_settings(mut s, text, at.config) is .Some(next) { text = next }
-    let next = change(s, text, at.config) { mut c => c.add_template(cards[index], name, home, slots)? } catch {
+    let next = change(s, text, at.config) { mut c => c.add_template(cards[index], name, home, model)? } catch {
         blooddeck.config.Invalid { reason } => {
             s.library_error = reason
             return

@@ -15,9 +15,35 @@ pub struct Template {
     title: str
     setup: str
     keys: Vec<TemplateKey>
+    /// Fills the bottom row instead of starting at the first key.
+    bottom: bool = false
+    /// The profile's own theme, or none to follow the deck's.
+    theme: Option<blooddeck.themes.Theme> = .None
 }
 
-pub fn templates(slots: u64) -> Vec<Template> {
+/// The key for its `i`-th control.
+pub fn Template.place(t: Template, i: u64, m: blooddeck.devices.Model) -> u64 {
+    if t.bottom { m.keys() - m.columns + i } else { i }
+}
+
+/// Playback and volume for a row this wide, with room for the way back.
+fn music_keys(columns: u64) -> Vec<TemplateKey> {
+    let previous = TemplateKey { plugin: "previous-track", title: "Previous track" }
+    let play = TemplateKey { plugin: "play-pause", title: "Play or pause" }
+    let next = TemplateKey { plugin: "next-track", title: "Next track" }
+    let mute = TemplateKey { plugin: "mute", title: "Volume and speaker mute" }
+    if columns < 4 { return [play, next] }
+    if columns == 4 { return [previous, play, next] }
+    if columns < 8 { return [previous, play, next, mute] }
+    [
+        previous, play, next, mute
+        TemplateKey { plugin: "volume-down", title: "Volume down" }
+        TemplateKey { plugin: "volume-up", title: "Volume up" }
+    ]
+}
+
+pub fn templates(m: blooddeck.devices.Model) -> Vec<Template> {
+    let slots = m.keys()
     if slots == 0 { return [] }
     let mute = TemplateKey { plugin: "microphone", title: "Mute microphone", preset: "{\"press\":\"mute\"}", on: "#1f6136", off: "#7d1f30" }
     let unmute = TemplateKey { plugin: "microphone", title: "Unmute microphone", preset: "{\"press\":\"unmute\"}", on: "#1f6136", off: "#7d1f30" }
@@ -77,6 +103,14 @@ pub fn templates(slots: u64) -> Vec<Template> {
     for card in mut cards {
         if card.keys.len() >= slots { card.keys = card.keys.slice(0, slots - 1) }
     }
+    // Its animation needs screens above the controls.
+    if m.pixels > 0 && m.rows > 1 {
+        cards.push(Template {
+            title: "Music", setup: "Shows what this computer plays. Needs pw-record from PipeWire's tools."
+            keys: music_keys(m.columns), bottom: true
+            theme: .Some(blooddeck.themes.Theme { palette: "spectrum", effect: "music" })
+        })
+    }
     cards
 }
 
@@ -102,10 +136,11 @@ pub fn Template.problem(t: Template, c: Config) -> str {
 
 /// Resolve the library entries before changing anything. Reuse installed
 /// plugins and leave even unused ones alone, so Undo restores the exact deck.
-pub fn Config.add_template(mut c: Config, card: Template, name: str, home: str, slots: u64) fails { Invalid } {
+pub fn Config.add_template(mut c: Config, card: Template, name: str, home: str, m: blooddeck.devices.Model) fails { Invalid } {
     let _ = c.find_profile(home)?
     c.check_new_name(name)?
-    if card.keys.len() >= slots || slots > blooddeck.devices.MOST_KEYS { fail Invalid { reason: "This profile does not fit the deck." } }
+    let slots = m.keys()
+    if card.place(card.keys.len(), m) >= slots || slots > blooddeck.devices.MOST_KEYS { fail Invalid { reason: "This profile does not fit the deck." } }
     let problem = card.problem(c)
     if !problem.is_empty() { fail Invalid { reason: problem } }
     let items = blooddeck.catalog.items(c)
@@ -115,7 +150,7 @@ pub fn Config.add_template(mut c: Config, card: Template, name: str, home: str, 
             if i.id == choice.plugin && i.plugin == choice.plugin { break i.clone() }
         } else { fail Invalid { reason: "Missing library item: ${choice.plugin}." } }
         if !choice.preset.is_empty() { item.preset = choice.preset.clone() }
-        let k = item.entry(keys.len(), "")
+        let k = item.entry(card.place(keys.len(), m), "")
         k.color_on = choice.on.clone()
         k.color_off = choice.off.clone()
         keys.push(move k)
@@ -125,5 +160,5 @@ pub fn Config.add_template(mut c: Config, card: Template, name: str, home: str, 
         key: slots - 1, label: "Back", icon: "${blooddeck.glyphs.PREFIX}back", color: ""
         profile: home.clone(), run: [], hotkey: "", plugin: "", settings: .None
     })
-    c.profiles.push(Profile { name: name.clone(), keys: move keys })
+    c.profiles.push(Profile { name: name.clone(), keys: move keys, theme: card.theme.clone() })
 }

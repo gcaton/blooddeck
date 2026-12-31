@@ -143,14 +143,19 @@ with Session() as s:
 
     scheduled = s.folder / "scheduled.json"
     scheduled.write_text(json.dumps(dict(plugins=[dict(name="speed-test")],
-                                         profiles=[dict(name="Main", keys=[dict(key=0, plugin="speed-test")])])))
+                                         profiles=[dict(name="Main", theme=dict(effect="music"),
+                                                        keys=[dict(key=0, plugin="speed-test")])])))
     preview(scheduled)
     s.check("preview explains replacement, backup and scheduled data use",
             w.place(FORM + "replace") and w.place(FORM + "review/speed") and s.config.read_bytes() == prior)
+    s.check("and that the music animation listens", w.place(FORM + "review/listens"))
+    w.middle(FORM + "review/listens")
+    w.shot("listens.png")
     w.click_on(FORM + "confirm/cancel")
 
     preview(backup)
     time.sleep(0.25)
+    s.check("a deck without it doesn't mention listening", not w.place(FORM + "review/listens"))
     w.shot("preview.png")
     s.check("OpenFile only previews the deck", picker.calls[-1][0] == "OpenFile" and s.config.read_bytes() == prior
             and not list((root / "icons").glob("deck-*")))

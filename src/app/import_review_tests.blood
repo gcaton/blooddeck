@@ -87,3 +87,17 @@ test "import shows what a coding agent's key would run, unless a plugin of the u
     let own = text.replace("{\"name\":\"coding-agent\"}", "{\"name\":\"coding-agent\",\"run\":[\"x\"]}")
     assert review(blooddeck.config.parse(own)?, current, 0, 15).programs.len() == 1
 }
+
+test "import says that the music animation listens, whichever theme uses it" {
+    let c = blooddeck.config.parse(TEXT)?
+    assert !review(c, c, 0, 15).listens
+    let music = blooddeck.themes.Theme { effect: "music" }
+    let deck = c.clone()
+    deck.theme = .Some(music.clone())
+    assert review(deck, c, 0, 15).listens
+    let last = c.profiles.len() - 1
+    c.profiles[last].theme = .Some(move music)
+    assert review(c, c, 0, 15).listens
+    c.profiles[last].theme = .Some(blooddeck.themes.Theme { effect: "wave" })
+    assert !review(c, c, 0, 15).listens
+}
