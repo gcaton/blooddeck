@@ -1,0 +1,129 @@
+/// Desktop idle and lock state on the tray's session bus. Never wait for
+/// a reply in the window. GNOME and Plasma expose different interfaces.
+namespace blooddeck.tray
+
+const MUTTER: str = "org.gnome.Mutter.IdleMonitor"
+const GNOME: str = "org.gnome.ScreenSaver"
+const SAVER: str = "org.freedesktop.ScreenSaver"
+
+@derive(Copy)
+pub struct Watch {
+    idle: bool
+    lock: bool
+}
+
+/// One outstanding request per setting. Remember the working interface.
+/// A desktop may have a lock service but no way to measure activity.
+pub struct Probe {
+    serial: u32 = 0
+    wait: u64 = 0
+    alternate: bool = false
+    sender: str = ""
+    /// Seconds of inactivity, or the boolean returned by GetActive.
+    value: Option<u64> = .None
+}
+
+fn Probe.missed(mut p: Probe) {
+    p.serial = 0
+    p.wait = if p.alternate { 30 } else { 0 }
+    p.alternate = !p.alternate
+    if p.wait > 0 { p.value = .None }
+    p.sender = ""
+}
+
+priv fn Probe.due(mut p: Probe, enabled: bool, tick: bool) -> bool {
+    if !enabled {
+        p = Probe {}
+        return false
+    }
+    if tick && p.wait > 0 { p.wait -= 1 }
+    if p.wait != 0 { return false }
+    if p.serial != 0 { p.missed() }
+    p.wait == 0
+}
+
+fn Tray.query(mut t: Tray, idle: bool) needs { std.os.Libc } {
+    let alt = if idle { t.idle.alternate } else { t.screen.alternate }
+    let name = if alt { SAVER } else if idle { MUTTER } else { GNOME }
+    let path = if alt { "/ScreenSaver" } else if idle { "/org/gnome/Mutter/IdleMonitor/Core" } else { "/org/gnome/ScreenSaver" }
+    let member = if !idle { "GetActive" } else if alt { "GetSessionIdleTime" } else { "GetIdletime" }
+    t.serial += 1
+    let head = blooddeck.dbus.Head {
+        kind: blooddeck.dbus.CALL, no_auto_start: true, serial: t.serial
+        destination: name.clone(), path, interface: name, member
+    }
+    let sent = try t.write(blooddeck.dbus.encode(head, blooddeck.dbus.Writer {}))
+    if idle {
+        t.idle.serial = t.serial
+        t.idle.wait = 4
+        if sent.is_err() { t.idle.missed() }
+    } else {
+        t.screen.serial = t.serial
+        t.screen.wait = 4
+        if sent.is_err() { t.screen.missed() }
+    }
+}
+
+/// Listen to ActiveChanged for immediate blanking. Periodic queries also
+/// cover starting while locked and a screensaver restarting under us.
+pub fn Tray.monitor(mut t: Tray, watch: Watch, tick: bool) needs { std.os.Libc } {
+    if t.fd < 0 { return }
+    if watch.lock && !t.subscribed {
+        for name in [GNOME, SAVER] {
+            t.serial += 1
+            let body = blooddeck.dbus.Writer {}
+            body.text("type='signal',sender='$name',interface='$name',member='ActiveChanged'")
+            let head = blooddeck.dbus.Head {
+                kind: blooddeck.dbus.CALL, serial: t.serial, destination: "org.freedesktop.DBus"
+                path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus", member: "AddMatch", signature: "s"
+            }
+            // Periodic GetActive still works when subscriptions are unavailable.
+            t.write(blooddeck.dbus.encode(head, body)) catch { std.os.Errno { .. } => continue }
+        }
+        t.subscribed = true
+    }
+    if t.idle.due(watch.idle, tick) { t.query(true) }
+    if t.screen.due(watch.lock, tick) { t.query(false) }
+}
+
+@derive(Copy, Eq)
+enum Question { Locked, Idle, PlasmaIdle }
+
+priv fn reading(m: blooddeck.dbus.Message, question: Question, alternate: bool) -> Option<u64> {
+    if question != .Locked && !alternate {
+        if m.body.len() != 8 { return .None }
+        return .Some(std.bytes.load_u64_le(m.body, 0) / 1000)
+    }
+    if m.body.len() != 4 { return .None }
+    let n = std.bytes.load_u32_le(m.body, 0).to_u64()
+    // Plasma's GetSessionIdleTime returns KIdleTime's milliseconds directly.
+    if question == .PlasmaIdle { return .Some(n / 1000) }
+    if question == .Locked && n > 1 { return .None }
+    .Some(n)
+}
+
+fn Probe.reply(mut p: Probe, m: blooddeck.dbus.Message, question: Question) -> bool {
+    if p.serial == 0 || m.reply_to != p.serial { return false }
+    if m.kind == blooddeck.dbus.REPLY && !m.sender.is_empty() {
+        if reading(m, question, p.alternate) is .Some(n) {
+            p.serial = 0
+            p.wait = if question == .Locked { 15 } else { 1 }
+            p.value = .Some(n)
+            p.sender = m.sender.clone()
+            return false
+        }
+    }
+    p.missed()
+    p.wait == 0
+}
+
+fn Tray.activity_reply(mut t: Tray, m: blooddeck.dbus.Message) needs { std.os.Libc } {
+    if m.kind == blooddeck.dbus.REPLY || m.kind == blooddeck.dbus.ERROR {
+        if t.idle.reply(m, if t.plasma { .PlasmaIdle } else { .Idle }) { t.query(true) }
+        if t.screen.reply(m, .Locked) { t.query(false) }
+    }
+    if m.kind != blooddeck.dbus.SIGNAL || m.member != "ActiveChanged" { return }
+    if t.screen.sender.is_empty() || m.sender != t.screen.sender { return }
+    if m.interface != (if t.screen.alternate { SAVER } else { GNOME }) { return }
+    if reading(m, .Locked, false) is .Some(n) { t.screen.value = .Some(n) }
+}

@@ -113,6 +113,7 @@ pub struct State {
     firmware: str = ""
     /// The brightness it was last told, if any.
     dimmed: Option<u64> = .None
+    power: Power = Power {}
     /// Whether the brightness still has to go in the config file.
     brightness_unsaved: bool = false
     /// For the settings: whether the app starts at login, and whether it is up to the app at all.
@@ -194,14 +195,14 @@ pub struct State {
     icon: blooddeck.tray.Tray = blooddeck.tray.Tray { fd: -1 }
 }
 
-pub fn State.new(move config: blooddeck.config.Config) -> State {
+pub fn State.new(move config: blooddeck.config.Config, last: str = "") -> State {
     let s = State { config: move config, held: Vec.filled(blooddeck.devices.MOST_KEYS, false), labels: [] }
     s.bind_keys()
-    s.show_profile(s.config.start_index())
+    s.show_profile(s.config.start_index(last))
     s
 }
 
-/// Switches profile and resets every label to the one in the config.
+/// Switches profile and restores the configured labels and current profile position.
 pub fn State.show_profile(mut s: State, index: u64) {
     let turning = s.profile != index
     s.profile = index
@@ -212,8 +213,8 @@ pub fn State.show_profile(mut s: State, index: u64) {
     s.labels = Vec.filled(blooddeck.devices.MOST_KEYS, "")
     s.icon_names = Vec.filled(blooddeck.devices.MOST_KEYS, "")
     for k in s.config.profiles[index].keys {
-        s.labels[k.key] = k.label.clone()
-        s.icon_names[k.key] = tinted(k.icon, k.color)
+        s.labels[k.key] = if !k.profile_step.is_empty() && k.plugin.is_empty() && k.label.is_empty() { "${index + 1}/${s.config.profiles.len()}" } else { k.label.clone() }
+        s.icon_names[k.key] = tinted(k.icon_name(), k.color)
     }
 }
 
@@ -322,10 +323,7 @@ pub fn State.stick_drag(mut s: State) {
 }
 
 /// The index of the profile `by` further on, going around.
-pub fn State.turned(s: State, by: i64) -> u64 {
-    let count = s.config.profiles.len().to_i64()
-    ((s.profile.to_i64() + by + count) % count).to_u64()
-}
+pub fn State.turned(s: State, by: i64) -> u64 { s.config.turned(s.profile, by) }
 
 /// Notes the config from before a change, so that it can be undone. `field` is what was typed in, or
 /// empty.
@@ -439,7 +437,7 @@ fn State.recolor(mut s: State, key: u64, before: str) {
     let contrast = blooddeck.colors.is_light(color) != blooddeck.colors.is_light(before)
     if s.icon_names[key] != plugin_icon_name(key) {
         for k in s.config.profiles[s.profile].keys {
-            if k.key == key { s.icon_names[key] = tinted(k.icon, color) }
+            if k.key == key { s.icon_names[key] = tinted(k.icon_name(), color) }
         }
         return
     }
@@ -596,7 +594,7 @@ pub fn State.set_held(mut s: State, keys: Vec<bool>) -> Vec<u64> {
 
 pub fn State.action(s: State, key: u64) -> blooddeck.config.Action {
     for k in s.config.profiles[s.profile].keys {
-        if k.key == key { return blooddeck.config.action(s.config, k) ?? .None }
+        if k.key == key { return blooddeck.config.action(s.config, k, s.profile) ?? .None }
     }
     .None
 }

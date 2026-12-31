@@ -204,18 +204,38 @@ pub fn rollback(folder: str, root: str, staged: Vec<str>) -> bool needs { std.sy
     clean
 }
 
-/// A hand-typed destination has no desktop overwrite prompt. Reserve it exclusively, even if
-/// another file appeared while collecting the pictures. This also works on removable drives.
+/// Reserve the file exclusively. Neither a typed path nor an automatic backup
+/// has a desktop overwrite prompt.
 fn write_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
     defer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.write_all(fd, std.bytes.of_str(text)) catch {
+    try {
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+        std.sys.Fs.sync(fd, .Ordered)?
+    } catch {
         std.sys.IoError { kind, .. } => {
             let id = std.sys.Fs.stat_fd(fd)?.file_id()
             if id.is_some() && std.sys.Fs.stat(path)?.file_id() == id { std.sys.Fs.remove(path)? }
             fail std.sys.IoError { path: path.clone(), kind }
         }
     }
+}
+
+/// Keep the exact file checked by saving.save, including changes flushed at
+/// confirmation. Local pictures stay in place since install only adds files.
+pub fn preserve(root: str, text: str, ns: i64) -> str needs { std.sys.Fs } fails { blooddeck.config.Invalid } {
+    let stamp = std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns }, 0), "%Y%m%d-%H%M%S")
+    let name = "before-import-$stamp-${ns % 1000000000}.json"
+    let folder = std.path.join(root, "backups")
+    try {
+        if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 0o700)? }
+        if std.sys.Fs.stat(folder)?.kind != .Dir { fail blooddeck.config.Invalid { reason: "Can't back up config.json. The backups folder must be a local directory." } }
+        write_new(std.path.join(folder, name), text)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail blooddeck.config.Invalid { reason: "Can't back up config.json ($kind). Nothing was replaced." }
+        blooddeck.config.Invalid { reason } => fail blooddeck.config.Invalid { reason }
+    }
+    name
 }
 
 fn transfer(folder: str) -> Report needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, blooddeck.config.Invalid, std.json.Bad } {

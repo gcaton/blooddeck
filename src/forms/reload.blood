@@ -46,12 +46,16 @@ pub fn Editor.reload(mut e: Editor, c: blooddeck.config.Config, found: Vec<blood
     if conflict.use_file(base.other.label, draft.other.label, file.other.label) { e.label = next.label.clone() }
     if conflict.use_file(base.other.icon, draft.other.icon, file.other.icon) { e.icon = next.icon.clone() }
     if conflict.use_file(base.other.press, draft.other.press, file.other.press) {
+        e.title = next.title.clone()
+        e.usual_label = next.usual_label.clone()
+        e.usual_icon = next.usual_icon.clone()
         e.press = next.press
         e.target = next.target.clone()
         e.selected_app = next.selected_app
         e.sequence = next.sequence.clone()
     }
     if conflict.use_file(base.other.settings, draft.other.settings, file.other.settings) { e.settings = next.settings.clone() }
+    if conflict.use_file(base.other.place, draft.other.place, file.other.place) { e.place = next.place.clone() }
     e.first_settings = next.first_settings.clone()
     if conflict.use_file(base.other.lamps, draft.other.lamps, file.other.lamps) { e.lamps = next.lamps.clone() }
     for i in 0..e.options.len() {

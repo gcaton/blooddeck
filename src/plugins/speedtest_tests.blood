@@ -1,0 +1,159 @@
+namespace blooddeck.bundled
+
+priv const SPEED_REPLY: str = "200 0 0.100000 0.112000\n200 10000000 0.125000 0.625000\n200 2000000 0.025000 1.025000\n"
+priv const EXTENDED_REPLY: str = """
+200 0 0.100000 0.112000
+200 25000000 0.125000 0.225000|aabbccdd-BNE
+200 25000000 0.010000 0.110000
+200 25000000 0.020000 0.120000
+200 25000000 0.030000 0.230000
+200 25000000 0.025000 1.025000
+"""
+
+test "speed test excludes connection setup and checks both transfers" {
+    let .Some(sample) = speed_sample(SPEED_REPLY) else { fail NotFound {} }
+    assert sample.down == 20000000 && sample.up == 2000000 && sample.latency_ms == 12
+    let .Some(slow) = speed_sample(SPEED_REPLY.replace("0.625000", "80.125000")) else { fail NotFound {} }
+    assert slow.down == 125000
+    for bad in ["", "302 0 0 1", "200 0 1 1", "200 0 0 -1", "200 0 NaN 1", "200 0 0 inf", "200 0 0 600", "20x 0 0 1"] {
+        assert seconds_taken(bad, 0).is_none()
+    }
+    assert speed_sample(SPEED_REPLY.replace("10000000", "9999999")).is_none()
+    assert speed_sample(SPEED_REPLY.replace("2000000", "0")).is_none()
+    assert speed_sample("$SPEED_REPLY$SPEED_REPLY").is_none()
+}
+
+test "speed test reports the Cloudflare data centre, payload and duration without the request ID" {
+    let reply = EXTENDED_REPLY
+    assert speed_sample(reply).is_none()
+    let .Some(sample) = speed_sample(reply, EXTENDED) else { fail NotFound {} }
+    assert sample.down == 200000000 && sample.up == 25000000 && sample.latency_ms == 12 && sample.transfer_ms == 1500
+    let t = SpeedTest {}
+    t.finish(.Printed { text: reply }, 0, "12:34", EXTENDED)
+    let r = t.face(test_key(0, "{}"), false)
+    assert r.reading is .Some(info) && info.name == "Cloudflare BNE" && info.detail.contains("125 MB in 1.5 s") && !info.detail.contains("aabb")
+    for ray in ["", "%header{cf-ray}", "-BNE", "bad-bne", "bad-XYZ1", "bad-XY1", "abc-12-XYZ"] { assert edge_code(ray).is_empty() }
+    t.finish(.Printed { text: SPEED_REPLY }, 1, "12:35")
+    assert t.server == "Cloudflare" && t.summary.contains("12 MB in 1.5 s")
+}
+
+test "extended speed test rejects incomplete samples and identifies the failed stage" {
+    let t = SpeedTest {}
+    let k = test_key(0, "{\"size\":\"extended\"}")
+    t.finish(.Printed { text: EXTENDED_REPLY }, 0, "12:34", EXTENDED)
+    let previous = t.summary.clone()
+    let refused = "200 0 0.087017 0.145266\n403 0 0.000173 0.022865|private-BNE\n"
+    let issue = speed_problem(refused, EXTENDED, 22)
+    assert issue.contains("HTTP 403") && issue.contains("download 1 of 4") && !issue.contains("private")
+    t.finish(.Failed { reason: issue.clone() }, SECOND, "", EXTENDED)
+    assert t.face(k, false).label == "HTTP 403" && t.face(k, false).problem == issue
+    assert t.face(k, false).reading is .Some(r) && r.detail.contains(previous)
+    let short = EXTENDED_REPLY.replace("25000000 0.020000", "24999999 0.020000")
+    assert speed_problem(short, EXTENDED, 18).contains("Incomplete")
+    t.finish(.Printed { text: short }, 2 * SECOND, "", EXTENDED)
+    assert t.problem.contains("download 3 of 4") && t.summary == previous && t.history.len() == 1
+    let missing = "200 0 0 0.04\n200 25000000 0 0.2\n"
+    assert speed_sample(missing, EXTENDED).is_none()
+    assert speed_problem(missing, EXTENDED, 0).contains("download 2 of 4")
+    let upload = EXTENDED_REPLY.replace("200 25000000 0.025000", "429 0 0.025000")
+    assert speed_sample(upload, EXTENDED).is_none()
+    assert speed_problem(upload, EXTENDED, 22).contains("upload")
+    assert speed_problem("000 0 0 0", QUICK, 28).contains("Timed out")
+    assert speed_problem("", QUICK, 6).contains("latency check")
+}
+
+test "speed test uses the shortest scheduled key's size or the one explicitly pressed" {
+    let extended = test_key(0, "{\"size\":\"extended\",\"minutes\":0}")
+    let hourly = test_key(1, "{}")
+    let t = SpeedTest { keys: [extended.clone(), hourly.clone()] }
+    assert t.next_test() == (60, QUICK)
+    t.hear(blooddeck.plugins.key_event("key_down", 0), false)
+    assert t.next_test() == (0, EXTENDED)
+    t.hear(blooddeck.plugins.appear([hourly.clone(), test_key(2, "{\"size\":\"extended\",\"minutes\":20}")]), false)
+    assert t.next_test() == (20, EXTENDED)
+    t.hear(blooddeck.plugins.key_event("key_down", 1), false)
+    assert t.next_test() == (0, QUICK)
+}
+
+test "speed test retries the failed size when the first visible key is Quick" {
+    let t = SpeedTest { keys: [test_key(0, "{}"), test_key(1, "{\"size\":\"extended\",\"minutes\":0}")] }
+    t.hear(blooddeck.plugins.key_event("key_down", 1), false)
+    let payload = t.next_test().1
+    t.finish(.Failed { reason: "HTTP 403" }, SECOND, "", payload)
+    assert t.wait(SECOND) == 3600000
+    t.hear(blooddeck.plugins.key_event("retry", 0), false)
+    assert t.next_test() == (0, EXTENDED)
+    t.hear(blooddeck.plugins.appear([test_key(0, "{}")]), true)
+    t.finish(.Interrupted, 2 * SECOND, "")
+    t.hear(blooddeck.plugins.key_event("retry", 0), false)
+    assert t.next_test() == (0, QUICK)
+}
+
+priv fn test_key(id: u64, settings: str) -> blooddeck.plugins.PluginKey {
+    blooddeck.plugins.PluginKey { key: id, label: "", context: .Some(id + 10), settings: std.json.Value.parse(settings) ?? .Null }
+}
+
+test "speed test shares one timer and honours edits, manual mode and visibility" {
+    let t = SpeedTest {}
+    let k = test_key(0, "{}")
+    let manual = test_key(1, "{\"minutes\":0}")
+    let often = test_key(2, "{\"minutes\":5}")
+    let now = 10 * SECOND
+    assert t.wait(now) == -1
+    t.hear(blooddeck.plugins.appear([manual.clone()]), false)
+    assert t.wait(now) == -1
+    t.hear(blooddeck.plugins.appear([k.clone(), manual.clone()]), false)
+    assert t.wait(now) == 0
+    t.finish(.Printed { text: SPEED_REPLY }, now, "12:34")
+    assert t.wait(now) == 3600000
+    t.hear(blooddeck.plugins.appear([k.clone(), often.clone(), manual.clone()]), false)
+    assert t.wait(now) == 300000 && t.wait(now + 300 * SECOND - 1) == 1
+    assert t.wait(now + 300 * SECOND) == 0
+    t.hear(blooddeck.plugins.appear([]), false)
+    assert t.wait(now + 600 * SECOND) == -1
+    t.hear(blooddeck.plugins.appear([k.clone()]), false)
+    assert t.wait(now + 600 * SECOND) == 3000000
+    t.hear(blooddeck.plugins.key_event("key_down", 1), false)
+    assert t.wait(now) > 0
+    t.hear(blooddeck.plugins.key_event("key_down", 0), false)
+    assert t.wait(now) == 0
+    t.hear(blooddeck.plugins.key_event("key_up", 0), true)
+    assert t.wait(now) == 0
+    t.hear(blooddeck.plugins.appear([manual.clone()]), true)
+    assert t.wait(now) == -1
+    t.finish(.Interrupted, now + SECOND, "")
+    assert t.history.len() == 1 && t.last == .Some(now)
+    t.hear(blooddeck.plugins.appear([test_key(0, "{\"minutes\":18446744073709551615}")]), false)
+    assert t.wait(now) == std.i32.MAX
+}
+
+test "speed test renders both directions, keeps history and waits after failure" {
+    let t = SpeedTest {}
+    let k = test_key(0, "{}")
+    t.keys = [k.clone()]
+    assert t.face(k, true).label.contains("Testing")
+    for i in 0..15u64 { t.finish(.Printed { text: SPEED_REPLY }, i, "12:34") }
+    assert t.history.len() == blooddeck.meters.HISTORY
+    let both = t.face(k, false)
+    assert both.label == "Down 160 Mb/s\nUp 16 Mb/s" && both.icon == "blooddeck:speed-test"
+    assert both.reading is .Some(r) && r.detail.contains("12:34 · 12 ms") && r.rates.len() == 2
+    let up = test_key(0, "{\"shows\":\"up\",\"unit\":\"bytes\",\"style\":\"chart\"}")
+    let face = t.face(up, false)
+    assert face.label == "2 MB/s" && face.icon.starts_with("<svg")
+    t.finish(.Failed { reason: "Timed out" }, SECOND, "")
+    let failed = t.face(k, false)
+    assert failed.problem == "Timed out" && t.wait(SECOND) == 3600000
+    assert failed.reading is .Some(r) && r.detail.contains("Last result")
+    t.hear(blooddeck.plugins.key_event("retry", 0), false)
+    assert t.wait(SECOND) == 0
+    t.finish(.Printed { text: SPEED_REPLY }, 2 * SECOND, "12:35")
+    assert t.face(k, false).problem.is_empty() && t.wait(2 * SECOND) == 3600000
+}
+
+test "speed test keeps four digit megabit readings on gigabit connections" {
+    let samples: Vec<(u64, u64)> = [(174300000, 288887500)]
+    let reading = blooddeck.measuring.rates(samples, .Null, "speed-test")
+    assert reading.value == "Down 1394 Mb/s\nUp 2311 Mb/s"
+    assert reading.detail.contains("2311 Mb/s")
+    assert blooddeck.measuring.rates(samples, std.json.Value.parse("{\"unit\":\"bits\"}")?).value == "1 Gb/s"
+}

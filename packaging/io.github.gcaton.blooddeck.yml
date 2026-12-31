@@ -16,6 +16,10 @@ finish-args:
   - --device=all
   # The tray icon.
   - --talk-name=org.kde.StatusNotifierWatcher
+  # Optional idle dimming and screen lock detection.
+  - --talk-name=org.gnome.Mutter.IdleMonitor
+  - --talk-name=org.gnome.ScreenSaver
+  - --talk-name=org.freedesktop.ScreenSaver
   # Keys start the user's programs. Plugins use host tools including wpctl, busctl, curl and Avahi.
   - --talk-name=org.freedesktop.Flatpak
   # Icons of installed apps.

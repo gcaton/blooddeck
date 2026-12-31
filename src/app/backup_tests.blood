@@ -85,3 +85,15 @@ test "plain and bundled imports reject ambiguous plugin and profile names" {
         assert refused("{\"profiles\":[{\"name\":\"Twins\",\"keys\":[]},{\"name\":\"Twins\",\"keys\":[]}]}")?
     }
 }
+
+test "a pre-import backup keeps the exact config and never overwrites an earlier backup" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cfg")?
+        let before = "{\"profiles\":[{\"name\":\"home\",\"keys\":[]}]}\n"
+        let name = preserve("/cfg", before, 123)?
+        assert name.starts_with("before-import-") && name.ends_with(".json")
+        assert (try preserve("/cfg", "new", 123)).is_err()
+        assert std.sys.Fs.read_text("/cfg/backups/$name")? == before
+        assert preserve("/cfg", "new", 124)? != name
+    }
+}

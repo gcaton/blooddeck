@@ -90,12 +90,12 @@ fn plus(names: [str], extra: str) -> Vec<str> {
 
 /// An amount for a look before the plugin measured one, with a past that goes up and down.
 fn example(plugin: str, settings: std.json.Value) -> blooddeck.meters.Reading {
-    if plugin == "network" {
+    if plugin == "network" || plugin == "speed-test" {
         return blooddeck.measuring.rates([
             (8000000, 3000000), (6000000, 5000000), (11000000, 4000000), (18000000, 2000000)
             (15000000, 3000000), (13000000, 6000000), (7000000, 9000000), (5000000, 12000000)
             (10000000, 8000000), (14000000, 5000000), (16000000, 7000000), (12000000, 4000000)
-        ], settings)
+        ], settings, plugin)
     }
     let (name, value, percent): (str, str, u64) = match plugin {
         "cpu" => ("CPU", "36%", 36)
@@ -194,7 +194,7 @@ fn volume_options() -> Vec<Setting> {
     looks(["fill", "blocks", "ring", "dial", "number", "icon"])
 }
 
-priv fn network_options() -> Vec<Setting> {
+priv fn rate_looks() -> Vec<Setting> {
     let display = looks(["fill", "number", "chart", "bars", "icon"])
     for o in mut display {
         if o.name == "color" {
@@ -202,11 +202,24 @@ priv fn network_options() -> Vec<Setting> {
             o.picks[0].title = "By direction"
         }
     }
+    move display
+}
+
+priv fn network_options() -> Vec<Setting> {
     both([
         setting("shows", "Direction", [pick("\"\"", "Down"), pick("\"up\"", "Up"), pick("\"both\"", "Both")])
         setting("unit", "Unit", [pick("\"\"", "Bytes/s"), pick("\"bits\"", "Bits/s")])
         sensor("Adapter", [pick("\"\"", "All")], "adapters")
-    ], display)
+    ], rate_looks())
+}
+
+priv fn speed_options() -> Vec<Setting> {
+    both([
+        Setting { name: "minutes", caption: "Minutes between tests (0 for press only)", start: 60 }
+        setting("shows", "Show on key", [pick("\"both\"", "Both"), pick("\"down\"", "Down"), pick("\"up\"", "Up")])
+        setting("unit", "Unit", [pick("\"bits\"", "Bits/s"), pick("\"bytes\"", "Bytes/s")])
+        setting("size", "Test size", [pick("\"quick\"", "Quick · 12 MB"), pick("\"extended\"", "Extended · 125 MB")])
+    ], rate_looks())
 }
 
 fn keylight_options() -> Vec<Setting> {
@@ -277,6 +290,23 @@ fn clock_options() -> Vec<Setting> {
     ]
 }
 
+fn bing_options() -> Vec<Setting> {
+    let markets = [
+        ("", "Automatic"), ("en-AU", "Australia"), ("pt-BR", "Brazil"), ("en-CA", "Canada (English)")
+        ("fr-CA", "Canada (French)"), ("zh-CN", "China"), ("fr-FR", "France"), ("de-DE", "Germany")
+        ("en-IN", "India"), ("it-IT", "Italy"), ("ja-JP", "Japan"), ("es-MX", "Mexico")
+        ("en-NZ", "New Zealand"), ("es-ES", "Spain"), ("en-GB", "United Kingdom"), ("en-US", "United States")
+        ("custom", "Other…")
+    ]
+    [
+        setting("region", "Region", [pick(std.json.encode(m.0), m.1) for m in markets])
+        Setting { name: "market", caption: "Bing market code, e.g. nl-NL", words: true, over: "region", among: ["\"custom\""] }
+        setting("schedule", "Change wallpaper", [pick("\"press\"", "On press"), pick("\"rotate\"", "Rotate"), pick("\"daily\"", "Latest daily")])
+        Setting { name: "minutes", caption: "Minutes between changes", start: 60, over: "schedule", among: ["\"rotate\""] }
+        Setting { name: "after", caption: "Local time (HH:MM)", words: true, over: "schedule", among: ["\"daily\""] }
+    ]
+}
+
 pub fn all() -> Vec<Entry> {
     let warning = Setting { name: "warn", caption: "Warn at this percent, or 0 for automatic" }
     let celsius = setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])
@@ -298,6 +328,7 @@ pub fn all() -> Vec<Entry> {
         ]) }
         Entry { name: "fan", about: "Shows how fast a fan turns.", options: both(looks(["fill", "blocks", "ring", "dial", "number", "chart", "bars", "icon"]), [sensor("Fan", [pick("\"\"", "The first one")], "fans"), Setting { name: "warn", caption: "Warn below this rpm, or 0 for automatic" }]) }
         Entry { name: "network", about: "Shows download and upload speeds for one or all adapters.", options: network_options() }
+        Entry { name: "speed-test", presses: true, about: "Tests latency, download and upload with Cloudflare on a schedule or on press. Uses 12 MB or 125 MB per test.", options: speed_options() }
         Entry { name: "battery", about: "Shows the charge of the laptop, or else of a wireless mouse or keyboard.", options: both(looks(plus(SHARE, "cell")), [sensor("Battery of", [pick("\"\"", "The first one")], "batteries")]) }
         Entry { name: "temperatures", about: "Lists the hottest sensor of each part, or up to four sensors you choose.", options: both([move celsius], [
             Setting { name: "row$i", caption: "Row $i", source: "rows", picks: [pick("\"\"", "Automatic or unused")] } for i in 1..5u64
@@ -344,10 +375,18 @@ pub fn all() -> Vec<Entry> {
             setting("action", "A press", [pick("\"show\"", "Show state only"), pick("\"toggle\"", "Toggle light or switch"), pick("\"on\"", "Turn on or activate scene"), pick("\"off\"", "Turn off")])
         ] }
         Entry { name: "discord", presses: true, about: "Mutes your microphone or deafens you in Discord.", options: [setting("action", "A press", [pick("\"mute\"", "Mutes you"), pick("\"deafen\"", "Deafens you")])] }
-        Entry { name: "weather", about: "Shows current weather or a daily forecast from Open-Meteo.", options: [
+        Entry { name: "bing-wallpaper", presses: true, about: "Cycle through recent Bing wallpapers on press or on a timer, or set the latest picture each day.", options: bing_options() }
+        Entry { name: "weather", about: "Find a city and show current weather or a daily forecast from Open-Meteo.", options: [
             Setting { name: "location", caption: "Latitude, longitude", words: true }
             setting("shows", "Forecast", [pick("\"\"", "Now"), pick("\"today\"", "Today"), pick("\"tomorrow\"", "Tomorrow")])
-            setting("unit", "Degrees", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])
+            setting("metric", "Show on key", [
+                pick("\"temperature\"", "Temperature"), pick("\"feels\"", "Feels like"), pick("\"condition\"", "Conditions")
+                pick("\"humidity\"", "Humidity"), pick("\"wind\"", "Wind speed"), pick("\"gusts\"", "Wind gusts")
+                pick("\"chance\"", "Chance of precipitation"), pick("\"precipitation\"", "Precipitation"), pick("\"uv\"", "UV index")
+            ])
+            Setting { name: "unit", caption: "Degrees", picks: [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")], over: "metric", among: ["\"temperature\"", "\"feels\""] }
+            Setting { name: "wind_unit", caption: "Wind speed", picks: [pick("\"kmh\"", "km/h"), pick("\"mph\"", "mph")], over: "metric", among: ["\"wind\"", "\"gusts\""] }
+            Setting { name: "rain_unit", caption: "Precipitation", picks: [pick("\"mm\"", "Millimetres"), pick("\"in\"", "Inches")], over: "metric", among: ["\"precipitation\""] }
         ] }
         Entry { name: "clock", about: "Shows the time, and the date if you like.", options: clock_options() }
         Entry { name: "date", about: "Shows the date, also as a calendar page.", options: [
@@ -416,7 +455,7 @@ pub fn meant(c: blooddeck.config.Config, name: str) -> Option<Entry> {
 }
 
 /// What a press can do on a key whose plugin leaves presses alone, or that has none.
-pub const PRESSES: [str; 6] = ["Do nothing", "Open an app", "Run a command", "Send a hotkey", "Switch profile", "Multi-action"]
+pub const PRESSES: [str; 8] = ["Do nothing", "Open an app", "Run a command", "Send a hotkey", "Switch profile", "Multi-action", "Previous profile", "Next profile"]
 
 /// The headings in the library.
 pub const GROUPS: [str; 5] = ["System", "Sound and media", "Time", "Open and switch", "Your plugins"]
@@ -455,6 +494,7 @@ fn listed() -> Vec<Item> {
         Item { id: "drive-heat", title: "Drive heat", label: "SSD", icon: "temperature", group: 0, plugin: "temperature", preset: "{\"style\":\"blocks\",\"sensor\":\"drive\"}" }
         Item { id: "fan", title: "Fan speed", label: "Fan rpm", icon: "fan", group: 0, plugin: "fan", preset: "{\"style\":\"dial\"}" }
         Item { id: "network", title: "Network", label: "Net", icon: "network", group: 0, plugin: "network" }
+        Item { id: "speed-test", title: "Internet speed test", label: "Speed", icon: "speed-test", group: 0, plugin: "speed-test", preset: "{\"style\":\"number\"}", extra: true }
         Item { id: "battery", title: "Battery", label: "Battery", icon: "battery", group: 0, plugin: "battery", preset: BLOCKS, extra: true }
         Item { id: "temperatures", title: "All temperatures", label: "", icon: "temperature", group: 0, plugin: "temperatures", extra: true }
         Item { id: "monitor", title: "Monitor", label: "Bright", icon: "monitor", group: 0, plugin: "monitor", preset: BLOCKS, extra: true }
@@ -482,9 +522,12 @@ fn listed() -> Vec<Item> {
         Item { id: "hotkey", title: "Hotkey", label: "Hotkey", icon: "macro", group: 3, press: 3 }
         Item { id: "lock", title: "Lock screen", label: "Lock", icon: "lock", group: 3, plugin: "lock" }
         Item { id: "profile", title: "Profile", label: "More", icon: "pages", group: 3, press: 4 }
+        Item { id: "previous-profile", title: "Previous profile", label: "Profile position", icon: "previous-profile", group: 3, press: blooddeck.editor.PREVIOUS_PROFILE }
+        Item { id: "next-profile", title: "Next profile", label: "Profile position", icon: "next-profile", group: 3, press: blooddeck.editor.NEXT_PROFILE }
         Item { id: "multi-action", title: "Multi-action", label: "Sequence", icon: "multi-action", group: 3, press: 5 }
         Item { id: "command-status", title: "Command status", label: "Status", icon: "command-status", group: 3, plugin: "command-status", extra: true }
         Item { id: "desktop", title: "Desktop controls", label: "", icon: "desktop", group: 3, plugin: "desktop", extra: true }
+        Item { id: "bing-wallpaper", title: "Bing wallpaper", label: "", icon: "bing-wallpaper", group: 3, plugin: "bing-wallpaper", extra: true }
         Item { id: "macro", title: "Macro", label: "Macro", icon: "macro", group: 3, plugin: "macro", extra: true }
     ]
 }
@@ -536,9 +579,22 @@ pub fn item(c: blooddeck.config.Config, id: str) -> Option<Item> {
     .None
 }
 
+/// Defaults for a standalone action chosen in the key editor.
+pub fn press_item(press: u64) -> Option<Item> {
+    for i in listed() {
+        if i.plugin.is_empty() && i.press == press { return .Some(i.clone()) }
+    }
+    .None
+}
+
 /// What a key was made from, as well as its entry tells.
 pub fn item_of(c: blooddeck.config.Config, k: blooddeck.config.Key) -> Item {
-    let id = if !k.plugin.is_empty() { k.plugin.clone() } else if k.sequence.is_some() { "multi-action" } else if !k.hotkey.is_empty() { "hotkey" } else if !k.profile.is_empty() { "profile" } else { "app" }
+    let id = if !k.plugin.is_empty() { k.plugin.clone() }
+        else if k.sequence.is_some() { "multi-action" }
+        else if !k.hotkey.is_empty() { "hotkey" }
+        else if !k.profile.is_empty() { "profile" }
+        else if !k.profile_step.is_empty() { "${k.profile_step}-profile" }
+        else { "app" }
     if !k.plugin.is_empty() && meant(c, k.plugin).is_none() { return own_item(k.plugin) }
     let sensor = if k.settings is .Some(v) && k.plugin == "temperature" { blooddeck.measuring.text(v, "sensor") } else { "" }
     if sensor == "drive" { id = "drive-heat" }
@@ -565,10 +621,11 @@ pub fn Item.matches(i: Item, query: str) -> bool {
 
 /// A new entry for a key with this on it.
 pub fn Item.entry(i: Item, key: u64, color: str) -> blooddeck.config.Key {
-    let plain = i.plugin.is_empty()
+    let step = blooddeck.editor.profile_step(i.press)
+    let plain = i.plugin.is_empty() && step.is_empty()
     let preset = std.json.Value.parse(i.preset) ?? .Null
     blooddeck.config.Key {
-        key, color: color.clone(), run: [], profile: "", hotkey: "", plugin: i.plugin.clone()
+        key, color: color.clone(), run: [], profile: "", profile_step: step, hotkey: "", plugin: i.plugin.clone()
         label: if plain { i.label.clone() } else { "" }
         icon: if plain { "${blooddeck.glyphs.PREFIX}${i.icon}" } else { "" }
         sequence: if i.id == "multi-action" { .Some([]) } else { .None }

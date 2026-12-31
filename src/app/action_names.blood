@@ -40,6 +40,8 @@ fn light_action(plugin: str, settings: std.json.Value) -> str {
 
 fn State.describe_action(s: State, k: blooddeck.config.Key) -> str {
     if !k.profile.is_empty() { return "Open ${k.profile}" }
+    if k.profile_step == "next" { return "Next profile" }
+    if k.profile_step == "previous" { return "Previous profile" }
     if !k.hotkey.is_empty() { return "Press ${k.hotkey}" }
     if !k.run.is_empty() { return "Run ${std.path.file_name(k.run[0]) ?? k.run[0].clone()}" }
     let settings = k.settings.clone() ?? std.json.Value.Null
@@ -89,6 +91,18 @@ fn State.describe_action(s: State, k: blooddeck.config.Key) -> str {
         }
         _ => "Unavailable action"
     }
+}
+
+/// The two navigation keys show the same number. Include the direction
+/// when a screen reader describes a key without its picture.
+pub fn State.key_name(s: State, key: u64) -> str {
+    for k in s.config.profiles[s.profile].keys {
+        if k.key != key || k.profile_step.is_empty() { continue }
+        let label = if k.plugin.is_empty() && k.label.is_empty() { "${s.profile + 1} of ${s.config.profiles.len()}" } else { s.labels[key].clone() }
+        let direction = s.describe_action(k)
+        return if label.is_empty() || label == direction { direction } else { "$direction, $label" }
+    }
+    s.labels[key].clone()
 }
 
 pub fn State.action_name(s: State, step: blooddeck.config.Step) -> str {

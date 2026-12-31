@@ -76,6 +76,7 @@ pub fn State.health(s: State, r: blooddeck.supervisor.Run) -> Health {
             h.retry = match r.name {
                 "home-assistant" | "obs" | "discord" | "hue" => "Reconnect"
                 "command-status" => "Retry failed checks"
+                "speed-test" => "Retry speed test"
                 "weather" => "Refresh weather"
                 _ => ""
             }

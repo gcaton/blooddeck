@@ -1,0 +1,96 @@
+/// Physical display modes for the wallpaper plugin. All the displays get
+/// one picture, so choose a size that covers each, never their combined span.
+namespace blooddeck.bundled
+
+@derive(Copy, Eq)
+struct Resolution {
+    w: u64 = 0
+    h: u64 = 0
+}
+
+fn Resolution.include(mut r: Resolution, w: u64, h: u64) {
+    if w == 0 || h == 0 { return }
+    r.w = std.num.max(r.w, w)
+    r.h = std.num.max(r.h, h)
+}
+
+fn Resolution.wants_uhd(r: Resolution) -> bool { r.w > 1920 || r.h > 1080 }
+
+/// Mutter and Muffin report logical monitors separately. The physical modes
+/// include the unscaled pixel dimensions and mark the one actually in use.
+fn mutter_modes(reply: str) -> Resolution {
+    let result = Resolution {}
+    let data = std.json.Value.parse(reply) ?? return result
+    let .Some(body) = data.get_view("data") else { return result }
+    let .List { items } = body else { return result }
+    if items.len() < 2 { return result }
+    let .List { items: monitors } = items[1] else { return result }
+    for i in 0..monitors.len() {
+        let .List { items: fields } = monitors[i] else { continue }
+        if fields.len() < 2 { continue }
+        let .List { items: modes } = fields[1] else { continue }
+        for j in 0..modes.len() {
+            let .List { items: values } = modes[j] else { continue }
+            if values.len() < 7 { continue }
+            let .Some(current) = values[6].get_view("is-current") else { continue }
+            let .Some(flag) = current.get_view("data") else { continue }
+            if flag.as_bool() != .Some(true) { continue }
+            result.include(values[1].as_u64() ?? 0, values[2].as_u64() ?? 0)
+        }
+    }
+    result
+}
+
+/// KScreen's logical output size may be smaller than its active mode.
+fn plasma_modes(reply: str) -> Resolution {
+    let result = Resolution {}
+    let data = std.json.Value.parse(reply) ?? return result
+    let .Some(outputs) = data.get_view("outputs") else { return result }
+    let .List { items } = outputs else { return result }
+    for i in 0..items.len() {
+        let output = items[i]
+        // KScreen omits "enabled" on outputs that can't be disabled.
+        if output.get_view("connected") is .Some(flag) && flag.as_bool() != .Some(true) { continue }
+        if output.get_view("enabled") is .Some(flag) && flag.as_bool() != .Some(true) { continue }
+        let id = text(output, "currentModeId")
+        if id.is_empty() { continue }
+        let .Some(list) = output.get_view("modes") else { continue }
+        let .List { items: modes } = list else { continue }
+        for j in 0..modes.len() {
+            let mode = modes[j]
+            if text(mode, "id") != id { continue }
+            let .Some(size) = mode.get_view("size") else { continue }
+            result.include(number(size, "width", 0), number(size, "height", 0))
+        }
+    }
+    result
+}
+
+/// xrandr marks the current refresh rate with an asterisk.
+fn x11_modes(reply: str) -> Resolution {
+    let result = Resolution {}
+    for line in reply.lines() {
+        if !line.contains("*") { continue }
+        let size = line.trim().split(" ")[0].split("x")
+        if size.len() != 2 { continue }
+        result.include(std.num.parse_u64(size[0]) ?? 0, std.num.parse_u64(size[1]) ?? 0)
+    }
+    result
+}
+
+fn active_displays(desktop: Background) -> Resolution needs { std.sys.Process, std.sys.Fs } {
+    let query: Vec<str> = []
+    if desktop == .Plasma {
+        query = ["kscreen-doctor", "-j"]
+    } else {
+        let name = if desktop == .Cinnamon { "org.cinnamon.Muffin.DisplayConfig" } else { "org.gnome.Mutter.DisplayConfig" }
+        query = ["busctl", "--user", "--timeout=2", "--json=short", "call", name.clone(), "/${name.replace(".", "/")}", name, "GetCurrentState"]
+    }
+    if wallpaper_tool(move query, 1048576, 3) is .Some(bytes) {
+        let data = bytes.to_str() ?? ""
+        let active = if desktop == .Plasma { plasma_modes(data) } else { mutter_modes(data) }
+        if active.w > 0 { return active }
+    }
+    let fallback = wallpaper_tool(["xrandr", "--current"], 65536, 2) ?? return Resolution {}
+    x11_modes(fallback.to_str() ?? "")
+}

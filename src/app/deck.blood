@@ -22,7 +22,6 @@ fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs, std.sys.Env, std.
             s.forget_drawn()
             s.firmware = blooddeck.hid.firmware(s.deck, s.model) catch { std.os.Errno { code } => "unknown (errno $code)" }
             s.dimmed = .None
-            dim(mut s)
         }
     } catch {
         // `deck` still says there is none.
@@ -31,12 +30,40 @@ fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs, std.sys.Env, std.
     }
 }
 
-/// Tells the deck the brightness in the config, if that is news to it.
-fn dim(mut s: blooddeck.state.State) needs { std.os.Libc } {
-    let .Some(percent) = s.config.brightness else { return }
+/// Match the deck to the latest desktop reply and the settings. Queries
+/// only run for enabled features, including while the window is hidden.
+fn update_power(mut s: blooddeck.state.State, tick: bool = false) needs { std.os.Libc, std.sys.ProcSys } {
+    let minutes = s.config.dim_after_minutes ?? 0
+    let lock = s.config.off_when_locked == .Some(true)
+    s.icon.monitor(blooddeck.tray.Watch { idle: minutes != 0, lock }, tick)
+    if tick { s.power.tick() }
+    if s.held.contains(true) { s.power.wake() }
+    let old = s.power.mode
+    let screen = s.icon.screen
+    let pending = screen.value.is_none() && screen.serial != 0
+    if s.power.checking && pending { return }
+    s.power.checking = false
+    let locked = lock && screen.value == .Some(1)
+    if old == .Off && !locked { s.power.wake() }
+    s.power.mode = s.power.next(minutes, s.icon.idle.value, locked)
+    if old != .Off && s.power.mode == .Off {
+        for key in 0..s.held.len() {
+            if s.held[key] { key_event(mut s, "", key, "key_cancel") }
+        }
+        if s.sequence.waiting >= 0 || s.sequence.pause_ms != 0 {
+            cancel_waiting(mut s)
+            s.labels[s.sequence.key] = s.sequence.label.clone()
+            s.sequence = blooddeck.state.Sequence {}
+        }
+    }
+    dim(mut s, old != .Normal)
+}
+
+fn dim(mut s: blooddeck.state.State, restoring: bool = false) needs { std.os.Libc } {
+    let .Some(percent) = s.power.mode.level(s.config.brightness, restoring) else { return }
     if s.deck < 0 || s.dimmed == .Some(percent) { return }
     s.dimmed = .Some(percent)
-    s.settings_error = ""
+    if s.settings_error.starts_with("The deck did not take the brightness") { s.settings_error = "" }
     try { blooddeck.hid.set_brightness(s.deck, s.model, percent.to_u8())? } catch {
         std.os.Errno { code } => { s.settings_error = "The deck did not take the brightness: errno $code" }
     }
@@ -66,6 +93,9 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc
     let .Some(keys) = got else { return }
     // A report describes one profile, even if it also presses a profile key.
     let changed = s.set_held(keys)
+    if changed.is_empty() || s.power.mode == .Off || s.power.checking { return }
+    s.power.wake()
+    if s.power.mode == .Dim { update_power(mut s) }
     let turn: Option<u64> = .None
     for key in changed {
         if !s.held[key] { release(mut s, key) } else { press(mut s, key, mut turn) }
@@ -75,7 +105,8 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc
 
 /// Draws every deck key whose picture is out of date.
 fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.os.Libc, ui.WindowHost } {
-    if s.deck < 0 || s.model.pixels == 0 { return }
+    if s.deck < 0 || s.model.pixels == 0 || s.power.checking { return }
+    if s.power.mode == .Off { return blank_deck(mut s) }
     r.fit(s.model.side())
     for key in 0..s.model.keys() {
         let paint = blooddeck.render.Paint { look: s.look(key), color: s.color_on(key) }
@@ -102,6 +133,23 @@ fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) nee
             image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { s.status = "Could not draw ${s.place(key)}" }
         }
         s.drawn[key] = move want
+    }
+}
+
+/// Some decks remain readable at their lowest brightness. Send an actual
+/// black frame, and leave it in place across plugin and animation updates.
+fn blank_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
+    let pixels: Vec<u8> = []
+    for key in 0..s.model.keys() {
+        if s.drawn[key] == "off" { continue }
+        if pixels.is_empty() {
+            let side = s.model.side().to_u64()
+            pixels = blooddeck.art.key_picture(s.model, Vec.filled(side * side * 4, 0u8)) ?? return
+        }
+        blooddeck.hid.draw(s.deck, s.model, key, pixels) catch {
+            std.os.Errno { .. } => return lose_deck(mut s)
+        }
+        s.drawn[key] = "off"
     }
 }
 

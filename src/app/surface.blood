@@ -94,7 +94,7 @@ pub fn State.themed(s: State, key: u64) -> str {
 }
 
 pub fn State.show_effects(s: State) -> bool {
-    !s.surface.lights.is_empty() && (s.visible || (s.deck >= 0 && s.model.pixels > 0))
+    s.power.mode != .Off && !s.surface.lights.is_empty() && (s.visible || (s.deck >= 0 && s.model.pixels > 0))
 }
 
 /// Only keys touched by the band get new pixels. A held key or a colour

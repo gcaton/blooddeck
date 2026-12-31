@@ -1,0 +1,32 @@
+namespace blooddeck.bundled
+
+test "Bing selects physical GNOME modes, ignoring the scale and inactive outputs" {
+    let state = """
+        {"data":[37,[
+            [["A"],[["hd",1920,1080,60,1,[],{"is-current":{"type":"b","data":true}}],
+                     ["uhd",3840,2160,60,1,[],{"is-current":{"type":"b","data":false}}]],{}],
+            [["B"],[["5k",5120,2160,60,1.25,[],{"is-current":{"type":"b","data":true}}]],{}],
+            [["C"],[["8k",7680,4320,60,2,[],{}]],{}]
+        ],[[0,0,1.25,0,true,[],{}]],{}]}
+        """
+    let display = mutter_modes(state)
+    assert display.w == 5120 && display.h == 2160 && display.wants_uhd()
+    assert !mutter_modes(state.replace("5120,2160", "1920,1080")).wants_uhd()
+    assert !mutter_modes("bad").wants_uhd()
+    assert !mutter_modes("{\"data\":[0,[[[],[[1,2]]]]]}").wants_uhd()
+}
+
+test "Bing uses active Plasma modes and the largest individual X11 display" {
+    let plasma = """
+        {"outputs":[{"enabled":true,"currentModeId":"2","size":{"width":1280,"height":720},
+        "modes":[{"id":"1","size":{"width":3840,"height":2160}},{"id":"2","size":{"width":2560,"height":1440}}]},
+        {"enabled":false,"currentModeId":"1","modes":[{"id":"1","size":{"width":5120,"height":2880}}]}]}
+        """
+    let display = plasma_modes(plasma)
+    assert display.w == 2560 && display.h == 1440 && display.wants_uhd()
+    assert !plasma_modes(plasma.replace("2560,\"height\":1440", "1920,\"height\":1080")).wants_uhd()
+    let hd = x11_modes("Screen 0: current 3840 x 1080\n   3840x2160    60.00 +\n   1920x1080  60.00*+\n   1920x1080  60.00*")
+    assert hd.w == 1920 && hd.h == 1080 && !hd.wants_uhd()
+    assert x11_modes("   5120x2160  60.00 +  120.00*").wants_uhd()
+    assert !x11_modes("not connected").wants_uhd()
+}

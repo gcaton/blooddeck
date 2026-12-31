@@ -71,7 +71,7 @@ with Session() as s:
     assert until(lambda: len(deck.drawn) == 15)
     w.click_on(SETTINGS)
     w.click_on("side/form/startup/startup-profile")
-    w.click_on("side/form/startup/profiles/pick2")
+    w.click_on("side/form/startup/profiles/pick3")
     w.click_on("side/form/close/segments/pick1")
     s.check("startup and close preferences are saved", until(lambda: s.load().get("startup_profile") == "office"
                                                               and s.load().get("quit_on_close")))
@@ -130,11 +130,24 @@ with Session() as s:
     def staged():
         return list(root.glob(".transfer-*"))
 
+    saved = root / "backups"
+
+    def copies():
+        return set(saved.glob("before-import-*.json"))
+
     broken = picker.path = s.folder / "broken.json"
     broken.write_text('{"profiles":[{"name":"oops","keys":[{"key":909}]}]}')
     w.click_on(IMPORT)
     s.check("a broken config never reaches confirmation", until(lambda: w.place(FORM + "error")) and not w.place(CONFIRM)
             and s.config.read_bytes() == prior and not staged())
+
+    scheduled = s.folder / "scheduled.json"
+    scheduled.write_text(json.dumps(dict(plugins=[dict(name="speed-test")],
+                                         profiles=[dict(name="Main", keys=[dict(key=0, plugin="speed-test")])])))
+    preview(scheduled)
+    s.check("preview explains replacement, backup and scheduled data use",
+            w.place(FORM + "replace") and w.place(FORM + "review/speed") and s.config.read_bytes() == prior)
+    w.click_on(FORM + "confirm/cancel")
 
     preview(backup)
     time.sleep(0.25)
@@ -142,7 +155,16 @@ with Session() as s:
     s.check("OpenFile only previews the deck", picker.calls[-1][0] == "OpenFile" and s.config.read_bytes() == prior
             and not list((root / "icons").glob("deck-*")))
     w.click_on(FORM + "confirm/cancel")
-    s.check("cancel discards all staged files", until(lambda: not staged()) and s.config.read_bytes() == prior)
+    s.check("cancel discards all staged files without saving a backup",
+            until(lambda: not staged()) and s.config.read_bytes() == prior and not saved.exists())
+
+    saved.write_text("leave this here")
+    preview(backup)
+    w.click_on(CONFIRM)
+    s.check("failed backup stops replacement before installing pictures",
+            until(lambda: w.place(FORM + "error")) and not list((root / "icons").glob("deck-*"))
+            and saved.read_text() == "leave this here" and s.config.read_bytes() == prior and not staged())
+    saved.rename(root / "obstruction")
 
     # A different file shows up under the second picture's destination while the preview is open.
     two = json.loads(backup.read_text())
@@ -161,11 +183,15 @@ with Session() as s:
             and conflict.read_text() == "added during review" and not staged() and s.config.read_bytes() == prior)
     conflict.rename(root / "added-during-review")
 
+    earlier = copies()
     preview(backup)
     backup.write_text('{"profiles":[{"name":"switched","keys":[]}]}')
     w.click_on(CONFIRM)
     s.check("confirmation imports the checked snapshot, even if the source file changed",
             until(lambda: s.load().get("startup_profile") == "office"))
+    copy, = copies() - earlier
+    s.check("a fresh private backup preserves the exact previous config",
+            not copy.stat().st_mode & 0o077 and not saved.stat().st_mode & 0o077 and copy.read_bytes() == prior)
     s.check("the deck switches to that startup profile and displays its picture", until(lambda: deck.middle(0)[1] > 200))
     imported = s.entry(0, 1)["icon"]
     s.check("the picture has its own name and its original bytes",
@@ -249,7 +275,13 @@ with Session() as s:
     assert until(lambda: deck.drawn[0] > seen and deck.middle(0)[1] < 100)
     w.click_on(SETTINGS)
     unchanged = s.config.read_bytes()
+    previous = copies()
     preview(plain)
     w.click_on(CONFIRM)
     s.check("restoring just a missing picture also redraws its key",
             until(lambda: deck.middle(0)[1] > 200) and s.config.read_bytes() == unchanged)
+    s.check("no backup for a picture repair and earlier backups survive", copies() == previous and copy.read_bytes() == prior)
+    preview(copy)
+    w.click_on(CONFIRM)
+    s.check("an automatic backup can be imported after restarting",
+            until(lambda: s.load() == {"plugins": [], **json.loads(prior)}) and len(copies() - previous) == 1)

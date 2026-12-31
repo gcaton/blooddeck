@@ -47,10 +47,11 @@ fn load_icons(mut s: blooddeck.state.State, config_dir: str) needs { std.sys.Env
     let names: Set<str> = Set.new()
     for p in s.config.profiles {
         for k in p.keys {
-            if k.icon.is_empty() { continue }
-            let _ = names.insert(blooddeck.state.tinted(k.icon, k.color))
-            if !k.color_on.is_empty() { let _ = names.insert(blooddeck.state.tinted(k.icon, k.color_on)) }
-            if !k.color_off.is_empty() { let _ = names.insert(blooddeck.state.tinted(k.icon, k.color_off)) }
+            let icon = k.icon_name()
+            if icon.is_empty() { continue }
+            let _ = names.insert(blooddeck.state.tinted(icon, k.color))
+            if !k.color_on.is_empty() { let _ = names.insert(blooddeck.state.tinted(icon, k.color_on)) }
+            if !k.color_off.is_empty() { let _ = names.insert(blooddeck.state.tinted(icon, k.color_off)) }
         }
     }
     let home = std.sys.Env.var("HOME") ?? ""
@@ -132,7 +133,6 @@ fn upload_icons(mut s: blooddeck.state.State, mut w: ui.Window, config_dir: str)
     }
     for i in 0..s.icons.len() {
         if s.icons[i].uploaded.is_some() { continue }
-        let side = blooddeck.icons.WINDOW.to_u64()
         let picture = s.icons[i].window.clone()
         if s.icons[i].whole && s.surface.lights.is_empty() {
             // The window mixes see-through colours differently from the deck, so they are mixed here.
@@ -140,7 +140,7 @@ fn upload_icons(mut s: blooddeck.state.State, mut w: ui.Window, config_dir: str)
                 if s.icon_names[key] == s.icons[i].name { picture = blooddeck.icons.over(blooddeck.render.shade(.Idle, s.color_on(key)), s.icons[i].window) }
             }
         }
-        s.icons[i].uploaded = .Some(w.upload_image(picture.pixels, side, side))
+        s.icons[i].uploaded = .Some(w.upload_image(picture.pixels, picture.w.to_u64(), picture.h.to_u64()))
     }
 }
 
@@ -156,6 +156,8 @@ fn tray_input(mut s: blooddeck.state.State) -> bool needs { std.sys.Stdio, std.o
     let .Some(list) = events else {
         hang_up(mut s, s.icon.fd)
         s.icon.fd = -1
+        s.icon.idle = blooddeck.tray.Probe {}
+        s.icon.screen = blooddeck.tray.Probe {}
         if s.transfer.stage == .Choosing { s.transfer.stage = .Manual }
         s.tray = false
         s.visible = true
@@ -292,7 +294,10 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
     }
 
     let config_text = blooddeck.config.read(at.config)?
-    let s = blooddeck.state.State.new(blooddeck.config.parse(config_text)?)
+    let config = blooddeck.config.parse(config_text)?
+    let last_path = std.path.join(at.config_dir, "last-profile")
+    let last = if config.resume_last_profile == .Some(true) { std.sys.Fs.read_text(last_path) ?? "" } else { "" }
+    let s = blooddeck.state.State.new(move config, last)
     s.child_env = blooddeck.titlebar.prepare()
     s.sandboxed = blooddeck.sandbox.is_inside()
 
@@ -323,6 +328,9 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
         std.Malformed { .. } => blooddeck.tray.Tray { fd: -1 }
     }
     s.visible = !hidden || s.icon.fd < 0
+    // Don't flash the active profile when starting in a locked session.
+    s.power.checking = s.config.off_when_locked == .Some(true) && s.icon.fd >= 0
+    update_power(mut s)
     let listen_fd = listener.borrow().raw_fd()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -412,6 +420,8 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         // At most once a second, however often plugins save.
                         if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
                         if save_brightness(mut s, config_text, at.config) is .Some(next) { config_text = next }
+                        save_last_profile(mut s, last_path, mut last)
+                        update_power(mut s, true)
                     }
                     .WindowClosed => {
                         if s.tray && s.config.quit_on_close != .Some(true) { s.visible = false } else {
@@ -428,6 +438,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                     }
                     .TrayReady => {
                         let quit = tray_input(mut s)
+                        update_power(mut s)
                         if s.transfer.stage == .Selected { start_transfer(mut s, at) }
                         if quit {
                             reason = "Quit was chosen in the tray menu"
@@ -474,7 +485,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                     .AddAction { step } => {
                         s.open_list = ""
                         let index = s.editor.sequence.len()
-                        if index > 0 && s.config.lookup(s.editor.sequence[index - 1]) is .Some(last) && !last.profile.is_empty() { index -= 1 }
+                        if index > 0 && s.config.lookup(s.editor.sequence[index - 1]) is .Some(last) && last.switches_profile() { index -= 1 }
                         s.editor.sequence.insert(index, step) catch { NotFound { .. } => return }
                         let _ = save_form(mut s, mut config_text, "", at)
                     }
@@ -633,6 +644,22 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         s.open_list = if s.open_list == list { "" } else { list }
                     }
                     .Search { change } => { let _ = s.search.apply_change(change) }
+                    .PlaceQuery { change } => {
+                        let before = s.editor.search.query.value.clone()
+                        let _ = s.editor.search.query.apply_change(change)
+                        if before != s.editor.search.query.value {
+                            s.editor.search.matches = []
+                            s.editor.search.ticket = .None
+                            s.editor.search.status = ""
+                        }
+                    }
+                    .SearchPlaces => search_places(mut s)
+                    .ChoosePlace { index } => {
+                        if s.editor.pick_place(index) { let _ = save_form(mut s, mut config_text, "", at) }
+                    }
+                    .ToggleCoordinates => {
+                        s.editor.search = blooddeck.editor.PlaceSearch { coordinates: !s.editor.search.coordinates }
+                    }
                     .MorePlugins => { s.adding = !s.adding }
                     .Install { name } => change_plugin(mut s, name, .Install, mut config_text, at)
                     .Remove { name } => change_plugin(mut s, name, .Remove, mut config_text, at)
@@ -675,7 +702,12 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         if s.panel == .EditProfile { s.profile_form.error = "" }
                         let next = change(s, config_text, at.config) { mut c =>
                             match pick {
-                                .Startup { profile } => { c.startup_profile = profile.clone() }
+                                .Idle { minutes } => { c.dim_after_minutes = if minutes == 0 { .None } else { .Some(minutes) } }
+                                .Lock { off } => { c.off_when_locked = if off { .Some(true) } else { .None } }
+                                .Startup { profile, resume } => {
+                                    c.startup_profile = profile.clone()
+                                    c.resume_last_profile = if resume { .Some(true) } else { .None }
+                                }
                                 .Close { quit } => { c.quit_on_close = if quit { .Some(true) } else { .None } }
                                 .Theme { profile, value } => c.set_theme(profile, value)?
                                 .UseForAll => c.use_deck_theme()
@@ -733,6 +765,11 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
     std.sys.Stdio.eprintln("blooddeck: quitting, $reason")
     if s.transfer.pid > 1 { blooddeck.launch.stop(s.transfer.pid) }
     clear_transfer(mut s)
+    save_last_profile(mut s, last_path, mut last)
+    if s.power.mode == .Dim {
+        s.power.mode = .Normal
+        dim(mut s, true)
+    }
     if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
     let _ = save_brightness(mut s, config_text, at.config)
     if !s.unsaved.is_empty() { std.sys.Stdio.eprintln("blooddeck: some plugin settings could not be saved") }

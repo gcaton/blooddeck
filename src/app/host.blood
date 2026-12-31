@@ -14,6 +14,30 @@ fn tell(p: blooddeck.plugins.Peer, m: blooddeck.plugins.Message) -> bool needs {
     send_line(p, blooddeck.plugins.encode(m))
 }
 
+/// Geocoding runs in the plugin, never in the window loop. A ticket ties
+/// the reply to this search, even if a different key opens in the meantime.
+fn search_places(mut s: blooddeck.state.State) needs { std.os.Libc } {
+    if s.editor.plugin != "weather" || s.editor.options.is_empty() || s.editor.search.ticket.is_some() { return }
+    let query = s.editor.search.query.value.trim()
+    s.editor.search.matches = []
+    if query.len() < 2 || query.len() > 160 {
+        s.editor.search.status = "Enter a city or postcode, using at least two characters."
+        return
+    }
+    s.serial += 1
+    let request = blooddeck.plugins.key_event("search_places", s.editor.key)
+    request.label = query.clone()
+    request.ticket = .Some(s.serial)
+    for p in s.peers {
+        if p.name == "weather" && tell(p, request) {
+            s.editor.search.ticket = request.ticket
+            s.editor.search.status = "Searching Open-Meteo…"
+            return
+        }
+    }
+    s.editor.search.status = "Waiting for the weather plugin. Try again shortly."
+}
+
 /// An unsupported view must still stop playback. Leave the plugin connected
 /// with no visible keys so a later switch or edit can restore it immediately.
 fn send_view(mut s: blooddeck.state.State, i: u64) -> bool needs { std.os.Libc } {
@@ -88,7 +112,7 @@ fn hang_up(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc } {
 /// Closing the socket lets these plugins mute a held input or reap their
 /// helper processes before exiting.
 fn finish_child(r: blooddeck.supervisor.Run, connected: bool) needs { std.sys.ProcSys } {
-    if connected && r.bundled && (r.name == "microphone" || r.name == "command-status" || r.name == "obs" || r.name == "home-assistant" || r.name == "hue" || r.name == "desktop") { return }
+    if connected && r.bundled && (r.name == "microphone" || r.name == "command-status" || r.name == "speed-test" || r.name == "obs" || r.name == "home-assistant" || r.name == "hue" || r.name == "desktop") { return }
     blooddeck.launch.stop(r.pid)
 }
 
@@ -103,6 +127,10 @@ fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys
     s.peers.retain { p => p.fd != fd }
     hang_up(mut s, fd)
     if name.is_empty() || s.has_peer(name) { return }
+    if name == "weather" && s.editor.search.ticket.is_some() {
+        s.editor.search.ticket = .None
+        s.editor.search.status = "Weather plugin disconnected. Try again."
+    }
     s.discovered.retain { f => f.source != name }
     s.reset_plugin_keys(name)
     for r in mut s.runs {
@@ -153,7 +181,8 @@ fn announce(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc }
 fn choose_brightness(mut s: blooddeck.state.State, percent: u64) needs { std.os.Libc, std.sys.ProcSys } {
     s.config.brightness = .Some(percent)
     s.brightness_unsaved = true
-    dim(mut s)
+    s.power.wake()
+    update_power(mut s)
     if blooddeck.catalog.meant(s.config, "desktop").is_none() { return }
     let failed: Vec<i32> = []
     for i in 0..s.peers.len() {
@@ -215,7 +244,12 @@ fn perform(mut s: blooddeck.state.State, action: blooddeck.config.Action, mut tu
 
 /// A macro or an OBS request can still have work queued when the host gives up.
 fn tick_actions(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcSys } {
-    if s.sequence.waiting >= 0 && s.sequence.ticks == 1 {
+    if s.sequence.ticks == 1 { cancel_waiting(mut s) }
+    s.tick_sequence()
+}
+
+fn cancel_waiting(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcSys } {
+    if s.sequence.waiting >= 0 {
         let cancel = blooddeck.plugins.key_event("cancel", 0)
         cancel.ticket = .Some(s.sequence.ticket)
         let lost = false
@@ -227,7 +261,6 @@ fn tick_actions(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcS
             return drop_peer(mut s, fd)
         }
     }
-    s.tick_sequence()
 }
 
 /// Continue immediately through host actions. For anything slow the plugin
@@ -238,7 +271,7 @@ fn advance(mut s: blooddeck.state.State, mut turn: Option<u64>) needs { std.sys.
         let step = s.sequence.steps[s.sequence.next].clone()
         let .Some(k) = s.config.lookup(step) else { return s.step_failed("Key removed") }
         if !s.config.can_use(k) { return s.step_failed("Unavailable action") }
-        let action = blooddeck.config.action(s.config, k) ?? return s.step_failed("Invalid action")
+        let action = blooddeck.config.action(s.config, k, s.profile) ?? return s.step_failed("Invalid action")
         if action == .None {
             s.serial += 1
             let m = blooddeck.plugins.key_event("invoke", step.key)
@@ -374,7 +407,11 @@ fn plugin_icon(mut s: blooddeck.state.State, name: str, key: u64, icon: str, con
         return
     }
     try {
-        let loaded = blooddeck.icons.open(blooddeck.state.tinted(icon, s.color_on(key)), config_dir, std.sys.Env.var("HOME") ?? "", blooddeck.icons.data_dirs())?
+        let loaded = if name == "bing-wallpaper" && icon.starts_with("/") && blooddeck.catalog.meant(s.config, name).is_some() {
+            blooddeck.icons.thumbnail(icon)?
+        } else {
+            blooddeck.icons.open(blooddeck.state.tinted(icon, s.color_on(key)), config_dir, std.sys.Env.var("HOME") ?? "", blooddeck.icons.data_dirs())?
+        }
         loaded.name = blooddeck.state.plugin_icon_name(key)
         if blooddeck.glyphs.find(icon).is_some() { loaded.source = icon.clone() }
         s.put_plugin_icon(key, move loaded)
@@ -438,6 +475,14 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
             s.visible = true
             let _ = std.os.Libc.write(fd, std.bytes.of_str("1")) catch { std.os.Errno { .. } => 0 }
             return drop_peer(mut s, fd)
+        }
+        if name == "weather" && m.event == "places" {
+            if s.panel == .EditKey && s.editor.plugin == name && s.editor.key == m.key && m.ticket.is_some() && s.editor.search.ticket == m.ticket {
+                s.editor.search.ticket = .None
+                s.editor.search.status = m.problem.clone()
+                s.editor.search.matches = m.devices.clone()
+            }
+            continue
         }
         if m.event == "complete" && m.ticket is .Some(ticket) {
             if s.completed(fd, ticket, m.label) {

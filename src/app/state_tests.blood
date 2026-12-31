@@ -25,6 +25,50 @@ test "switching profile changes labels and actions" {
     assert s.action(2) == .None
 }
 
+test "profile arrows show current position, wrap in order, and adapt to changes" {
+    let c = blooddeck.config.parse("""
+        {"profiles":[{"name":"Home","keys":[]},{"name":"Studio","keys":[]},{"name":"Calls","keys":[]}]}
+        """)?
+    let .Some(back) = blooddeck.catalog.item(c, "previous-profile") else { fail NotFound {} }
+    let .Some(next) = blooddeck.catalog.item(c, "next-profile") else { fail NotFound {} }
+    for name in ["Home", "Studio", "Calls"] {
+        c.put_item(name, 0, back)?
+        c.put_item(name, 1, next)?
+    }
+    let s = State.new(c.clone())
+    for i in 0..3u64 {
+        s.show_profile(i)
+        assert s.labels[0] == "${i + 1}/3" && s.labels[1] == s.labels[0]
+        assert s.key_name(0) == "Previous profile, ${i + 1} of 3" && s.key_name(1) == "Next profile, ${i + 1} of 3"
+        assert s.icon_names[0] == "blooddeck:previous-profile" && s.icon_names[1] == "blooddeck:next-profile"
+        assert s.action(0) == .Profile { index: (i + 2) % 3 }
+        assert s.action(1) == .Profile { index: (i + 1) % 3 }
+    }
+    c.delete_profile("Studio")?
+    s.set_config(c.clone(), "Calls")
+    assert s.labels[0] == "2/2" && s.action(1) == .Profile { index: 0 }
+    c.delete_profile("Home")?
+    s.set_config(move c, "Calls")
+    assert s.labels[0] == "1/1" && s.action(0) == .Profile { index: 0 } && s.action(1) == .Profile { index: 0 }
+}
+
+test "custom labels, icons, contrast and plugin displays take precedence over profile defaults" {
+    let s = State.new(blooddeck.config.parse("""
+        {"profiles":[{"name":"Home","keys":[
+         {"key":0,"profile_step":"next","label":"More","icon":"blooddeck:home"},
+         {"key":1,"profile_step":"previous","color":"#ffffff"},
+         {"key":2,"profile_step":"next","plugin":"clock"}]}],"plugins":[{"name":"clock"}]}
+        """)?)
+    assert s.labels[0] == "More" && s.icon_names[0] == "blooddeck:home"
+    assert s.icon_names[1] == "blooddeck:previous-profile@dark"
+    let next = s.config.clone()
+    next.profiles[0].keys[1].color = "#101010"
+    assert s.restyle(next) && s.icon_names[1] == "blooddeck:previous-profile"
+    assert s.labels[2].is_empty() && s.icon_names[2].is_empty()
+    assert s.plugin_label("clock", 2, "12:00") && s.labels[2] == "12:00"
+    assert s.action(2) == .Profile { index: 0 }
+}
+
 test "plugins only change their own keys" {
     let s = State.new(blooddeck.config.parse(TEXT)?)
     assert s.plugin_label("p", 2, "5")

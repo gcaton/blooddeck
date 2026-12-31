@@ -1,0 +1,32 @@
+namespace blooddeck.tray
+
+test "desktop idle probes match replies by serial and convert milliseconds for Mutter and Plasma" {
+    let p = Probe { serial: 9 }
+    let reply = blooddeck.dbus.Message { kind: blooddeck.dbus.REPLY, serial: 1, reply_to: 8, sender: ":1.6", body: [96, 234, 0, 0, 0, 0, 0, 0] }
+    assert !p.reply(reply, .Idle) && p.value.is_none()
+    reply.reply_to = 9
+    assert !p.reply(reply, .Idle) && p.value == .Some(60)
+    p.serial = 10
+    reply.reply_to = 10
+    reply.kind = blooddeck.dbus.ERROR
+    assert p.reply(reply, .Idle) && p.alternate
+    p.serial = 11
+    reply.reply_to = 11
+    reply.kind = blooddeck.dbus.REPLY
+    reply.body = [120, 0, 0, 0]
+    assert !p.reply(reply, .Idle) && p.value == .Some(120)
+    p.serial = 12
+    reply.reply_to = 12
+    reply.body = [96, 234, 0, 0]
+    assert !p.reply(reply, .PlasmaIdle) && p.value == .Some(60)
+}
+
+test "a malformed desktop lock response falls back and a second failure backs off" {
+    let p = Probe { serial: 4 }
+    let reply = blooddeck.dbus.Message { kind: blooddeck.dbus.REPLY, serial: 1, reply_to: 4, sender: ":1.6", body: [2, 0, 0, 0] }
+    assert p.reply(reply, .Locked) && p.alternate
+    p.serial = 5
+    reply.reply_to = 5
+    reply.body = []
+    assert !p.reply(reply, .Locked) && p.value.is_none() && p.wait == 30
+}

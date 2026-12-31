@@ -1,0 +1,24 @@
+namespace blooddeck.render
+
+test "Bing photos fill all three key widths and leave room for the caption" {
+    provide { std.sys.MemFs } {
+        let source = image.Image { w: 192, h: 108, pixels: Vec.filled(192 * 108 * 4, 255u8) }
+        let jpeg = image.jpeg_encode(source, 90)?
+        std.sys.Fs.write("/preview.jpg", jpeg)?
+        let photo = blooddeck.icons.thumbnail("/preview.jpg")?
+        assert photo.window.w == 192 && photo.window.h == 108
+        for side in [72u32, 80u32, 96u32] {
+            let b = badge(side, "6/8", photo)?
+            assert b.left == 0 && b.top == 0 && b.picture.w == side
+            assert b.picture.h == (side * 9 + 8) / 16
+            assert b.picture.h.to_f32() < side.to_f32() * CAPTION_TOP
+            let custom = badge(side, "My\nWallpaper", photo)?
+            assert custom.left + custom.picture.w <= side
+            assert (custom.top + custom.picture.h).to_f32() < side.to_f32() * 0.43
+        }
+        // Using the same file as an ordinary app icon retains its usual square layout.
+        let normal = blooddeck.icons.decode("custom", jpeg, false)?
+        let b = badge(72, "Custom", normal)?
+        assert b.picture.w == blooddeck.icons.SMALL && b.picture.h == b.picture.w && b.left > 0
+    }
+}

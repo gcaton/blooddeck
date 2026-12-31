@@ -7,7 +7,7 @@ const MAX_TEXT_WIDTH: f32 = 64.0
 const TEXT_PT: f32 = 15.0
 /// Label size and position when an icon sits above it, and where the icon starts.
 const SMALL_TEXT_PT: f32 = 13.7
-const SMALL_TEXT_TOP: f32 = 46.5
+pub const CAPTION_TOP: f32 = 46.5 / BASE
 const ICON_TOP: f32 = 8.6
 
 @derive(Copy, Eq)
@@ -116,8 +116,29 @@ struct Badge {
     top: u32
 }
 
+/// A landscape preview spans the key. Only multi-line captions need
+/// some of that room back. Use the same proportions in the window.
+pub fn photo_size(icon: blooddeck.icons.Icon, side: f32, label: str) -> Option<ui.Size> {
+    if icon.window.w <= icon.window.h { return .None }
+    let ratio = icon.window.w.to_f32() / icon.window.h.to_f32()
+    if caption(label) is .Some(c) { return .Some(ui.Size.new(side * c.icon * ratio, side * c.icon)) }
+    .Some(ui.Size.new(side, side / ratio))
+}
+
+priv fn resized(icon: blooddeck.icons.Icon, w: u32, h: u32) -> image.Image fails { image.Error } {
+    if w == icon.small.w && h == icon.small.h { return icon.small.clone() }
+    if w == icon.large.w && h == icon.large.h { return icon.large.clone() }
+    image.resample(icon.window, w, h, .Lanczos)?
+}
+
 fn badge(side: u32, label: str, icon: blooddeck.icons.Icon) -> Badge fails { image.Error } {
-    if icon.whole { return Badge { picture: image.resample(icon.window, side, side, .Lanczos)?, left: 0, top: 0 } }
+    if icon.whole { return Badge { picture: resized(icon, side, side)?, left: 0, top: 0 } }
+    if photo_size(icon, side.to_f32(), label) is .Some(size) {
+        let w = size.w.round().to_u32()
+        let h = size.h.round().to_u32()
+        let top = if label.is_empty() { (side - h) / 2 } else if w < side { (side.to_f32() * 0.05).to_u32() } else { 0 }
+        return Badge { picture: resized(icon, w, h)?, left: (side - w) / 2, top }
+    }
     let grow = side.to_f32() / BASE
     let usual = if label.is_empty() { blooddeck.icons.LARGE } else { blooddeck.icons.SMALL }
     let size = (usual.to_f32() * grow).to_u32()
@@ -128,8 +149,7 @@ fn badge(side: u32, label: str, icon: blooddeck.icons.Icon) -> Badge fails { ima
     }
     let left = (side - size) / 2
     let top = if label.is_empty() { left } else { above.to_u32() }
-    let picture = if size == blooddeck.icons.LARGE { icon.large.clone() } else if size == blooddeck.icons.SMALL { icon.small.clone() } else { image.resample(icon.window, size, size, .Lanczos)? }
-    Badge { picture, left, top }
+    Badge { picture: resized(icon, size, size)?, left, top }
 }
 
 /// The key picture with an icon, above the label if there is one.
@@ -186,7 +206,7 @@ priv fn Renderer.caption_pixels(mut r: Renderer, label: str, paint: Paint) -> Ve
     if caption(label) is .Some(c) {
         return r.pixels_at(c.lines.clone(), paint, side * c.step * 0.76, side * c.top, side * c.step)
     }
-    r.pixels_at([label.clone()], paint, SMALL_TEXT_PT * side / BASE, SMALL_TEXT_TOP * side / BASE, 0.0)
+    r.pixels_at([label.clone()], paint, SMALL_TEXT_PT * side / BASE, CAPTION_TOP * side, 0.0)
 }
 
 /// Upright RGBA pixels. All lines shrink together to fit the widest one.

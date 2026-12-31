@@ -8,8 +8,13 @@ pub struct Config {
     @std.Json(default: true) plugins: Vec<PluginSpec>
     /// The deck's brightness in percent. Left as it is if not given.
     @std.Json(default: true, omit_empty: true) brightness: Option<u64>
+    /// Optional desktop/deck inactivity timeout. Zero also disables dimming.
+    @std.Json(omit_empty: true) dim_after_minutes: Option<u64> = .None
+    @std.Json(omit_empty: true) off_when_locked: Option<bool> = .None
     /// Empty follows the first profile, even if the profiles are rearranged.
     @std.Json(omit_empty: true) startup_profile: str = ""
+    /// Remember the active profile locally without rewriting this file on each switch.
+    @std.Json(omit_empty: true) resume_last_profile: Option<bool> = .None
     @std.Json(omit_empty: true) quit_on_close: Option<bool> = .None
     /// The default for every profile without a theme of its own.
     @std.Json(omit_empty: true) theme: Option<blooddeck.themes.Theme> = .None
@@ -43,8 +48,8 @@ pub fn Config.use_deck_theme(mut c: Config) {
     for p in mut c.profiles { p.theme = .None }
 }
 
-/// One key as written in the file. At most one of `run`, `profile` and `hotkey` is set. With a `plugin`
-/// too, that says what the key shows, and is told of presses as well.
+/// One key as written in the file. A key has at most one press action.
+/// An optional plugin supplies its display and also hears about presses.
 @derive(std.Json, Eq)
 @std.Json(deny_unknown_fields: true)
 pub struct Key {
@@ -59,6 +64,8 @@ pub struct Key {
     @std.Json(omit_empty: true) color_off: str = ""
     @std.Json(default: true, omit_empty: true) run: Vec<str>
     @std.Json(default: true, omit_empty: true) profile: str
+    /// Move in profile order, independently of any profile called "next" or "previous".
+    @std.Json(omit_empty: true) profile_step: str = ""
     @std.Json(default: true, omit_empty: true) hotkey: str
     @std.Json(omit_empty: true) sequence: Option<Vec<Step>> = .None
     @std.Json(default: true, omit_empty: true) plugin: str
@@ -137,7 +144,10 @@ pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
     if c.profiles.is_empty() { fail Invalid { reason: "there are no profiles" } }
     check_names("profile", [p.name.clone() for p in c.profiles])?
     check_names("plugin", [p.name.clone() for p in c.plugins])?
-    if !c.startup_profile.is_empty() { let _ = c.find_profile(c.startup_profile)? }
+    if !c.startup_profile.is_empty() {
+        if c.resume_last_profile == .Some(true) { fail Invalid { reason: "Choose either startup_profile or resume_last_profile." } }
+        let _ = c.find_profile(c.startup_profile)?
+    }
     if c.theme is .Some(t) && !t.problem().is_empty() { fail Invalid { reason: "deck theme: ${t.problem()}" } }
     for profile in c.profiles {
         if profile.theme is .Some(t) && !t.problem().is_empty() { fail Invalid { reason: "profile ${profile.name} theme: ${t.problem()}" } }
@@ -150,6 +160,7 @@ pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
         }
     }
     if c.brightness is .Some(b) && b > 100 { fail Invalid { reason: "brightness goes from 0 to 100" } }
+    if (c.dim_after_minutes ?? 0) > 1440 { fail Invalid { reason: "dim_after_minutes goes from 0 to 1440" } }
     for p in c.plugins {
         if p.run.is_empty() && blooddeck.catalog.find(p.name).is_none() { fail Invalid { reason: "plugin ${p.name} needs run, the program to start" } }
     }
@@ -157,11 +168,12 @@ pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
 }
 
 /// What pressing `k` does, besides telling its plugin, with profile and plugin names checked against `c`.
-pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
+pub fn action(c: Config, k: Key, current: u64 = 0) -> Action fails { Invalid } {
     let place = "key ${k.key}"
     let count: u64 = 0
     if !k.run.is_empty() { count += 1 }
     if !k.profile.is_empty() { count += 1 }
+    if !k.profile_step.is_empty() { count += 1 }
     if !k.hotkey.is_empty() { count += 1 }
     if k.sequence.is_some() { count += 1 }
     if k.settings is .Some(v) {
@@ -188,7 +200,7 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
             if (step.delay_ms ?? 0) > 60000 { fail Invalid { reason: "$place needs a delay of 0 to 60000 ms at step ${i + 1}." } }
             let .Some(used) = c.lookup(step) else { fail Invalid { reason: "$place needs key ${step.key} on ${step.profile}. Remove that step first." } }
             if !c.can_use(used) { fail Invalid { reason: "$place can't use key ${step.key} on ${step.profile} as a step." } }
-            if !used.profile.is_empty() && i + 1 != steps.len() { fail Invalid { reason: "A profile switch must be the last step." } }
+            if used.switches_profile() && i + 1 != steps.len() { fail Invalid { reason: "A profile switch must be the last step." } }
         }
         return .Sequence { steps: steps.clone() }
     }
@@ -196,6 +208,14 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     if !k.hotkey.is_empty() {
         if blooddeck.hotkey.codes(k.hotkey).is_none() { fail Invalid { reason: "$place has an unknown hotkey: ${k.hotkey}" } }
         return .Hotkey { keys: k.hotkey.clone() }
+    }
+    if !k.profile_step.is_empty() {
+        let by: i64 = match k.profile_step {
+            "previous" => -1
+            "next" => 1
+            _ => fail Invalid { reason: "$place needs next or previous for profile_step" }
+        }
+        return .Profile { index: c.turned(current, by) }
     }
     if !k.profile.is_empty() {
         for i in 0..c.profiles.len() {
@@ -206,8 +226,22 @@ pub fn action(c: Config, k: Key) -> Action fails { Invalid } {
     .None
 }
 
+/// The profile strip and deck keys wrap at the same ends of the list.
+pub fn Config.turned(c: Config, current: u64, by: i64) -> u64 {
+    let count = c.profiles.len().to_i64()
+    ((current.to_i64() + by + count) % count).to_u64()
+}
+
+pub fn Key.switches_profile(k: Key) -> bool { !k.profile.is_empty() || !k.profile_step.is_empty() }
+
+/// Leave the default arrow implicit so it follows changes of direction.
+pub fn Key.icon_name(k: Key) -> str {
+    if !k.icon.is_empty() || k.profile_step.is_empty() || !k.plugin.is_empty() { return k.icon.clone() }
+    "${blooddeck.glyphs.PREFIX}${k.profile_step}-profile"
+}
+
 pub fn Key.is_blank(k: Key) -> bool {
-    k.label.is_empty() && k.icon.is_empty() && k.color.is_empty() && k.run.is_empty() && k.profile.is_empty() && k.hotkey.is_empty() && k.plugin.is_empty() && k.sequence.is_none()
+    k.label.is_empty() && k.icon.is_empty() && k.color.is_empty() && k.run.is_empty() && !k.switches_profile() && k.hotkey.is_empty() && k.plugin.is_empty() && k.sequence.is_none()
 }
 
 /// Makes key `a` of one profile and key `b` of another, or of the same, trade places. Either may have
@@ -343,10 +377,11 @@ fn Config.find_profile(c: Config, name: str) -> u64 fails { Invalid } {
     fail Invalid { reason: "the profile $name no longer exists" }
 }
 
-/// The profile to show on launch or when restoring a backup.
-pub fn Config.start_index(c: Config) -> u64 {
-    if c.startup_profile.is_empty() { return 0 }
-    c.find_profile(c.startup_profile) ?? 0
+/// Only a normal launch knows the last profile. Imports start a fresh session.
+pub fn Config.start_index(c: Config, last: str = "") -> u64 {
+    let name = if c.resume_last_profile == .Some(true) { last.clone() } else { c.startup_profile.clone() }
+    if name.is_empty() { return 0 }
+    c.find_profile(name) ?? 0
 }
 
 fn Config.check_new_name(c: Config, name: str) fails { Invalid } {

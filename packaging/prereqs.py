@@ -66,7 +66,8 @@ def missing_packages(args):
     def tool(name, rpm=None, deb=None):
         need(shutil.which(name), name, rpm or name, deb)
 
-    gnome = "GNOME" in os.getenv("XDG_CURRENT_DESKTOP", "").split(":")
+    desktops = set(os.getenv("XDG_CURRENT_DESKTOP", "").split(":"))
+    gnome = "GNOME" in desktops
     tool("xdg-open", "xdg-utils")
     if os.getenv("WAYLAND_DISPLAY") and (args.flatpak or gnome):
         tool("Xwayland", "xorg-x11-server-Xwayland", "xwayland")
@@ -115,9 +116,12 @@ def missing_packages(args):
         need(shutil.which("avahi-daemon") or Path("/usr/sbin/avahi-daemon").is_file(),
              "avahi-daemon", "avahi", "avahi-daemon")
         tool("pkexec", "polkit", "pkexec")
-        if gnome:
+        if desktops & {"GNOME", "Unity", "Cinnamon", "X-Cinnamon"}:
             tool("gsettings", "glib2", "libglib2.0-bin")
-        elif os.getenv("XDG_CURRENT_DESKTOP"):
+        if "KDE" in desktops:
+            tool("plasma-apply-wallpaperimage", "plasma-workspace")
+            tool("kscreen-doctor", "libkscreen", "libkscreen-bin")
+        if not gnome and os.getenv("XDG_CURRENT_DESKTOP"):
             tool("dunstctl", "dunst")
         need(succeeds("python3", "-I", "-c", "import http.client, ssl"), "Python 3 HTTPS for Hue", "python3")
         need(succeeds("python3", "-I", "-c", "from websocket import ABNF, create_connection"),

@@ -1,0 +1,45 @@
+/// Temporary changes to the physical deck never change the brightness in
+/// the config, on a brightness key or in undo history.
+namespace blooddeck.state
+
+@derive(Copy, Eq)
+pub enum Mode { Normal, Dim, Off }
+
+@derive(Copy)
+pub struct Power {
+    mode: Mode = .Normal
+    /// Defer the first draw until the desktop replies, without changing
+    /// an unknown hardware brightness on every unlocked start.
+    checking: bool = false
+    /// Count deck inactivity as well. Many desktops don't see hidraw events.
+    seconds: u64 = 0
+    used: bool = false
+}
+
+pub fn Power.wake(mut p: Power) {
+    p.used = true
+    p.seconds = 0
+}
+
+pub fn Power.tick(mut p: Power) {
+    if p.seconds < 86400 { p.seconds += 1 }
+}
+
+/// Use the desktop's existing idle time on startup. Without an idle monitor
+/// the timer starts with the app and follows the deck alone.
+pub fn Power.next(p: Power, minutes: u64, idle: Option<u64>, locked: bool) -> Mode {
+    if locked { return .Off }
+    if minutes == 0 { return .Normal }
+    let after = minutes * 60
+    if (idle ?? p.seconds) < after || (p.used && p.seconds < after) { return .Normal }
+    .Dim
+}
+
+pub fn Mode.level(m: Mode, brightness: Option<u64>, restoring: bool) -> Option<u64> {
+    let normal = brightness ?? 100
+    match m {
+        .Normal => if restoring { .Some(normal) } else { brightness }
+        .Dim => .Some(std.num.min(10, (normal + 1) / 2))
+        .Off => .Some(0)
+    }
+}

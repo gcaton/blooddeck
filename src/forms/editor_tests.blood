@@ -83,6 +83,43 @@ test "another kind of press drops the old target, and none is needed" {
     assert !e.is_unfinished() && saved(e, TEXT)?.hotkey == "Ctrl+Z"
 }
 
+test "changing profile directions carries custom art and restores named switch defaults" {
+    let e = opened(TEXT, 1)?
+    e.pick(NEXT_PROFILE)
+    assert e.is_changed() && !e.is_unfinished() && e.target.value.is_empty()
+    let text = e.apply(TEXT)?
+    let k = saved(e, TEXT)?
+    assert k.profile_step == "next" && k.profile.is_empty() && k.icon.is_empty() && k.label.is_empty()
+    let next = opened(text, 1)?
+    assert next.title == "Next profile" && next.press == NEXT_PROFILE && !next.is_changed()
+    let plain = opened(text, 1)?
+    plain.pick(NOTHING)
+    let still = saved(plain, text)?
+    assert !still.switches_profile() && still.label.is_empty() && still.icon == "blooddeck:next-profile"
+    next.pick(PREVIOUS_PROFILE)
+    assert next.is_changed() && next.usual_icon == "previous-profile"
+    assert saved(next, text)?.profile_step == "previous"
+    next.pick(PROFILE)
+    next.aim("b")
+    let named = saved(next, text)?
+    assert next.title == "Profile" && named.icon == "blooddeck:pages" && named.profile == "b" && named.profile_step.is_empty()
+    next.pick(NEXT_PROFILE)
+    next.icon = "blooddeck:home"
+    next.label.value = "Mine"
+    next.pick(PREVIOUS_PROFILE)
+    let custom = saved(next, text)?
+    assert custom.label == "Mine" && custom.icon == "blooddeck:home" && custom.profile_step == "previous"
+}
+
+test "a file change updates the arrow and preserves the draft label" {
+    let text = one("\"profile_step\":\"next\"", "clock")
+    let e = opened(text, 2)?
+    e.label.value = "Custom"
+    e.reload(blooddeck.config.parse(text.replace("next", "previous"))?, [])
+    assert e.conflict == .None && e.label.value == "Custom" && e.press == PREVIOUS_PROFILE
+    assert e.title == "Previous profile" && e.usual_icon == "previous-profile"
+}
+
 test "mistakes are explained and nothing is produced" {
     let e = opened(TEXT, 5)?
     e.target.value = "a 'b"
@@ -332,4 +369,37 @@ test "an external label and one colour merge with another colour and a half-ente
     e.target.value = "echo 'hi'"
     let k = saved(e, newer)?
     assert k.label == "Updated" && k.run == ["echo", "hi"]
+}
+
+test "Bing editor keeps unlisted market codes and ignores an unfinished hidden field" {
+    let text = one("\"plugin\":\"bing-wallpaper\",\"settings\":{\"region\":\"nl-NL\"}", "bing-wallpaper")
+    let e = opened(text, 2)?
+    assert e.picked("region") == "\"nl-NL\""
+    e.label.value = "Netherlands"
+    let k = saved(e, text)?
+    assert k.settings is .Some(s) && blooddeck.bundled.market(s) == .Some("nl-NL")
+    e.options[1].number.value = "invalid"
+    assert reason(e, text) == "ok"
+    e.choose(0, 16)
+    assert reason(e, text).contains("language and country")
+}
+
+test "Bing changes only on press by default and rotation requires a positive interval" {
+    let text = one("\"plugin\":\"bing-wallpaper\"", "bing-wallpaper")
+    let e = opened(text, 2)?
+    assert e.picked("schedule") == "\"press\"" && !e.matters(3)
+    e.choose(2, 1)
+    assert e.matters(3) && e.options[3].number.value == "60"
+    e.options[3].number.value = "0"
+    assert reason(e, text).contains("at least one")
+    e.choose(2, 2)
+    assert e.picked("schedule") == "\"daily\"" && !e.matters(3) && reason(e, text) == "ok"
+    e.options[4].number.value = "25:00"
+    assert reason(e, text).contains("24-hour")
+    e.options[4].number.value = "07:30"
+    let updated = e.apply(text)?
+    let .Some(plan) = blooddeck.bundled.wallpaper_schedule(blooddeck.config.parse(updated)?) else { fail NotFound {} }
+    assert blooddeck.measuring.text(plan, "after") == "07:30" && plan.get_view("minutes").is_none()
+    e.choose(2, 0)
+    assert blooddeck.bundled.wallpaper_schedule(blooddeck.config.parse(e.apply(updated)?)?).is_none()
 }

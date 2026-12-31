@@ -15,6 +15,7 @@ get everything ready for a meeting with one press.
 
 - [Start an app or run a command](#apps-and-commands), send a keyboard shortcut or play a [macro](#macro).
 - Check [system readings](#system-readings-and-looks), the [weather](#weather) or the [days left to an event](#clocks-timers-and-counters).
+- [Test your internet speed](#internet-speed-test) and change [Bing wallpapers](#bing-wallpaper) on a schedule or with a key.
 - Control [sound and playback](#audio-and-playback), a [monitor](#monitor), [Elgato Key Lights](#key-light) or [Philips Hue](#philips-hue).
 - Connect [OBS Studio and Home Assistant](#obs-studio-and-home-assistant) or [Discord](#discord).
 - Run several actions in order with a [multi-action key](#multi-action-keys).
@@ -136,8 +137,16 @@ the shell explicitly with `sh -c 'xdg-open "$HOME/Documents"'`.
 ### Profiles
 
 A profile is a full set of keys. **New profile** adds a blank one. Click a profile card to switch to it,
-then click it again to rename it, change its theme or delete it. To switch from the deck, put
-**Profile** on a key and pick the destination. Add a key there to take you back.
+then click it again to rename it, change its theme or delete it.
+
+Under **Library → Open and switch**, choose how to get around from the deck.
+
+- **Profile** opens a named destination. Add a key there to take you back.
+- **Previous profile** and **Next profile** follow the order of the profile cards, wrapping at
+  either end. Put them in the same positions on each profile for continuous navigation. The
+  arrow shows the direction and `2/4` means you’re on the second of four profiles. Set a label
+  to replace the count, or clear it to show your position again.
+
 Give each profile a unique, nonblank name. The same rule applies separately to plugin names
 in the configuration, including files you import.
 Keys follow a rename. Remove references to a profile before deleting it.
@@ -179,6 +188,22 @@ choose a startup profile, open the config folder or check the app version. By de
 hides it in the tray. Open blooddeck again or choose **Show window** in the tray to return to
 the same window. Choose **Quit** under **When I close the window** to exit instead. Without
 a tray icon, closing always quits.
+
+**Profile on startup** offers **First profile**, **Last used** and each named profile. Last used
+remembers switches from the deck and the window in a private `last-profile` file beside `config.json`.
+It falls back to the first profile if the remembered name is missing. Import starts a fresh session
+on the first profile for this choice. The remembered name stays on this computer.
+
+Under **When idle or locked**, choose how long to wait before dimming and whether to turn keys off
+when the screen locks. Both are off by default. Idle brightness is half the selected level, rounded
+up and capped at 10%. The deck wakes when you use the desktop or press a key. The press still works.
+If you haven't set a brightness, the deck wakes at 100%.
+
+Locking turns brightness down to zero, blanks the pictures, cancels holds and pending multi-action
+steps, and ignores deck presses until unlock. The desktop needs to report its state over D-Bus.
+Blooddeck checks GNOME's IdleMonitor and ScreenSaver interfaces and the freedesktop ScreenSaver
+interface used by Plasma. If idle time is unavailable the timer follows the deck alone. Settings
+warns if lock detection is unavailable.
 
 For the native app, turn on **Start at login, in the tray** in Settings. The command-line
 equivalents are `just autostart-on` and `just autostart-off`. For Flatpak, add
@@ -222,12 +247,21 @@ and **Still**.
 ### Move a deck to another PC
 
 1. In **Settings → Configuration**, choose **Export…** and save the JSON file. Copy it to the new PC.
-2. On the new PC, choose **Import…**. You can also pick an existing `config.json`. If your desktop has
+2. On the new PC, choose **Import…**. Import **replaces** the current profiles, keys, plugins and
+   settings. It does not merge decks. You can also pick an existing `config.json`. If your desktop has
    no file dialog, enter the full path to the file.
 3. Check the startup profile and **Programs and commands** before choosing **Replace**. Only import files
    you trust. **Undo** brings back the previous deck during this session.
 
-The preview lists external plugin programs, automatic status checks and commands triggered by a
+Before replacing anything, blooddeck saves the current `config.json` in a private,
+timestamped `backups/before-import-*.json` under the config folder. If the backup fails, the
+import stops. Use **Open the config folder** to find these files. You can import one even after
+restarting. These local copies refer to the original pictures, which import leaves in place.
+Previewing, cancelling or restoring only missing pictures creates no backup.
+
+The preview flags automatic wallpaper changes and scheduled speed tests, including their
+shortest interval and largest transfer size.
+It lists external plugin programs, automatic status checks and commands triggered by a
 press or multi-action. It shows which ones can start immediately on this deck, groups identical
 checks by profile and shows the effective interval and timeout. Key numbers start at 1 in the
 window. Use **Show full command** to see the exact program and arguments as a JSON array.
@@ -267,7 +301,9 @@ A step uses the referenced key's current action. It follows a drag or a profile 
 references before deleting a key or changing it to an unsupported action. Supported steps include
 apps and commands, hotkeys, single-run macros, audio device selection, playback controls, volume,
 fixed microphone mute and unmute, OBS scene selection and fixed recording actions, Key Light,
-Philips Hue controls and monitor actions. A profile switch must be last. Sequences can't contain other sequences.
+Philips Hue controls and monitor actions. A profile switch must be last. **Previous profile** and
+**Next profile** move from the active profile, even when the step uses a key on a different profile.
+Sequences can't contain other sequences.
 
 Only one sequence runs at a time. A step waits for a plugin reply, up to 20 seconds or two minutes for
 a macro. Launching a program counts as starting it, without waiting for it to finish. A failure stops the
@@ -286,7 +322,7 @@ Open **Settings → Plugin health** to see each process, its connection to blood
 successful key update and problems on visible keys. A process can be connected while its service
 still needs an account or host tool. An unchanged reading may produce no new message.
 **Retry now** starts a stopped plugin before the next automatic attempt. You can also reconnect a
-service, retry failed status checks or refresh weather without repeating a key press.
+service, retry failed status checks, retry an internet speed test or refresh weather.
 
 ![Fifteen keys showing five clock faces, charts, gauges, rings, a thermometer, a timer, the date and tomorrow's weather](docs/images/looks.png)
 
@@ -309,12 +345,14 @@ plugin's name to your [config](#config). Change or clear any keys that use it be
 | [Play or pause, Next track, Previous track](#audio-and-playback) | `play-pause`, `next-track`, `previous-track` | Control the active player or a specific one, show artist and title or seek |
 | [Lock screen](#desktop-controls) | `lock` | Lock or request sleep, with an optional one-second hold before sleep |
 | [Desktop controls](#desktop-controls) | `desktop` | Silence notifications, keep awake or set deck brightness |
+| [Bing wallpaper](#bing-wallpaper) | `bing-wallpaper` | Cycle regional pictures on press or at intervals, or get the latest daily |
 | [Processor, Memory, Graphics](#system-readings-and-looks) | `cpu`, `memory`, `gpu` | Show usage, set warning thresholds, choose memory units or pick a GPU |
 | [Processor heat, Drive heat](#system-readings-and-looks) | `temperature` | Show one sensor in °C or °F |
 | [All temperatures](#system-readings-and-looks) | `temperatures` | Show the hottest sensor per part or up to four selected rows |
 | [Fan speed](#system-readings-and-looks) | `fan` | Show rpm and warn when a fan slows down |
 | [Disk space](#system-readings-and-looks) | `disk` | Show free or used space or a percentage and warn when space runs low |
 | [Network](#system-readings-and-looks) | `network` | Show download, upload or both in bytes or bits |
+| [Internet speed test](#internet-speed-test) | `speed-test` | Measure download, upload and latency on a schedule or on press |
 | [Battery](#system-readings-and-looks) | `battery` | Choose a battery and show its charge and charging state |
 | [Monitor](#monitor) | `monitor` | Adjust brightness, contrast, volume, input or power for one or all monitors |
 | [Key Light](#key-light) | `keylight` | Control Elgato lights and groups over Wi-Fi, adjust levels and save presets |
@@ -323,7 +361,7 @@ plugin's name to your [config](#config). Change or clear any keys that use it be
 | [Command status](#command-status) | `command-status` | Run a local check on a timer and show the first line or a percentage |
 | [OBS Studio](#obs-studio-and-home-assistant) | `obs` | Switch scenes, record or stream and show live status |
 | [Home Assistant](#obs-studio-and-home-assistant) | `home-assistant` | Show sensors, control lights and switches or activate scenes |
-| [Weather](#weather) | `weather` | Show current conditions or a forecast for today or tomorrow in °C or °F |
+| [Weather](#weather) | `weather` | Find a city and show temperature, conditions, humidity, wind, precipitation or UV |
 | [Discord](#discord) | `discord` | Mute or deafen yourself and see your current state |
 
 ### System readings and looks
@@ -354,6 +392,43 @@ Graphics supports AMD and Intel, and Nvidia with `nvidia-smi`. Only Intel has be
 A missing adapter or sensor is shown as missing. The
 `warn` setting uses percent for CPU, memory and graphics, decimal GB free for disk, and rpm for fans.
 Zero keeps the usual colour behaviour.
+
+### Internet speed test
+
+Install **Internet speed test** from **Add more plugins** and put it on a key. The first test
+runs when the key becomes visible. **Minutes between tests** defaults to 60. Set it to **0**
+for press only. Press to run early. Visible keys share the results and the shortest positive
+interval, measured from the end of the last attempt. Tests never overlap and stop when the
+last key needing a test leaves the active profile.
+
+The plugin uses host `curl` and [Cloudflare's speed test service](https://github.com/cloudflare/speedtest)
+at `speed.cloudflare.com`. A zero-byte request measures latency. Separate timed transfers
+measure download and upload over one HTTPS connection. Only zeroes are uploaded.
+The editor shows the server, data centre code when available, time of the test, transfer
+duration, payload, latency and both rates. The key can show either or both rates with the
+Network looks above, in bits or bytes per second. A custom label takes the place of the
+server caption on a graph or number.
+
+| Test size | Download | Upload | Hourly for 24 hours, plus protocol overhead |
+|---|---:|---:|---:|
+| Quick (default) | 10 MB | 2 MB | 288 MB |
+| Extended | 4 × 25 MB | 25 MB | 3 GB |
+
+Short transfers can understate throughput on fast connections. Try **Extended** to give
+the connection longer to reach speed. Results can differ from a multi-connection speed test.
+Extended divides the full 100 MB by the combined time of four downloads. This avoids a
+single large request that Cloudflare can reject with HTTP 403. If any transfer fails,
+the key shows the error and the editor identifies the failed step and keeps the last
+complete result. Press the key to try again.
+
+The key with the shortest positive interval sets the scheduled test size. A press uses
+the size on the pressed key. Changing size alone waits for the next test.
+
+For example, add `{"name":"speed-test"}` to `plugins` and use this key for a test every two hours.
+
+```json
+{ "key": 0, "plugin": "speed-test", "settings": { "minutes": 120, "size": "quick", "shows": "both", "unit": "bits", "style": "number" } }
+```
 
 ### Clocks, timers and counters
 
@@ -424,6 +499,52 @@ shows the current level, falling back to **Default** if it matches neither prese
 **Lock screen** uses `busctl`. Its sleep option runs `systemctl suspend`, optionally only on release
 after a one-second hold.
 
+### Bing wallpaper
+
+Install **Bing wallpaper** and choose a **Region** on the key. **Automatic** lets Bing choose.
+Pick **Other…** to enter a language and country code such as `nl-NL`. Some markets share images.
+On the first change the plugin checks [Bing's archive](https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8)
+for up to eight recent pictures and sets the newest one marked available for wallpaper use.
+Each press steps back one picture and wraps to the newest. Keys for the same region share a position.
+The plugin checks for new pictures on the next change after an hour. A new daily picture starts a fresh cycle.
+The photo spans the key above the position or your custom label. The editor shows the
+downloaded image's pixel dimensions and photo credit.
+
+Choose **Change wallpaper** on the key.
+
+- **On press** is the default. There is no background polling.
+- **Rotate** advances through the pictures every `minutes` minutes (default 60, minimum 1).
+  A press advances immediately and restarts the interval.
+- **Latest daily** checks the archive afresh and sets its newest eligible photo once each
+  local day. Set a time such as `07:30` or leave it blank for midnight. If blooddeck opens
+  later, it catches up. You can still press to advance after the daily change.
+
+One schedule runs while blooddeck is open, even on a different profile. The first scheduled
+key in profile order, then key number, controls it. The editor identifies that key when
+another key is selected. Restarting remembers the last successful change. Missed intervals
+advance once, and a failed automatic change retries after five minutes.
+
+Each change checks the active displays at their physical resolution, before desktop scaling.
+If any display exceeds 1920 × 1080, blooddeck requests Bing's UHD version (3840 × 2160).
+This includes 5K and ultrawide screens. The desktop handles scaling and cropping. If UHD is
+unavailable or display detection fails, the plugin can use the archive's original image,
+normally 1920 × 1080. Cached HD pictures upgrade as you cycle through them. The plugin
+uses `busctl` on GNOME and Cinnamon, `kscreen-doctor` on Plasma and `xrandr` as a fallback.
+
+The plugin uses host `curl`, then `gsettings` on GNOME or Cinnamon, or `plasma-apply-wallpaperimage`
+on KDE Plasma. It sets GNOME's light and dark wallpapers where available. It keeps eight recent
+images and a spare slot in `$XDG_DATA_HOME/blooddeck/wallpapers` (usually
+`~/.local/share/blooddeck/wallpapers` for the native build). Leave those files in place while
+using the wallpaper. The desktop keeps it when blooddeck quits.
+
+Add `{"name":"bing-wallpaper"}` to `plugins` for a hand-written config. This key requests
+Australia's latest wallpaper after 7:30 am. For a half-hourly rotation, use
+`"schedule": "rotate", "minutes": 30` in place of `schedule` and `after`.
+
+```json
+{ "key": 1, "plugin": "bing-wallpaper", "settings": { "region": "en-AU", "schedule": "daily", "after": "07:30" } }
+```
+
 ### Command status
 
 Use a trusted, read-only command. It runs automatically with your user permissions while the key
@@ -448,12 +569,24 @@ retries promptly if the check is still visible.
 
 ### Weather
 
-See the weather now, or what today or tomorrow will bring, for any place you choose.
-
-Enter city coordinates as latitude and longitude, separated by a comma. The entered text stays in
-`config.json`, so check it before sharing. The plugin uses host `curl` to send the coordinates rounded
+Enter a city or postcode and press **Search** or Enter. Pick a result by region and country.
+Only a submitted search goes to [Open-Meteo's location search](https://open-meteo.com/en/docs/geocoding-api).
+Choosing a result saves its name and rounded coordinates in `config.json`. **Enter coordinates**
+still accepts latitude and longitude separated by a comma. Manually entered text is saved as typed.
+Check the config before sharing. The plugin uses host `curl` to send coordinates rounded
 to two decimal places to [Open-Meteo](https://open-meteo.com/en/docs). No location is detected.
-Keys for one place share a forecast for 15 minutes. Hidden keys make no requests.
+
+Use **Show on key** to pick a reading for **Now**, **Today** or **Tomorrow**.
+Temperature and feels-like readings use °C or °F and show the daily low and high for a forecast.
+Conditions use the day's most severe weather code. Daily forecasts show mean humidity,
+peak wind speed or gusts (km/h or mph), highest precipitation chance, total precipitation
+(mm or inches) or peak UV index. Keys for one place share all readings for 15 minutes,
+so you can put several on a profile. Hidden keys make no forecast requests.
+
+```json
+{ "key": 2, "plugin": "weather", "settings": { "place": "Brisbane, Queensland, Australia", "location": "-27.47,153.03", "shows": "tomorrow", "metric": "chance" } }
+```
+
 [Weather data by Open-Meteo](https://open-meteo.com/) is available under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [free service](https://open-meteo.com/en/terms)
 is for non-commercial use.
@@ -730,7 +863,8 @@ smaller deck. Each key can have a `label`, an `icon`, a background `color` and o
 | Field | Example | Does |
 |---|---|---|
 | `run` | `["xdg-open", "."]` | Starts a program (no shell) |
-| `profile` | `"more"` | Switches profile |
+| `profile` | `"more"` | Opens the named profile |
+| `profile_step` | `"next"` or `"previous"` | Moves one profile in order, wrapping at the ends |
 | `hotkey` | `"ctrl+shift+t"` | Types a key combination |
 | `sequence` | `[{"profile":"Setup","key":1},{"profile":"Setup","key":4}]` | Runs the actions of those keys in order |
 
@@ -765,9 +899,12 @@ on Classic and Still even if the deck theme changes.
 
 ### Deck preferences
 
-- `brightness` sets a level from 0 to 100. Omit it to keep the deck's current brightness.
+- `brightness` sets a level from 0 to 100. Omit it to keep the deck's current brightness until the first wake.
+- `dim_after_minutes` sets the idle delay from 1 to 1440 minutes. Zero or omission disables it.
+  `"off_when_locked": true` independently enables [blanking on lock](#settings-and-the-tray).
 - `startup_profile` names the profile to open at launch and after importing a deck. It follows
-  a rename. Omitting it or deleting the chosen profile restores the first profile as the default.
+  a rename. Use `"resume_last_profile": true` with no named startup profile for **Last used**.
+  Omitting both or deleting the chosen profile restores the first profile as the default.
 - `"quit_on_close": true` makes closing the window quit even with a tray icon.
 
 The [window](#the-window) writes the file in a standard layout. It rejects unknown fields in the
@@ -825,8 +962,8 @@ and quits. This check disables host commands, network and access to the deck.
 
 The suites need GNOME's `mutter` with XWayland, `dbus-daemon`, `xprop`, ImageMagick, `curl`,
 `openssl` and Python with PyGObject, Pillow and `websocket-client`. Local HTTP, HTTPS and
-WebSocket servers simulate Key Lights, a Hue Bridge, OBS and Home Assistant. Weather, desktop
-controls, audio and Discord use stand-ins. Suites run in parallel.
+WebSocket servers simulate the speed test, Key Lights, a Hue Bridge, OBS and Home Assistant. Bing,
+weather, idle and lock events, desktop controls, audio and Discord use stand-ins. Suites run in parallel.
 
 Use `just e2e apps colors themes` to check the app picker, key colours and animations, or
 `just e2e --repeat 5 plugins` to repeat one suite. `BLOODDECK_E2E_KEEP=1` keeps the files each run made.

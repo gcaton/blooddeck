@@ -44,7 +44,9 @@ const PLUS: str = "<path d='M50 41.7v16.6M41.7 50h16.6' stroke='#8b7c8e' stroke-
 const EMPTY_PLUS: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M50 42v16M42 50h16' stroke='#fff' stroke-opacity='0.45' stroke-width='2.8' stroke-linecap='round'/></svg>"
 
 pub enum Preference {
-    Startup { profile: str }
+    Idle { minutes: u64 }
+    Lock { off: bool }
+    Startup { profile: str, resume: bool }
     Close { quit: bool }
     Theme { profile: Option<str>, value: Option<blooddeck.themes.Theme> }
     UseForAll
@@ -117,6 +119,10 @@ pub enum Msg {
     /// A list in the form was opened or closed.
     Toggle { list: str }
     Search { change: ui.FieldChange }
+    PlaceQuery { change: ui.FieldChange }
+    SearchPlaces
+    ChoosePlace { index: u64 }
+    ToggleCoordinates
     /// The plugins that can be added were asked for, or no longer.
     MorePlugins
     Install { name: str }
@@ -468,7 +474,7 @@ fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, at: Layout)
         v.stack("key$key", ui.Box { w: .Fixed(side), h: .Fixed(side), style: back }) { mut v =>
             v.on_click(.Select { key })
             v.on_drag { ev => .Some(.Drag { from: .Some(key), item: "", moment: ev, over: spot_at(s, at, ev.x, ev.y) }) }
-            v.describe_click_label("Row ${key / s.model.columns + 1}, key ${key % s.model.columns + 1} ${s.labels[key]}")
+            v.describe_click_label("Row ${key / s.model.columns + 1}, key ${key % s.model.columns + 1} ${s.key_name(key)}")
             if key < s.surface.lights.len() && s.surface.lights[key].phase.is_some() && !s.surface.lights[key].picture.is_none() {
                 v.image("light", ui.Size.new(side, side), s.surface.lights[key].picture)
             }
@@ -482,16 +488,15 @@ fn draw_key(s: blooddeck.state.State, mut v: ui.View<Msg>, key: u64, at: Layout)
 
 /// The icon and label on a key, placed as `render` does on the deck.
 fn draw_face(s: blooddeck.state.State, mut v: ui.View<Msg>, label: str, icon: str, color: str, held: bool, side: f32) {
-    let found = s.icon_called(icon)
-    let picture: Option<ui.ImageId> = if found is .Some(i) { s.icons[i].uploaded } else { .None }
-    let whole = if found is .Some(i) { s.icons[i].whole } else { false }
     let shown = false
-    if picture is .Some(id) && id.raw != 0 {
+    let gap = side * 0.04
+    if s.icon_called(icon) is .Some(i) && s.icons[i].uploaded is .Some(id) && id.raw != 0 {
         // Its picture has the key's colour in it, which would hide that the key is down.
-        if whole { return v.image_styled("icon", ui.Size.new(side, side), id, v.style(ui.Style { opacity: if held { 0.6 } else { 1.0 } })) }
+        if s.icons[i].whole { return v.image_styled("icon", ui.Size.new(side, side), id, v.style(ui.Style { opacity: if held { 0.6 } else { 1.0 } })) }
+        let photo = blooddeck.render.photo_size(s.icons[i], side, label)
         if blooddeck.render.caption(label) is .Some(c) {
             v.rect("above", ui.Box { h: .Fixed(side * 0.05) })
-            v.image("icon", ui.Size.new(side * c.icon, side * c.icon), id)
+            v.image("icon", photo ?? ui.Size.new(side * c.icon, side * c.icon), id)
             v.rect("over", ui.Box { h: .Fixed(side * (c.top - c.icon - 0.05)) })
             let size = side * c.step * 0.76
             for line in c.lines {
@@ -504,15 +509,21 @@ fn draw_face(s: blooddeck.state.State, mut v: ui.View<Msg>, label: str, icon: st
             }
             return
         }
-        let size = side * if label.is_empty() { 0.82 } else { 0.486 }
-        v.rect("above", ui.Box { h: .Fixed(if label.is_empty() { (side - size) / 2.0 } else { side * 0.12 }) })
-        v.image("icon", ui.Size.new(size, size), id)
+        if photo is .Some(size) {
+            if label.is_empty() { v.rect("above", ui.Box { h: .Fixed((side - size.h) / 2.0) }) }
+            v.image("icon", size, id)
+            gap = side * blooddeck.render.CAPTION_TOP - size.h
+        } else {
+            let size = side * if label.is_empty() { 0.82 } else { 0.486 }
+            v.rect("above", ui.Box { h: .Fixed(if label.is_empty() { (side - size) / 2.0 } else { side * 0.12 }) })
+            v.image("icon", ui.Size.new(size, size), id)
+        }
         shown = true
     }
     if label.is_empty() { return }
     let size = side * if shown { 0.19 } else { 0.21 }
     let fits = fitting(mut v, label, blooddeck.fonts.KEY, size, side * 0.89)
-    let top = if shown { side * 0.04 } else { (side - size * 1.3) / 2.0 }
+    let top = if shown { gap } else { (side - size * 1.3) / 2.0 }
     v.rect("over", ui.Box { h: .Fixed(top + (size - fits) * 0.65) })
     write(mut v, "label", label, blooddeck.fonts.KEY, fits, blooddeck.render.ink_on(color))
 }
@@ -801,9 +812,26 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     let looks = e.looks()
     v.scroll(form_key(s), body()) { mut v =>
         if e.plugin == "weather" && !e.options.is_empty() {
-            draw_tip(mut v, "location", "Use city coordinates. They are saved in config.json and sent to Open-Meteo rounded to two decimals. Free API for non-commercial use.")
+            draw_location(e, mut v)
             if e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "forecast", r.detail) }
-            button(mut v, "source", "Weather data by Open-Meteo", .Bare, .Fill, TALL, .Open { what: "https://open-meteo.com/" })
+        }
+        if e.plugin == "bing-wallpaper" && !e.options.is_empty() {
+            let timing = match e.picked("schedule") {
+                "\"rotate\"" => "Rotation continues across profiles. A press restarts the interval."
+                "\"daily\"" => "Set the latest once a day at or after the chosen time, across all profiles."
+                _ => "Automatic lets Bing choose the region. Larger displays use 4K when available."
+            }
+            draw_tip(mut v, "wallpaper", "Press for the next Bing wallpaper. $timing")
+            if blooddeck.bundled.wallpaper_key(s.config) is .Some(owner) && (owner.profile != e.profile || owner.key != e.key) {
+                draw_tip(mut v, "owner", "The first scheduled key controls the desktop. Key ${owner.key + 1} on ${owner.profile} currently sets the schedule.")
+            }
+            if e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "credit", r.detail) }
+        }
+        if e.plugin == "speed-test" && !e.options.is_empty() {
+            let size = blooddeck.bundled.test_size(e.now())
+            draw_caption(mut v, "provider", "Cloudflare · speed.cloudflare.com")
+            if e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() { draw_tip(mut v, "result", r.detail) }
+            draw_tip(mut v, "usage", "${size.down / 1000000} MB down and ${size.up / 1000000} MB up over one HTTPS connection. Extended gives fast lines more time. Visible keys share the shortest schedule.")
         }
         if e.plugin == "desktop" && !e.options.is_empty() {
             let tip = match e.picked("does") {
@@ -826,13 +854,17 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         for i in 0..e.options.len() {
             if leads(e, i) { draw_option(s, mut v, i, width) }
         }
+        if e.plugin == "weather" && !e.options.is_empty() {
+            draw_tip(mut v, "location", "Search sends your query to Open-Meteo. Forecasts use coordinates rounded to two decimals. Free for non-commercial use.")
+            button(mut v, "source", "Weather data by Open-Meteo", .Bare, .Fill, TALL, .Open { what: "https://open-meteo.com/" })
+        }
         if looks is .Some(option) { draw_looks(s, mut v, option, width) }
-        if e.plugin == "network" && looks.is_some() {
+        if (e.plugin == "network" || e.plugin == "speed-test") && looks.is_some() {
             let style = e.picked("style")
             if e.picked("shows") == "\"both\"" && e.picked("color") == "\"levels\"" && style != "\"icon\"" {
                 draw_tip(mut v, "directions", "Blue shows download. Orange shows upload.")
             }
-            if style != "\"icon\"" && style != "\"number\"" && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
+            if e.plugin == "network" && style != "\"icon\"" && style != "\"number\"" && e.profile == s.profile_name() && s.reading(e.key) is .Some(r) && !r.detail.is_empty() {
                 draw_tip(mut v, "scale", r.detail)
             }
         }
@@ -871,11 +903,32 @@ fn draw_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
 
 /// Whether an option comes before the looks: it is declared before them, or it is a macro's steps.
 fn leads(e: blooddeck.editor.Editor, option: u64) -> bool {
-    if e.options[option].setting.words { return true }
+    if e.plugin == "bing-wallpaper" || e.plugin == "weather" || e.options[option].setting.words { return true }
     for i in option + 1..e.options.len() {
         if e.options[i].setting.drawn { return true }
     }
     false
+}
+
+fn draw_location(e: blooddeck.editor.Editor, mut v: ui.View<Msg>) {
+    v.col("place", group()) { mut v =>
+        let saved = if e.place.is_empty() { e.options[0].number.value.trim() } else { e.place.clone() }
+        draw_caption(mut v, "caption", "Location")
+        if !saved.is_empty() { draw_tip(mut v, "current", saved) }
+        if !e.search.coordinates {
+            v.row("find", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let style = field_style(mut v, "query")
+                v.text_field("query", "City or postcode", e.search.query, .{ h: .Fixed(TALL), style }, |move change| .PlaceQuery { change: move change })
+                v.on_key(.Enter, ui.Mods {}, .SearchPlaces)
+                button(mut v, "search", "Search", .Outlined, .Hug, TALL, .SearchPlaces)
+            }
+            if !e.search.status.is_empty() { draw_tip(mut v, "status", e.search.status) }
+            if !e.search.matches.is_empty() {
+                draw_list(mut v, "results", [p.title.clone() for p in e.search.matches], .None, |i| .ChoosePlace { index: i })
+            }
+        }
+        button(mut v, "coordinates", if e.search.coordinates { "Search by name" } else { "Enter coordinates" }, .Bare, .Fill, 32.0, .ToggleCoordinates)
+    }
 }
 
 /// Rows of things that are all as wide.
@@ -925,6 +978,8 @@ fn draw_icons(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     }
     if now.is_empty() { now = "${blooddeck.glyphs.PREFIX}${e.usual_icon}" }
     let icons: Vec<str> = ["${blooddeck.glyphs.PREFIX}$i" for i in ICONS]
+    let relative = e.plugin.is_empty() && !blooddeck.editor.profile_step(e.press).is_empty()
+    if relative { icons[0] = "${blooddeck.glyphs.PREFIX}${e.usual_icon}" }
     if !icons.contains(now) { icons[icons.len() - 1] = now.clone() }
     let side = std.num.min(46.0, std.f32.floor((width - 40.0) / 6.0))
     v.col("icons", group()) { mut v =>
@@ -941,7 +996,7 @@ fn draw_icons(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             let style = v.style(ui.Style { radius: 8.0, bg: .Some(tile()), hover_bg: .Some(lit()), border_w: if chosen { 3.0 } else { 0.0 }, border: .Some(white()) })
             v.col("icon$i", ui.Box { h: .Fixed(side), align: .Center, justify: .Center, style }) { mut v =>
                 // Leave the usual picture to the plugin or the selected app.
-                let usual = icon == app || (icon == "${blooddeck.glyphs.PREFIX}${e.usual_icon}" && !e.plugin.is_empty())
+                let usual = icon == app || (icon == "${blooddeck.glyphs.PREFIX}${e.usual_icon}" && (!e.plugin.is_empty() || relative))
                 v.on_click(.PickIcon { icon: if usual { "" } else { icon.clone() } })
                 v.describe_click_label("Icon ${icon.replace(blooddeck.glyphs.PREFIX, "")}")
                 if blooddeck.glyphs.find(icon).is_some() { return draw_own(s, mut v, icon.replace(blooddeck.glyphs.PREFIX, ""), 24.0, 24.0) }
@@ -1084,7 +1139,7 @@ fn draw_sequence(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     let steps = s.editor.sequence
     let switched = false
     for i in 0..steps.len() {
-        let last = if s.config.lookup(steps[i]) is .Some(k) { !k.profile.is_empty() } else { false }
+        let last = if s.config.lookup(steps[i]) is .Some(k) { k.switches_profile() } else { false }
         if last { switched = true }
         v.col("action$i", group()) { mut v =>
             draw_caption(mut v, "step", "${i + 1}. ${s.action_name(steps[i])}")
@@ -1099,7 +1154,7 @@ fn draw_sequence(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             }
             v.row("edit", ui.Box { gap: 6.0 }) { mut v =>
                 if i > 0 && !last { button(mut v, "earlier", "Earlier", .Outlined, .Fill, 34.0, .EditAction { index: i, delta: -1 }) }
-                if i + 1 < steps.len() && s.config.lookup(steps[i + 1]) is .Some(next) && next.profile.is_empty() {
+                if i + 1 < steps.len() && s.config.lookup(steps[i + 1]) is .Some(next) && !next.switches_profile() {
                     button(mut v, "later", "Later", .Outlined, .Fill, 34.0, .EditAction { index: i, delta: 1 })
                 }
                 button(mut v, "remove", "Remove", .Bare, .Fill, 34.0, .EditAction { index: i, delta: 0 })
@@ -1111,7 +1166,7 @@ fn draw_sequence(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     let choices: Vec<blooddeck.config.Step> = []
     for p in s.config.profiles {
         for k in p.keys {
-            if (k.key == s.editor.key && p.name == s.editor.profile) || (switched && !k.profile.is_empty()) || !s.config.can_use(k) { continue }
+            if (k.key == s.editor.key && p.name == s.editor.profile) || (switched && k.switches_profile()) || !s.config.can_use(k) { continue }
             choices.push(blooddeck.config.Step { profile: p.name.clone(), key: k.key })
         }
     }
@@ -1126,17 +1181,21 @@ fn draw_press(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     let half = (width - 8.0) / 2.0
     v.col("press", group()) { mut v =>
         draw_caption(mut v, "caption", "When pressed")
-        // A command needs all the room there is.
-        let long = e.press == blooddeck.editor.COMMAND || e.press == blooddeck.editor.SEQUENCE
+        let target = e.press == blooddeck.editor.APP || e.press == blooddeck.editor.HOTKEY || e.press == blooddeck.editor.PROFILE
         v.row("line", ui.Box { gap: 8.0 }) { mut v =>
-            draw_select(s, mut v, "does", blooddeck.catalog.PRESSES[e.press], if e.press == blooddeck.editor.NOTHING || long { width } else { half })
-            if e.press == blooddeck.editor.PROFILE { draw_select(s, mut v, "target", if e.target.value.is_empty() { "Profile name" } else { e.target.value }, half) } else if e.press != blooddeck.editor.NOTHING && !long {
+            draw_select(s, mut v, "does", blooddeck.catalog.PRESSES[e.press], if target { half } else { width })
+            if e.press == blooddeck.editor.PROFILE { draw_select(s, mut v, "target", if e.target.value.is_empty() { "Profile name" } else { e.target.value }, half) } else if target {
                 draw_input(mut v, "target", if e.press == blooddeck.editor.APP { "App name" } else { "Ctrl+Shift+M" }, e.target, .Target)
             }
         }
         if s.open_list == "does" { draw_list(mut v, "presses", [p.clone() for p in blooddeck.catalog.PRESSES], .Some(e.press), |i| .Press { index: i }) }
         if e.press == blooddeck.editor.SEQUENCE { return draw_sequence(s, mut v, width) }
-        if long { draw_input(mut v, "command", "Command", e.target, .Target) }
+        if e.press == blooddeck.editor.COMMAND { draw_input(mut v, "command", "Command", e.target, .Target) }
+        if !blooddeck.editor.profile_step(e.press).is_empty() && s.profile_called(e.profile) is .Some(here) {
+            let index = s.config.turned(here, if e.press == blooddeck.editor.PREVIOUS_PROFILE { -1 } else { 1 })
+            let tip = if here == index { "Add another profile to switch between them." } else { "Opens ${blooddeck.state.short_note(s.config.profiles[index].name)}. Follows the profile order and wraps around." }
+            draw_tip(mut v, "destination", tip)
+        }
         if e.press == blooddeck.editor.PROFILE && s.open_list == "target" {
             let names = [p.name.clone() for p in s.config.profiles]
             let now: Option<u64> = .None
@@ -1175,6 +1234,7 @@ fn draw_option(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width
     let e = s.editor
     if !e.matters(option) { return }
     let o = e.options[option]
+    if o.setting.name == "location" && !e.search.coordinates { return }
     // Fields and the record pad stay where the focus finds them.
     if o.setting.picks.is_empty() {
         if o.setting.name == "steps" {
@@ -1188,7 +1248,7 @@ fn draw_option(s: blooddeck.state.State, mut v: ui.View<Msg>, option: u64, width
                 swatches(mut v, "swatches", blooddeck.colors.LIGHTS, blooddeck.colors.index_of(blooddeck.colors.LIGHTS, current), "", |i| .LightColor { option, value: blooddeck.colors.LIGHTS[i].0.clone() })
             }
         } else { draw_caption(mut v, "option$option-caption", o.setting.caption) }
-        return draw_input(mut v, "option$option", "", o.number, .Option { index: option })
+        return draw_input(mut v, "option$option", if o.setting.name == "after" { "00:00" } else { "" }, o.number, .Option { index: option })
     }
     let offered = e.offered(option)
     let titles = [o.setting.picks[i].title.clone() for i in offered]
@@ -1515,6 +1575,12 @@ fn draw_profile_form(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) 
 }
 
 fn draw_review(r: blooddeck.state.Review, mut v: ui.View<Msg>) {
+    if r.wallpaper {
+        draw_tip(mut v, "wallpaper", "Bing wallpaper can change your desktop background automatically as soon as you import, across all profiles.")
+    }
+    if r.test_minutes > 0 {
+        draw_tip(mut v, "speed", "Cloudflare speed tests run automatically while their keys are visible. Shortest interval ${r.test_minutes} min · up to ${r.test_mb} MB per test plus overhead.")
+    }
     if r.programs.is_empty() {
         draw_tip(mut v, "none", "No external plugin programs or key commands.")
         return
@@ -1559,7 +1625,7 @@ fn draw_transfer(t: blooddeck.state.Transfer, mut v: ui.View<Msg>) {
     draw_caption(mut v, "caption", "Configuration")
     match t.stage {
         .Idle => {
-            draw_tip(mut v, "scope", "Move profiles, keys, pictures and settings to another PC. Saved connections stay here.")
+            draw_tip(mut v, "scope", "Import backs up your current setup, then replaces all profiles, keys, plugins and settings. Saved connections and existing pictures stay here.")
             v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
                 button(mut v, "export", "Export…", .Outlined, .Fill, TALL, .ChooseConfig { exporting: true })
                 button(mut v, "import", "Import…", .Outlined, .Fill, TALL, .ChooseConfig { exporting: false })
@@ -1586,11 +1652,12 @@ fn draw_transfer(t: blooddeck.state.Transfer, mut v: ui.View<Msg>) {
             draw_caption(mut v, "source", "Import $name?")
             draw_tip(mut v, "summary", t.note)
             if t.report.included > 0 { draw_tip(mut v, "pictures", "Pictures included: ${t.report.included}") }
-            draw_tip(mut v, "warning", "This replaces your configuration. Only import files you trust. Bundled plugins can use host tools and saved connections.")
+            if !t.already_in_use { draw_tip(mut v, "replace", "Your current config.json will be saved in the backups folder before this replaces it. Profiles won’t be merged.") }
+            draw_tip(mut v, "warning", "Only import files you trust. Bundled plugins can use host tools and saved connections.")
             v.col("review", ui.Box { gap: 14.0 }) { mut v => draw_review(t.review, mut v) }
             v.row("confirm", ui.Box { gap: 10.0 }) { mut v =>
                 button(mut v, "cancel", "Cancel", .Outlined, .Fill, TALL, .CancelTransfer)
-                button(mut v, "restore", "Replace", .Danger, .Fill, TALL, .RestoreBackup)
+                button(mut v, "restore", if t.already_in_use { "Restore" } else { "Replace" }, .Danger, .Fill, TALL, .RestoreBackup)
             }
         }
     }
@@ -1618,6 +1685,41 @@ fn draw_health(s: blooddeck.state.State, mut v: ui.View<Msg>) {
     }
 }
 
+fn idle_label(minutes: u64) -> str {
+    if minutes == 0 { return "Never dim" }
+    if minutes == 1 { "Dim after 1 minute" } else { "Dim after $minutes minutes" }
+}
+
+fn draw_power(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
+    draw_caption(mut v, "caption", "When idle or locked")
+    let minutes = s.config.dim_after_minutes ?? 0
+    let off = s.config.off_when_locked == .Some(true)
+    draw_select(s, mut v, "idle", idle_label(minutes), width)
+    if s.open_list == "idle" {
+        let choices = [0u64, 1, 2, 5, 10, 15, 20, 30, 45, 60]
+        let selected: Option<u64> = .None
+        for i in 0..choices.len() {
+            if choices[i] == minutes { selected = .Some(i) }
+        }
+        draw_list(mut v, "times", [idle_label(n) for n in choices], selected, |i| .Preference { pick: .Idle { minutes: choices[i] } })
+    }
+    draw_tip(mut v, "lock", "Turn keys off when the screen locks")
+    draw_segments(mut v, ["Off", "On"], if off { 1 } else { 0 }, width, |i| .Preference { pick: .Lock { off: i == 1 } })
+    if minutes > 0 && s.icon.idle.value.is_none() && s.icon.idle.serial == 0 {
+        draw_tip(mut v, "deck-only", "Desktop idle time is unavailable. Only deck activity resets the timer.")
+    }
+    if off && s.icon.screen.value.is_none() && s.icon.screen.serial == 0 {
+        draw_tip(mut v, "no-lock", "This desktop isn’t reporting screen locks.")
+    }
+    if s.power.mode == .Dim {
+        let level = s.power.mode.level(s.config.brightness, false) ?? 0
+        draw_tip(mut v, "dimmed", "Idle brightness: $level%")
+    }
+    if (minutes > 0 || off) && s.config.brightness.is_none() {
+        draw_tip(mut v, "normal", "The deck wakes at 100% until you choose a brightness.")
+    }
+}
+
 fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
     if s.health_open { return draw_health(s, mut v) }
     v.col("head", head()) { mut v => draw_heading(mut v, "Settings", "Done") }
@@ -1629,6 +1731,7 @@ fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
             draw_tip(mut v, "brightness-caption", if s.config.brightness.is_none() { "Brightness: as the deck has it" } else { "Brightness: $now%" })
             ui.kit.slider(mut v, "brightness", "Brightness", now.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width }, .Dark, |to| .Brightness { percent: to.to_u64() })
         }
+        v.col("power", group()) { mut v => draw_power(s, mut v, width) }
         button(mut v, "health", "Plugin health", .Outlined, .Fill, TALL, .PluginHealth)
         draw_theme(s, mut v, width, .None)
         v.col("transfer", group()) { mut v => draw_transfer(s.transfer, mut v) }
@@ -1640,13 +1743,15 @@ fn draw_settings(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         }
         v.col("startup", group()) { mut v =>
             draw_caption(mut v, "caption", "Profile on startup")
-            let first = s.config.startup_profile.is_empty()
-            draw_select(s, mut v, "startup-profile", if first { "First profile" } else { s.config.startup_profile }, width)
+            let names: Vec<str> = ["First profile", "Last used"]
+            for p in s.config.profiles {
+                let special = p.name == "First profile" || p.name == "Last used"
+                names.push(if special { "Profile “${p.name}”" } else { p.name.clone() })
+            }
+            let now = if s.config.resume_last_profile == .Some(true) { 1 } else if s.config.startup_profile.is_empty() { 0 } else { s.config.start_index() + 2 }
+            draw_select(s, mut v, "startup-profile", names[now], width)
             if s.open_list == "startup-profile" {
-                let names: Vec<str> = ["First profile"]
-                for p in s.config.profiles { names.push(p.name.clone()) }
-                let now = if first { 0 } else { s.config.start_index() + 1 }
-                draw_list(mut v, "profiles", names, .Some(now), |i| .Preference { pick: .Startup { profile: if i == 0 { "" } else { names[i].clone() } } })
+                draw_list(mut v, "profiles", names, .Some(now), |i| .Preference { pick: .Startup { profile: if i < 2 { "" } else { s.config.profiles[i - 2].name.clone() }, resume: i == 1 } })
             }
         }
         v.col("close", group()) { mut v =>

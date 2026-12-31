@@ -1,0 +1,39 @@
+namespace blooddeck.state
+
+test "idle dimming follows the desktop and the deck, and locking wins" {
+    let p = Power {}
+    assert p.next(0, .Some(300), false) == .Normal
+    assert p.next(5, .Some(299), false) == .Normal
+    assert p.next(5, .Some(300), false) == .Dim
+    p.wake()
+    for _ in 0..59 { p.tick() }
+    assert p.next(1, .Some(500), false) == .Normal
+    p.tick()
+    assert p.next(1, .Some(500), false) == .Dim
+    assert p.next(1, .Some(0), false) == .Normal
+    assert p.next(1, .None, false) == .Dim
+    p.wake()
+    assert p.next(1, .None, false) == .Normal
+    assert p.next(0, .None, true) == .Off
+    assert p.next(1, .Some(600), true) == .Off
+}
+
+test "idle brightness never raises a low setting and wake restores the selected value" {
+    assert Mode.Normal.level(.None, false).is_none()
+    assert Mode.Normal.level(.None, true) == .Some(100)
+    assert Mode.Normal.level(.Some(45), true) == .Some(45)
+    assert Mode.Dim.level(.Some(80), false) == .Some(10)
+    assert Mode.Dim.level(.Some(10), false) == .Some(5)
+    assert Mode.Dim.level(.Some(0), false) == .Some(0)
+    assert Mode.Off.level(.Some(100), false) == .Some(0)
+}
+
+test "idle settings round trip and reject excessive timeouts" {
+    let text = """
+    {"profiles":[{"name":"a","keys":[]}],"dim_after_minutes":1440,"off_when_locked":true}
+    """
+    let c = blooddeck.config.parse(text)?
+    assert c.dim_after_minutes == .Some(1440) && c.off_when_locked == .Some(true)
+    assert blooddeck.config.parse(blooddeck.config.format(c)?)? == c
+    assert (try blooddeck.config.parse_explained(text.replace("1440", "1441"))).is_err()
+}

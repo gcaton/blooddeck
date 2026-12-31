@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import call, patch
 import zipfile
 
@@ -81,6 +82,16 @@ class PrereqsTests(unittest.TestCase):
             self.assertIn("websocket-client", self.output.getvalue())
             self.assertEqual(probe.call_args.args[:3], ("python3", "-I", "-c"))
         self.admin.assert_not_called()
+
+    def test_wallpaper_tools_follow_the_desktop(self):
+        args = SimpleNamespace(native=False, flatpak=False, udev=False, plugins=True)
+        for desktop, wanted in [("KDE", "plasma-apply-wallpaperimage"), ("X-Cinnamon", "gsettings"), ("ubuntu:GNOME", "gsettings")]:
+            with self.subTest(desktop=desktop), patch.dict(os.environ, XDG_CURRENT_DESKTOP=desktop), \
+                 patch("shutil.which", return_value=None), patch.object(prereqs, "succeeds", return_value=True):
+                missing = host_packages(args)
+                self.assertIn("curl", missing)
+                self.assertEqual(missing.keys() & {"gsettings", "plasma-apply-wallpaperimage"}, {wanted})
+                self.assertEqual("kscreen-doctor" in missing, desktop == "KDE")
 
     def test_explicit_blood_path_is_never_overwritten(self):
         compiler = self.folder / "blood"

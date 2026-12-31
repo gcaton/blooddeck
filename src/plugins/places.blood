@@ -1,0 +1,61 @@
+/// Location searches are explicit requests to the weather plugin. Only a
+/// selected result's title and rounded coordinates belong in the config.
+namespace blooddeck.bundled
+
+fn search_url(input: str) -> Option<str> {
+    let query = input.trim()
+    if query.len() > 160 || query.len() < 2 { return .None }
+    let url = "https://geocoding-api.open-meteo.com/v1/search?name="
+    std.enc.push_percent(mut url, query, .Form)
+    url.push("&count=6&language=en&format=json")
+    .Some(move url)
+}
+
+priv fn place_part(value: str) -> str {
+    let part = value.trim()
+    if part.len() > 96 { return "" }
+    for b in std.bytes.of_str(part) {
+        if b < 32 || b == 127 { return "" }
+    }
+    part.clone()
+}
+
+fn places(data: std.json.Value) -> Vec<blooddeck.plugins.Device> {
+    let .Some(results) = data.get_view("results") else { return [] }
+    let .List { items } = results else { return [] }
+    let found: Vec<blooddeck.plugins.Device> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..items.len() {
+        let item = items[i]
+        let city = place_part(text(item, "name"))
+        if city.is_empty() { continue }
+        let .Some(a) = item.get_view("latitude") else { continue }
+        let .Some(b) = item.get_view("longitude") else { continue }
+        let lat = rounded_coordinate(a.as_f64() ?? continue, 90.0) ?? continue
+        let lon = rounded_coordinate(b.as_f64() ?? continue, 180.0) ?? continue
+        let id = "$lat,$lon"
+        if !seen.insert(id.clone()) { continue }
+        let parts: Vec<str> = [city]
+        for field in ["admin1", "country"] {
+            let part = place_part(text(item, field))
+            if !part.is_empty() && !parts.contains(part) { parts.push(move part) }
+        }
+        found.push(blooddeck.plugins.Device { id, title: std.text.join(parts, ", ") })
+        if found.len() >= 6 { break }
+    }
+    move found
+}
+
+fn find_places(request: blooddeck.plugins.Message) -> blooddeck.plugins.Message needs { std.sys.Process, std.sys.Fs } {
+    let reply = blooddeck.plugins.key_event("places", request.key)
+    reply.ticket = request.ticket
+    reply.problem = "Enter a city or postcode."
+    let url = search_url(request.label) ?? return reply
+    reply.problem = "Can't search Open-Meteo. Check curl and the connection."
+    let answer = ask("curl", ["-q", "-fsS", "--globoff", "--proto", "=https", "--max-time", "5", "--max-filesize", "65536", url], 6) ?? return reply
+    let data = std.json.Value.parse(answer) ?? return reply
+    if !data.is_object() || data.get_view("error").is_some() { return reply }
+    reply.devices = places(data)
+    reply.problem = if reply.devices.is_empty() { "No matches. Try a nearby city or add the country." } else { "" }
+    move reply
+}

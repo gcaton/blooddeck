@@ -8,8 +8,12 @@ pub fn place(name: str) -> str needs { std.sys.Env } {
 
 /// Writes a file that only the user can read.
 pub fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_bytes_private(path, std.bytes.of_str(text))?
+}
+
+pub fn write_bytes_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
     let file = std.sys.AtomicFile.create(path, 0o600)?
-    file.write_all(std.bytes.of_str(text)) catch {
+    file.write_all(bytes) catch {
         std.sys.IoError { path: at, kind } => {
             std.sys.AtomicFile.abort(move file)
             fail std.sys.IoError { path: at, kind }

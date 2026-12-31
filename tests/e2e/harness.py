@@ -386,7 +386,7 @@ class Window:
         self.click_on(f"{path}/picks/pick{index}")
 
     def press_does(self, index):
-        """Picks what pressing the key in the form does: 0 nothing, 1 an app, 2 a command, 3 a hotkey, 4 a profile."""
+        """0 nothing, 1 app, 2 command, 3 hotkey, 4 named profile, 5 sequence, 6 previous profile, 7 next profile."""
         self.click_on("side/form/press/line/does")
         self.click_on(f"side/form/press/presses/pick{index}")
 

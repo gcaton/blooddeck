@@ -65,6 +65,21 @@ with Session() as s:
     shown = deck.images[1]
     w.click_on(card(0))
     s.check("a click on a profile shows it on the deck", until(lambda: deck.images[1] != shown))
+    w.click_on("deck/top/settings")
+    w.click_on("side/form/startup/startup-profile")
+    w.click_on("side/form/startup/profiles/pick1")
+    s.check("Last used is an explicit startup option", until(lambda: s.load().get("resume_last_profile")))
+    before = s.config.read_bytes()
     deck.tap(0)
     s.check("and so does a key", until(lambda: deck.images[1] == shown))
-    s.check("still running", app.alive(), app.process.poll())
+    s.desktop.tray_quit()
+    assert app.exit_code() == 0
+    last = s.config.parent / "last-profile"
+    s.check("a deck press followed by quit is remembered privately without editing config",
+            last.read_text() == "extra" and not last.stat().st_mode & 0o077 and s.config.read_bytes() == before)
+    seen = deck.drawn[1]
+    app = s.start()
+    w = Window(s, app)
+    s.check("reopening starts on the last profile", until(lambda: deck.drawn[1] > seen and deck.images[1] == shown))
+    w.click_on(card(0))
+    s.check("a window switch is remembered too", until(lambda: last.read_text() == "main"))

@@ -312,36 +312,42 @@ fn Meter.network(mut m: Meter, wanted: str, past: u64) needs { std.sys.Fs } {
     m.before = [(down, up)]
 }
 
-priv fn speed(bytes: u64, bits: bool) -> (u64, str) {
-    let (amount, unit) = scaled(if bits { bytes.saturating_mul(8) } else { bytes }, 1000)
+priv fn speed(bytes: u64, bits: bool, plugin: str) -> (u64, str) {
+    let n = if bits { bytes.saturating_mul(8) } else { bytes }
+    // Keep the extra digit for a speed test. Rounding a gigabit plan's
+    // result to 1 Gb/s can hide hundreds of megabits per second.
+    if plugin == "speed-test" && n >= 1000000 && n < 9999500000 {
+        return ((n + 500000) / 1000000, if bits { "Mb" } else { "MB" })
+    }
+    let (amount, unit) = scaled(n, 1000)
     (amount, if bits { unit.replace("B", "b") } else { unit.clone() })
 }
 
-priv fn rate(samples: Vec<(u64, u64)>, up: bool, bits: bool, most: u64) -> blooddeck.meters.Rate {
+priv fn rate(samples: Vec<(u64, u64)>, up: bool, bits: bool, most: u64, plugin: str) -> blooddeck.meters.Rate {
     let last = samples[samples.len() - 1]
-    let (amount, unit) = speed(if up { last.1 } else { last.0 }, bits)
+    let (amount, unit) = speed(if up { last.1 } else { last.0 }, bits, plugin)
     let history = [std.sys.telemetry_mul_div(if up { pair.1 } else { pair.0 }, 100, most) for pair in samples]
     blooddeck.meters.Rate { amount, unit, history }
 }
 
 /// One scale for all the visible samples, even when the two rates use different units.
-pub fn rates(samples: Vec<(u64, u64)>, settings: std.json.Value) -> blooddeck.meters.Reading {
-    let r = blooddeck.meters.Reading { name: "", value: "...", percent: 0, icon: "network", calm: true }
+pub fn rates(samples: Vec<(u64, u64)>, settings: std.json.Value, plugin: str = "network") -> blooddeck.meters.Reading {
+    let r = blooddeck.meters.Reading { name: "", value: "...", percent: 0, icon: plugin.clone(), calm: true }
     if samples.is_empty() { return r }
     let shows = text(settings, "shows")
     let up = shows == "up"
-    let both = shows == "both"
-    let bits = text(settings, "unit") == "bits"
+    let both = shows == "both" || (plugin == "speed-test" && !up && shows != "down")
+    let bits = if plugin == "speed-test" { text(settings, "unit") != "bytes" } else { text(settings, "unit") == "bits" }
     let most = QUIET
     for pair in samples {
         if !up { most = std.num.max(most, pair.0) }
         if up || both { most = std.num.max(most, pair.1) }
     }
-    let (amount, unit) = speed(most, bits)
+    let (amount, unit) = speed(most, bits, plugin)
     r.detail = if most == QUIET { "Full scale starts at $amount $unit/s." } else { "Full scale follows the recent peak, now $amount $unit/s." }
-    let first = rate(samples, up, bits, most)
+    let first = rate(samples, up, bits, most, plugin)
     if both {
-        let second = rate(samples, true, bits, most)
+        let second = rate(samples, true, bits, most, plugin)
         r.value = "Down ${first.text()}\nUp ${second.text()}"
         r.rates = [move first, move second]
     } else {

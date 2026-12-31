@@ -44,6 +44,25 @@ test "external status replacements never pass their settings off as automatic ch
     assert shown.automatic == 1 && shown.programs[shown.programs.len() - 2].when == .Invalid
 }
 
+test "import warns about the shortest speed test interval, excluding manual and external keys" {
+    let text = """
+    {"profiles":[{"name":"First","keys":[{"key":0,"plugin":"speed-test","settings":{"minutes":0,"size":"extended"}}]},
+                 {"name":"More","keys":[{"key":1,"plugin":"speed-test","settings":{"minutes":5,"size":"extended"}},
+                                        {"key":2,"plugin":"speed-test"}]}],"plugins":[{"name":"speed-test"}]}
+    """
+    let c = blooddeck.config.parse(text)?
+    assert review(c, c, 0, 15).test_minutes == 5
+    assert review(c, c, 0, 15).test_mb == 125
+    c.profiles[1].keys.drop_front(1)
+    assert review(c, c, 0, 15).test_minutes == 60
+    assert review(c, c, 0, 15).test_mb == 12
+    c.plugins[0].run = ["other"]
+    assert review(c, c, 0, 15).test_minutes == 0
+    c.plugins[0].run = []
+    c.profiles[1].keys = []
+    assert review(c, c, 0, 15).test_minutes == 0
+}
+
 test "reviewing very long command arguments preserves Unicode and clears them on collapse" {
     let long = "a"
     for _ in 0..400 { long.push("µ") }

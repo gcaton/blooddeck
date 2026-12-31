@@ -35,6 +35,15 @@ test "profile changes only finish sequences and recursive references are refused
     assert (try parse_explained(STEPS.replace("\"run\":[\"example\"]", "\"label\":\"nothing\""))).is_err()
 }
 
+test "both relative directions are only allowed at the end of a sequence" {
+    for direction in ["previous", "next"] {
+        let relative = "\"profile_step\":\"$direction\""
+        let c = parse(STEPS.replace("\"key\":1,\"profile\":\"tools\"", "\"key\":1,$relative"))?
+        assert c.can_use(c.profiles[0].keys[1])
+        assert reason(STEPS.replace("\"run\":[\"example\"]", relative)) == "A profile switch must be the last step."
+    }
+}
+
 test "only a fixed microphone state can be a step" {
     let text = """
         {"profiles":[{"name":"call","keys":[{"key":0,"sequence":[{"profile":"call","key":1}]},

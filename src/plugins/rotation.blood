@@ -1,0 +1,145 @@
+/// One desktop schedule across all profiles. Only the region and timing
+/// need to cross the socket when its key is hidden.
+namespace blooddeck.bundled
+
+@derive(Eq)
+struct Schedule {
+    market: str
+    /// Zero is reserved for the latest picture once per local calendar day.
+    minutes: u64
+    after: u64 = 0
+}
+
+/// Minutes since local midnight. Splitting before parsing also avoids
+/// indexing through a multi-byte character in a hand-written setting.
+pub fn daily_start(input: str) -> Option<u64> {
+    if input.is_empty() { return .Some(0) }
+    let pair = input.split(":")
+    if pair.len() != 2 || pair[0].len() != 2 || pair[1].len() != 2 { return .None }
+    let hour = std.num.parse_u64(pair[0]) ?? return .None
+    let minute = std.num.parse_u64(pair[1]) ?? return .None
+    if hour >= 24 || minute >= 60 { return .None }
+    .Some(hour * 60 + minute)
+}
+
+fn schedule(settings: std.json.Value) -> Option<Schedule> {
+    let minutes: u64 = match text(settings, "schedule") {
+        "rotate" => {
+            let n = if settings.get_view("minutes") is .Some(v) { v.as_u64() ?? 0 } else { 60 }
+            if n == 0 { return .None }
+            n
+        }
+        "daily" => 0
+        _ => return .None
+    }
+    let after: u64 = 0
+    if minutes == 0 && settings.get_view("after") is .Some(value) {
+        after = daily_start(value.as_str() ?? return .None) ?? return .None
+    }
+    .Some(Schedule { market: market(settings) ?? return .None, minutes, after })
+}
+
+pub struct WallpaperKey {
+    profile: str
+    key: u64
+    settings: std.json.Value
+}
+
+pub fn wallpaper_key(c: blooddeck.config.Config) -> Option<WallpaperKey> {
+    for spec in c.plugins {
+        if spec.name != "bing-wallpaper" || !spec.run.is_empty() { continue }
+        for profile in c.profiles {
+            let first: Option<WallpaperKey> = .None
+            let key = std.u64.MAX
+            for k in profile.keys {
+                if k.plugin != spec.name || k.key >= key { continue }
+                let .Some(settings) = k.settings else { continue }
+                let plan = schedule(settings) ?? continue
+                key = k.key
+                let o = std.json.object()
+                o.push("region", .Str { value: plan.market.clone() })
+                o.push("schedule", .Str { value: if plan.minutes == 0 { "daily" } else { "rotate" } })
+                if plan.minutes > 0 { o.push("minutes", std.json.Value.from_u64(plan.minutes)) }
+                if plan.after > 0 { o.push("after", .Str { value: text(settings, "after") }) }
+                first = .Some(WallpaperKey { profile: profile.name.clone(), key, settings: o.finish() })
+            }
+            if first.is_some() { return first }
+        }
+    }
+    .None
+}
+
+pub fn wallpaper_schedule(c: blooddeck.config.Config) -> Option<std.json.Value> {
+    let selected = wallpaper_key(c) ?? return .None
+    .Some(selected.settings.clone())
+}
+
+@derive(Copy)
+struct WallpaperTime {
+    seconds: u64 = 0
+    day: i64 = 0
+    minute: u64 = 0
+}
+
+fn wallpaper_time() -> WallpaperTime needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: std.time.wall_ns() }
+    let local = std.time.local(t) ?? std.time.at_offset(t, 0)
+    WallpaperTime {
+        seconds: std.num.max(t.ns / 1000000000, 0).to_u64(), day: std.time.days_from_civil(local.date)
+        minute: local.time.hour.to_u64() * 60 + local.time.minute.to_u64()
+    }
+}
+
+struct Rotation {
+    plan: Option<Schedule> = .None
+    last: WallpaperTime = WallpaperTime {}
+    retry: u64 = 0
+}
+
+/// Recheck the wall clock at least once a minute to handle suspend, DST
+/// and zone changes. A missed interval advances just once on resume.
+fn Rotation.wait(r: Rotation, now: WallpaperTime) -> i32 {
+    let .Some(plan) = r.plan else { return -1 }
+    if now.seconds < r.retry && r.retry - now.seconds <= 300 { return (std.num.min(60, r.retry - now.seconds) * 1000).to_i32() }
+    if plan.minutes == 0 {
+        if r.last.day == now.day || now.minute < plan.after { return 60000 }
+        return 0
+    }
+    if r.last.seconds == 0 || r.last.seconds > now.seconds { return 0 }
+    let due = r.last.seconds.saturating_add(plan.minutes.saturating_mul(60))
+    if now.seconds >= due { return 0 }
+    (std.num.min(60, due - now.seconds) * 1000).to_i32()
+}
+
+fn wallpaper_folder() -> str needs { std.sys.Env } {
+    let data = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "", ".local/share")
+    std.path.join(data, "blooddeck/wallpapers")
+}
+
+/// A repeated appear, including a profile switch, mustn't reset a timer or
+/// cancel a delay after a failed request. Restore the thumbnail on restart.
+fn Plugin.sync_rotation(mut p: Plugin, settings: Option<std.json.Value>) needs { std.sys.Env, std.sys.Fs } {
+    let plan: Option<Schedule> = if settings is .Some(s) { schedule(s) } else { .None }
+    if plan == p.rotation.plan { return }
+    p.rotation = Rotation { plan: plan.clone() }
+    let .Some(active) = plan else { return }
+    let folder = wallpaper_folder()
+    if !folder.starts_with("/") { return }
+    for f in recent(folder) {
+        if f.market != active.market { continue }
+        p.rotation.last = WallpaperTime { seconds: f.at, day: f.day }
+        if f.position.is_empty() || cached_photo(folder, f.slot).is_none() { return }
+        for a in p.albums {
+            if a.market == f.market { return }
+        }
+        p.albums.push(Album { market: f.market.clone(), thumbnail: "$folder/preview-${f.slot}.jpg", position: f.position.clone(), credit: f.credit.clone() })
+        return
+    }
+}
+
+fn Plugin.rotate(mut p: Plugin) -> bool needs { std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    let .Some(plan) = p.rotation.plan else { return false }
+    if p.rotation.wait(wallpaper_time()) != 0 { return false }
+    p.wallpaper(plan.market.clone(), plan.minutes == 0)
+    true
+}

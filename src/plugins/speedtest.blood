@@ -1,0 +1,356 @@
+/// One bounded HTTPS test for all visible keys. Only curl sees the response
+/// bodies. Its input is a fixed number of zero bytes, never a user's file.
+namespace blooddeck.bundled
+
+@derive(Copy, Eq)
+pub struct TestSize {
+    down: u64
+    up: u64
+    downloads: u64 = 1
+}
+
+priv const QUICK: TestSize = TestSize { down: 10000000, up: 2000000 }
+// Cloudflare can reject a single 100 MB download with HTTP 403.
+priv const EXTENDED: TestSize = TestSize { down: 100000000, up: 25000000, downloads: 4 }
+
+pub fn test_size(settings: std.json.Value) -> TestSize {
+    if text(settings, "size") == "extended" { EXTENDED } else { QUICK }
+}
+
+pub fn TestSize.megabytes(size: TestSize) -> u64 { (size.down + size.up) / 1000000 }
+
+/// Request zero measures latency, then come the downloads and one upload.
+/// Direction is determined by position, since the sizes can be identical.
+priv fn TestSize.bytes_for(size: TestSize, request: u64) -> u64 {
+    if request == 0 { return 0 }
+    if request <= size.downloads { size.down / size.downloads } else { size.up }
+}
+
+// Allow a 1 Mb/s connection to finish the Quick download. Stop a stalled
+// transfer much earlier than this upper bound.
+priv const TRANSFER_SECONDS: u64 = 90
+priv const TEST_TIMEOUT: u64 = (2 * TRANSFER_SECONDS + 15) * SECOND
+
+@derive(Eq)
+priv struct SpeedSample {
+    down: u64
+    up: u64
+    latency_ms: u64
+    transfer_ms: u64
+    edge: str
+}
+
+/// Reuse the connection from the latency request. --next resets local
+/// options, including the protocol restriction and the response size limit.
+priv fn speed_command(payload: TestSize) -> Vec<str> {
+    let words: Vec<str> = ["curl", "-q", "--fail-early"]
+    for i in 0..payload.downloads + 2 {
+        if i != 0 { words.push("--next") }
+        let size = payload.bytes_for(i)
+        let upload = i > payload.downloads
+        let download = i > 0 && !upload
+        let count = if upload { "size_upload" } else { "size_download" }
+        let end = if size == 0 { "time_starttransfer" } else { "time_total" }
+        let edge = if i == 1 { "|%header{cf-ray}" } else { "" }
+        words.append_move([
+            "-fsS", "--proto", "=https", "--connect-timeout", "5"
+            "--max-time", if size == 0 { "10" } else { "$TRANSFER_SECONDS" }
+            "--speed-limit", "1024", "--speed-time", "15"
+            "--max-filesize", if download { "$size" } else { "4096" }
+            "--output", "/dev/null", "--write-out", "%{http_code} %{$count} %{time_pretransfer} %{$end}$edge\n"
+        ])
+        if upload {
+            words.append_move(["-H", "Expect:", "-H", "Content-Type: application/octet-stream", "--data-binary", "@-", "https://speed.cloudflare.com/__up"])
+        } else {
+            words.push("https://speed.cloudflare.com/__down?bytes=$size")
+        }
+    }
+    move words
+}
+
+/// Exclude connection setup. Redirects, truncated transfers and impossible
+/// durations must never turn into a plausible-looking speed.
+priv fn seconds_taken(line: str, expected: u64) -> Option<f64> {
+    let fields = line.split(" ")
+    if fields.len() != 4 { return .None }
+    let code = std.num.parse_u64(fields[0]) ?? return .None
+    if code < 200 || code >= 300 { return .None }
+    if fields[1] != "$expected" { return .None }
+    let start = std.num.parse_f64(fields[2]) ?? return .None
+    let end = std.num.parse_f64(fields[3]) ?? return .None
+    let limit = if expected == 0 { 10 } else { TRANSFER_SECONDS }
+    if !start.is_finite() || !end.is_finite() || start < 0.0 || end > limit.to_f64() + 1.0 || end - start < 0.0000005 { return .None }
+    .Some(end - start)
+}
+
+/// CF-Ray ends with the serving data centre code. Discard the request ID
+/// and tolerate an absent header or an older curl without %header support.
+priv fn edge_code(ray: str) -> str {
+    let parts = ray.split("-")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].len() != 3 { return "" }
+    for b in std.bytes.of_str(parts[1]) {
+        if b < 'A' || b > 'Z' { return "" }
+    }
+    parts[1].clone()
+}
+
+priv fn speed_sample(output: str, payload: TestSize = QUICK) -> Option<SpeedSample> {
+    let lines = output.trim().lines()
+    if lines.len() != payload.downloads + 2 { return .None }
+    let latency = seconds_taken(lines[0], 0) ?? return .None
+    let first = lines[1].split("|")
+    let down = seconds_taken(first[0], payload.bytes_for(1)) ?? return .None
+    // Total bytes divided by total time weights slower samples correctly.
+    // Never publish a partial test if any request failed or was truncated.
+    for i in 2..payload.downloads + 1 {
+        down += seconds_taken(lines[i], payload.bytes_for(i)) ?? return .None
+    }
+    let up = seconds_taken(lines[payload.downloads + 1], payload.up) ?? return .None
+    .Some(SpeedSample {
+        down: (payload.down.to_f64() / down).round().to_u64()
+        up: (payload.up.to_f64() / up).round().to_u64()
+        latency_ms: (latency * 1000.0).round().to_u64()
+        transfer_ms: ((down + up) * 1000.0).round().to_u64()
+        edge: if first.len() == 2 { edge_code(first[1]) } else { "" }
+    })
+}
+
+/// --fail-early still writes a row for the rejected request. Only show a
+/// numeric HTTP status and the stage, never headers or server error text.
+/// A short first line doubles as the caption on the physical key.
+priv fn speed_problem(output: str, payload: TestSize, exit: u8) -> str {
+    let lines = output.trim().lines()
+    for i in 0..payload.downloads + 2 {
+        let stage = if i == 0 { "latency check" } else if i > payload.downloads { "upload" } else if payload.downloads == 1 { "download" } else { "download $i of ${payload.downloads}" }
+        if i < lines.len() && !lines[i].is_empty() {
+            let line = lines[i].split("|")[0].clone()
+            let status = std.num.parse_u64(line.split(" ")[0]) ?? 0
+            if status >= 300 && status <= 599 { return "HTTP $status\nCloudflare $stage failed." }
+            if seconds_taken(line, payload.bytes_for(i)).is_some() && (exit == 0 || i + 1 < lines.len()) { continue }
+        }
+        if exit == 28 { return "Timed out\nCloudflare $stage took too long." }
+        if exit == 0 || exit == 18 { return "Incomplete\nCloudflare $stage did not finish correctly." }
+        return "Test failed\nCloudflare $stage failed (curl $exit). Check the connection and curl on the host."
+    }
+    "Unexpected speed test output."
+}
+
+struct SpeedTest {
+    peer: blooddeck.plugins.Peer = blooddeck.plugins.Peer { fd: 0 }
+    keys: Vec<blooddeck.plugins.PluginKey> = []
+    quit: bool = false
+    requested: Option<u64> = .None
+    last: Option<u64> = .None
+    last_size: TestSize = QUICK
+    history: Vec<(u64, u64)> = []
+    summary: str = ""
+    server: str = ""
+    problem: str = ""
+}
+
+/// Manual-only keys never start a schedule. The import preview uses the
+/// same rule to explain data usage before a scheduled key becomes visible.
+pub fn shortest_test_interval(minutes: u64, settings: std.json.Value) -> u64 {
+    let interval = if settings.get_view("minutes") is .Some(v) { v.as_u64() ?? 0 } else { 60 }
+    if interval > 0 && (minutes == 0 || interval < minutes) { interval } else { minutes }
+}
+
+/// The shortest positive interval wins. Measure it from the end of the
+/// previous attempt, including a failed one, even across profile changes.
+fn SpeedTest.next_test(t: SpeedTest) -> (u64, TestSize) {
+    let minutes: u64 = 0
+    let size = QUICK
+    for k in t.keys {
+        if t.requested == .Some(k.context ?? k.key) { return (0, test_size(k.settings)) }
+        let interval = shortest_test_interval(minutes, k.settings)
+        if interval != minutes {
+            minutes = interval
+            size = test_size(k.settings)
+        }
+    }
+    (minutes, size)
+}
+
+fn SpeedTest.wait(t: SpeedTest, now: u64) -> i32 {
+    let (minutes, _) = t.next_test()
+    if t.requested.is_some() && minutes == 0 { return 0 }
+    if minutes == 0 { return -1 }
+    let .Some(last) = t.last else { return 0 }
+    let due = last.saturating_add(minutes.saturating_mul(60 * SECOND))
+    if now >= due { return 0 }
+    std.num.min((due - now - 1) / 1000000 + 1, std.i32.MAX.to_u64()).to_i32()
+}
+
+fn SpeedTest.hear(mut t: SpeedTest, m: blooddeck.plugins.Message, busy: bool) {
+    if m.event == "appear" {
+        t.keys = m.keys.clone()
+        if t.requested is .Some(id) && ![k.context ?? k.key for k in t.keys].contains(id) { t.requested = .None }
+    }
+    if busy { return }
+    if m.event == "retry" && !t.problem.is_empty() && !t.keys.is_empty() {
+        // A retry from Plugin health has no key number. Prefer the failed
+        // size while a visible key still offers it.
+        t.requested = .Some(t.keys[0].context ?? t.keys[0].key)
+        for k in t.keys {
+            if test_size(k.settings) == t.last_size {
+                t.requested = .Some(k.context ?? k.key)
+                break
+            }
+        }
+    }
+    if m.event == "key_down" {
+        for k in t.keys {
+            if k.key == m.key { t.requested = .Some(k.context ?? k.key) }
+        }
+    }
+}
+
+priv fn mbps(bytes: u64) -> str {
+    let tenths = (bytes + 6250) / 12500
+    "${tenths / 10}.${tenths % 10}"
+}
+
+fn SpeedTest.finish(mut t: SpeedTest, result: Query, now: u64, stamp: str, payload: TestSize = QUICK) {
+    t.requested = .None
+    if result is .Interrupted { return }
+    t.last = .Some(now)
+    t.last_size = payload
+    if result is .Failed { reason } {
+        t.problem = reason.clone()
+        return
+    }
+    let .Printed { text } = result else { return }
+    let .Some(sample) = speed_sample(text, payload) else {
+        t.problem = speed_problem(text, payload, 0)
+        return
+    }
+    t.problem = ""
+    t.history.push((sample.down, sample.up))
+    if t.history.len() > blooddeck.meters.HISTORY { t.history.drop_front(1) }
+    t.server = if sample.edge.is_empty() { "Cloudflare" } else { "Cloudflare ${sample.edge}" }
+    let duration = if sample.transfer_ms < 1000 { "${sample.transfer_ms} ms" } else { "${(sample.transfer_ms.to_f64() / 100.0).round() / 10.0} s" }
+    t.summary = "${t.server} · ${payload.megabytes()} MB in $duration\n$stamp · ${sample.latency_ms} ms latency\nDown ${mbps(sample.down)} Mb/s · Up ${mbps(sample.up)} Mb/s"
+}
+
+fn SpeedTest.face(t: SpeedTest, k: blooddeck.plugins.PluginKey, busy: bool) -> Face {
+    if busy || !t.problem.is_empty() || t.history.is_empty() {
+        let problem = if busy { "" } else { t.problem.clone() }
+        let value = if busy { "Testing…" } else if problem.is_empty() { "Press to test" } else if problem.contains("\n") { problem.lines()[0].clone() } else { "Test failed" }
+        let detail = if busy { "Testing the connection to Cloudflare…" } else if problem.is_empty() { "Press the key to run a test." } else { problem.clone() }
+        if !t.summary.is_empty() { detail.push("\nLast result · ${t.summary}") }
+        let r = blooddeck.meters.Reading { name: "Speed", value: value.clone(), percent: 0, detail, icon: "speed-test" }
+        return Face { label: blooddeck.meters.under_icon(k.label, value), icon: icon_for("speed-test", ""), reading: .Some(move r), problem }
+    }
+    let r = blooddeck.measuring.rates(t.history, k.settings, "speed-test")
+    r.name = if r.name.is_empty() { t.server.clone() } else { "${r.name} · ${t.server}" }
+    let style = text(k.settings, "style")
+    r.detail = if style == "fill" || style == "bars" || style == "chart" { "${t.summary}\n${r.detail}" } else { t.summary.clone() }
+    look(k.settings, k.label, usual("speed-test", r.value), move r)
+}
+
+priv fn SpeedTest.paint(t: SpeedTest, deck: std.os.Fd, busy: bool) needs { std.sys.Net } fails { std.sys.IoError } {
+    for k in t.keys {
+        let face = t.face(k, busy)
+        let context = k.context ?? 0
+        if face.reading is .Some(r) {
+            let reply = blooddeck.plugins.diagnosed(blooddeck.plugins.set_reading(k.key, r), face.problem)
+            std.sys.Net.send(deck, blooddeck.plugins.encode_for(move reply, context))?
+        }
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_icon(k.key, face.icon), context))?
+        std.sys.Net.send(deck, blooddeck.plugins.encode_for(blooddeck.plugins.set_label(k.key, face.label), context))?
+    }
+}
+
+priv fn SpeedTest.input(mut t: SpeedTest, deck: std.os.Fd, wait: i32, busy: bool) needs { std.sys.Net, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, std.os.Errno } {
+    let batch = std.os.poll_batch(deck.borrow().raw_fd(), std.os.POLLIN)
+    if std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), wait)? == 0 { return }
+    let chunk = std.bytes.Bytes.new()
+    if std.sys.Net.recv(deck, mut chunk)? == 0 {
+        t.quit = true
+        return
+    }
+    let .Some(messages) = t.peer.from_host(chunk.view_of()) else {
+        t.quit = true
+        return
+    }
+    let changed = false
+    for m in messages {
+        t.hear(m, busy)
+        if m.event == "appear" { changed = true }
+    }
+    if changed && (busy || t.wait(std.sys.Clock.now()) != 0) { t.paint(deck, busy)? }
+}
+
+/// Keep reading the socket during every phase, including a stalled stdin or
+/// a process that closed stdout before exiting. Reap the whole group on exit.
+priv fn SpeedTest.run(mut t: SpeedTest, deck: std.os.Fd, payload: TestSize) -> Query needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let words = speed_command(payload)
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
+    let cmd = std.sys.command(words[0])
+    cmd.args = words.slice(1, words.len())
+    cmd.timeout_ns = TEST_TIMEOUT
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let deadline = std.sys.Clock.now() + TEST_TIMEOUT
+    let child = std.sys.spawn_io(cmd, options) ?? return .Failed { reason: "Can't start curl. Install curl on the host." }
+    defer std.sys.IoChild.abort(move child)
+    let zeros = Vec.filled(65536, 0u8)
+    let left = payload.up
+    let output = std.bytes.Bytes.new()
+    let eof = false
+    let wait = 0i32
+    loop {
+        t.input(deck, wait, true)?
+        let now = std.sys.Clock.now()
+        // Honour visibility and disabling a schedule. The size was fixed
+        // at launch, so editing it cannot start a second transfer.
+        if t.quit || t.wait(now) != 0 { return .Interrupted }
+        if now >= deadline { return .Failed { reason: "Speed test timed out." } }
+        wait = 0
+        if left != 0 {
+            let n = child.write_some(zeros.view_of()[0..std.num.min(zeros.len(), left)]) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => {
+                    wait = 1
+                    continue
+                }
+                std.sys.IoError { .. } => return .Failed { reason: "Can't send test data. Check curl on the host." }
+            }
+            left -= n
+            if left == 0 { child.close_stdin() }
+            continue
+        }
+        if !eof {
+            let n = child.read_stdout_within(mut output, 50000000) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => continue
+                std.sys.IoError { .. } => return .Failed { reason: "Can't read speed test results." }
+            }
+            if output.len() > 1024 { return .Failed { reason: "Unexpected speed test output." } }
+            if n != 0 { continue }
+            eof = true
+        }
+        let finished = child.wait_within(50000000) ?? return .Failed { reason: "Speed test timed out." }
+        let .Some(exit) = finished else { continue }
+        if exit is .Code { code } {
+            let text = output.to_str() ?? ""
+            if code == 0 { return .Printed { text: move text } }
+            return .Failed { reason: speed_problem(text, payload, code) }
+        }
+        return .Failed { reason: "Can't reach Cloudflare. Check the connection and curl on the host." }
+    }
+}
+
+fn speed_tests(deck: std.os.Fd) needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let t = SpeedTest {}
+    loop {
+        let wait = t.wait(std.sys.Clock.now())
+        t.input(deck, wait, false)?
+        if t.quit { return }
+        if t.wait(std.sys.Clock.now()) != 0 { continue }
+        t.paint(deck, true)?
+        let payload = t.next_test().1
+        let reply = t.run(deck, payload)?
+        if t.quit { return }
+        let stamp = if civil(.None) is .Some(time) { std.time.format_civil(time, "%d %b %H:%M") } else { "Speed test" }
+        t.finish(reply, std.sys.Clock.now(), stamp, payload)
+        t.paint(deck, false)?
+    }
+}

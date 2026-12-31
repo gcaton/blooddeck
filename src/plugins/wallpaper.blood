@@ -1,0 +1,342 @@
+/// Bing's latest homepage pictures. A press and the optional desktop timer
+/// use the same cycle for each market, in this plugin's process.
+namespace blooddeck.bundled
+
+priv const BING: str = "https://www.bing.com"
+priv const ARCHIVE: str = "/HPImageArchive.aspx?format=js&idx=0&n=8"
+priv const PICTURE_LIMIT: u64 = 8 * 1024 * 1024
+priv const PHOTO_CAPS: image.Caps = image.Caps { max_pixels: 10000000 }
+
+struct Wallpaper {
+    id: str
+    credit: str
+    /// Try a missing variant again when the feed is refreshed.
+    uhd_missing: bool = false
+}
+
+struct Album {
+    market: str
+    images: Vec<Wallpaper> = []
+    due: u64 = 0
+    current: str = ""
+    thumbnail: str = ""
+    position: str = ""
+    credit: str = ""
+    issue: str = ""
+    last: WallpaperTime = WallpaperTime {}
+}
+
+priv fn letter(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+pub fn valid_market(code: str) -> bool {
+    code.len() == 5 && code.byte(2) == 45 && letter(code.byte(0)) && letter(code.byte(1)) && letter(code.byte(3)) && letter(code.byte(4))
+}
+
+fn market(settings: std.json.Value) -> Option<str> {
+    if settings.get_view("region") is .Some(value) && value.as_str().is_none() { return .None }
+    let choice = text(settings, "region")
+    if choice.is_empty() { return .Some("") }
+    let code = if choice == "custom" { text(settings, "market") } else { choice.clone() }
+    if !valid_market(code) { return .None }
+    .Some("${std.text.lower(code[0..2])}-${std.text.upper(code[3..5])}")
+}
+
+/// Accept only the photo identifiers from Bing's own wallpaper links.
+/// Neither the feed nor the key can supply a hostname, path or curl option.
+priv fn photo_id(url: str) -> Option<str> {
+    if !url.starts_with("/th?id=OHR.") || url.len() > 512 { return .None }
+    let path = url.split("&")[0].clone()
+    if !path.ends_with(".jpg") || path.len() <= 15 || path.len() > 180 { return .None }
+    for i in 11..path.len() - 4 {
+        let b = path.byte(i)
+        if !letter(b) && (b < 48 || b > 57) && b != 45 && b != 95 { return .None }
+    }
+    .Some(path[7..path.len()].clone())
+}
+
+fn wallpapers(feed: str) -> Vec<Wallpaper> {
+    let data = std.json.Value.parse(feed) ?? return []
+    let .Some(images) = data.get_view("images") else { return [] }
+    let .List { items } = images else { return [] }
+    let photos: Vec<Wallpaper> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..items.len() {
+        let item = items[i]
+        let .Some(wp) = item.get_view("wp") else { continue }
+        if wp.as_bool() != .Some(true) { continue }
+        let id = photo_id(text(item, "url")) ?? continue
+        if !seen.insert(id.clone()) { continue }
+        let by = text(item, "copyright").trim()
+        let credit = if by.len() > 384 { "${by[0..by.floor_char_boundary(381)]}…" } else { by.clone() }
+        photos.push(Wallpaper { id, credit })
+        if photos.len() == 8 { break }
+    }
+    move photos
+}
+
+/// Keep all helpers in the plugin's process group so the host can stop
+/// the entire press on quit, even in the middle of a download.
+priv fn wallpaper_tool(move words: Vec<str>, limit: u64 = 65536, seconds: u64 = 4) -> Option<std.bytes.Bytes> needs { std.sys.Process, std.sys.Fs } {
+    if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
+    let c = std.sys.command(words[0])
+    c.args = words.slice(1, words.len())
+    c.timeout_ns = seconds * SECOND
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let child = std.sys.spawn_io(c, options) ?? return .None
+    let data = std.bytes.Bytes.new()
+    loop {
+        let n = child.read_stdout_some(mut data) catch {
+            std.sys.IoError { .. } => {
+                std.sys.IoChild.abort(move child)
+                return .None
+            }
+        }
+        if data.len() > limit {
+            std.sys.IoChild.abort(move child)
+            return .None
+        }
+        if n == 0 { break }
+    }
+    let exit = std.sys.IoChild.wait(move child) ?? return .None
+    if exit != (.Code { code: 0 }) { return .None }
+    .Some(move data)
+}
+
+priv fn download(url: str, limit: u64) -> Option<std.bytes.Bytes> needs { std.sys.Process, std.sys.Fs } {
+    let data = wallpaper_tool(["curl", "-q", "-fsS", "--globoff", "--proto", "=https", "--connect-timeout", "5",
+        "--max-time", "15", "--max-filesize", "$limit", "--write-out", "%{http_code}", url.clone()], limit + 3, 17) ?? return .None
+    if !std.bytes.ends_with(data.view_of(), std.bytes.of_str("200")) { return .None }
+    data.truncate(data.len() - 3)
+    .Some(move data)
+}
+
+fn Album.refresh(mut a: Album, now: u64) needs { std.sys.Process, std.sys.Fs } {
+    if now < a.due { return }
+    let suffix = if a.market.is_empty() { "" } else { "&mkt=${a.market}" }
+    let data = download("$BING$ARCHIVE$suffix", 256 * 1024) ?? return
+    let fresh = wallpapers(data.to_str() ?? "")
+    if fresh.is_empty() { return }
+    if a.images.is_empty() || a.images[0].id != fresh[0].id { a.current = "" }
+    a.images = move fresh
+    a.due = now + 3600 * SECOND
+}
+
+fn Album.next(a: Album) -> u64 {
+    for i in 0..a.images.len() {
+        if a.images[i].id == a.current { return (i + 1) % a.images.len() }
+    }
+    0
+}
+
+fn file_uri(path: str) -> str {
+    let uri = "file://"
+    std.enc.push_percent(mut uri, path, .Path)
+    uri
+}
+
+@derive(Copy, Eq)
+enum Background { Plasma, Cinnamon, Gnome }
+
+fn background(desktop: str) -> Option<Background> {
+    let names = desktop.split(":")
+    if names.contains("KDE") { return .Some(.Plasma) }
+    if names.contains("X-Cinnamon") || names.contains("Cinnamon") { return .Some(.Cinnamon) }
+    if names.contains("GNOME") || names.contains("Unity") { return .Some(.Gnome) }
+    .None
+}
+
+/// An absolute filename for Plasma and a properly escaped file URI for
+/// GSettings. Set both GNOME variants where the dark key exists.
+fn apply_wallpaper(desktop: Background, path: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    if desktop == .Plasma {
+        if wallpaper_tool(["plasma-apply-wallpaperimage", path.clone()]).is_none() { return "Could not apply the picture with plasma-apply-wallpaperimage." }
+        return ""
+    }
+    let schema = if desktop == .Cinnamon { "org.cinnamon.desktop.background" } else { "org.gnome.desktop.background" }
+    let uri = file_uri(path)
+    let keys = wallpaper_tool(["gsettings", "list-keys", schema.clone()]) ?? return "Check gsettings and $schema on the host."
+    if wallpaper_tool(["gsettings", "set", schema.clone(), "picture-uri", uri.clone()]).is_none() { return "Could not set the desktop wallpaper with gsettings." }
+    if (keys.to_str() ?? "").lines().contains("picture-uri-dark") && wallpaper_tool(["gsettings", "set", schema, "picture-uri-dark", uri]).is_none() {
+        return "The light wallpaper changed, but the dark wallpaper could not be set."
+    }
+    ""
+}
+
+/// Eight recent files and one spare slot. A failed download or desktop
+/// command never writes over the active wallpaper or advances the cycle.
+@derive(std.Json)
+struct Recent {
+    slot: u64
+    market: str
+    first: str
+    id: str
+    at: u64 = 0
+    day: i64 = 0
+    position: str = ""
+    credit: str = ""
+}
+
+fn recent(folder: str) -> Vec<Recent> needs { std.sys.Fs } {
+    let saved = std.sys.Fs.read_regular_bounded("$folder/recent.json", 16384) ?? return []
+    let files = std.json.decode<Vec<Recent>>(saved.to_str() ?? "") ?? return []
+    if files.len() > 8 { return [] }
+    let used: Set<u64> = Set.new()
+    for f in files {
+        if f.slot > 8 || !used.insert(f.slot) { return [] }
+    }
+    move files
+}
+
+fn spare(files: Vec<Recent>) -> u64 {
+    let used = [f.slot for f in files]
+    for i in 0..8 {
+        if !used.contains(i) { return i }
+    }
+    8
+}
+
+@derive(Copy)
+struct SavedPhoto {
+    slot: u64
+    size: Resolution
+}
+
+/// Keep using the archive ID for the cycle, even if the file is UHD.
+fn Wallpaper.uhd_id(p: Wallpaper) -> Option<str> {
+    let suffix = "_1920x1080.jpg"
+    if p.uhd_missing || !p.id.ends_with(suffix) { return .None }
+    .Some("${p.id[0..p.id.len() - suffix.len()]}_UHD.jpg")
+}
+
+priv fn jpeg_size(bytes: [u8]) -> Option<Resolution> {
+    let header = image.probe(bytes, PHOTO_CAPS) ?? return .None
+    if header.format != .Jpeg { return .None }
+    .Some(Resolution { w: header.w.to_u64(), h: header.h.to_u64() })
+}
+
+priv fn cached_photo(folder: str, slot: u64) -> Option<SavedPhoto> needs { std.sys.Fs } {
+    let preview = std.sys.Fs.stat("$folder/preview-$slot.jpg") ?? return .None
+    if preview.kind != .File || preview.len == 0 || preview.len > blooddeck.icons.THUMBNAIL_LIMIT { return .None }
+    let path = "$folder/bing-$slot.jpg"
+    if (std.sys.Fs.stat(path) ?? return .None).kind != .File { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded(path, PICTURE_LIMIT) ?? return .None
+    let size = jpeg_size(bytes.view_of()) ?? return .None
+    .Some(SavedPhoto { slot, size })
+}
+
+priv fn fetch_photo(folder: str, slot: u64, id: str) -> Option<SavedPhoto> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = download("$BING/th?id=$id", PICTURE_LIMIT) ?? return .None
+    let size = jpeg_size(bytes.view_of()) ?? return .None
+    if id.ends_with("_UHD.jpg") && (size.w < 3840 || size.h < 2160) { return .None }
+    // Keep the original JPEG for the desktop. Decode at 1/8 scale for the key.
+    let photo = image.jpeg_decode(bytes.view_of(), PHOTO_CAPS, 1) ?? return .None
+    let small = image.resample(photo, 192, 108, .Box) ?? return .None
+    let preview = image.jpeg_encode(small, 90) ?? return .None
+    blooddeck.accounts.write_bytes_private("$folder/bing-$slot.jpg", bytes.view_of())?
+    blooddeck.accounts.write_bytes_private("$folder/preview-$slot.jpg", preview)?
+    .Some(SavedPhoto { slot, size })
+}
+
+/// An upgrade uses the spare slot so a failed command can't overwrite the
+/// displayed file. Reuse a smaller cached picture if the upgrade fails.
+fn Wallpaper.choose(mut p: Wallpaper, folder: str, market: str, files: Vec<Recent>, display: Resolution) -> Option<SavedPhoto> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let cached: Option<SavedPhoto> = .None
+    for f in files {
+        if f.id == p.id && f.market == market { cached = cached_photo(folder, f.slot) }
+    }
+    let slot = spare(files)
+    if display.wants_uhd() && p.uhd_id() is .Some(id) {
+        if cached is .Some(saved) && saved.size.w >= 3840 && saved.size.h >= 2160 { return cached }
+        if fetch_photo(folder, slot, id)? is .Some(upgrade) { return .Some(upgrade) }
+        p.uhd_missing = true
+    }
+    if cached.is_some() { return cached }
+    fetch_photo(folder, slot, p.id)?
+}
+
+fn Album.change(mut a: Album, folder: str, desktop: str, latest: bool) -> str needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let kind = background(desktop) ?? return "Bing wallpaper supports GNOME, Cinnamon and KDE Plasma."
+    let now = std.sys.Clock.now()
+    if latest { a.due = 0 }
+    a.refresh(now)
+    if a.images.is_empty() || (latest && a.due == 0) { return "No wallpapers from Bing. Check curl, the connection and the region." }
+    std.sys.Fs.make_dir_all(folder)?
+    let files = recent(folder)
+    for f in files {
+        if f.market != a.market { continue }
+        a.last.day = f.day
+        if a.current.is_empty() && f.first == a.images[0].id { a.current = f.id.clone() }
+        break
+    }
+    let i = if latest { 0 } else { a.next() }
+    let chosen = a.images[i].choose(folder, a.market, files, active_displays(kind))?
+    let .Some(saved) = chosen else { return "Can't load this Bing wallpaper. Check curl and the connection." }
+    let pic = a.images[i]
+    let slot = saved.slot
+    let issue = apply_wallpaper(kind, "$folder/bing-$slot.jpg")
+    if !issue.is_empty() { return issue }
+    a.thumbnail = "$folder/preview-$slot.jpg"
+    a.current = pic.id.clone()
+    a.position = "${i + 1}/${a.images.len()}"
+    a.credit = "${saved.size.w} × ${saved.size.h}"
+    if !pic.credit.is_empty() { a.credit.push("\n${pic.credit}") }
+    let stamp = wallpaper_time()
+    a.last.seconds = stamp.seconds
+    if latest { a.last.day = stamp.day }
+    let next: Vec<Recent> = [Recent {
+        slot, market: a.market.clone(), first: a.images[0].id.clone(), id: pic.id.clone()
+        at: a.last.seconds, day: a.last.day, position: a.position.clone(), credit: a.credit.clone()
+    }]
+    for f in files {
+        if f.market == a.market && f.id == pic.id { continue }
+        if next.len() < 8 { next.push(f.clone()) }
+    }
+    blooddeck.accounts.write_private("$folder/recent.json", std.json.encode(next))?
+    ""
+}
+
+fn Plugin.wallpaper(mut p: Plugin, code: str, latest: bool) needs { std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    let a = Album { market: code.clone() }
+    for old in p.albums {
+        if old.market == code { a = old.clone() }
+    }
+    p.albums.retain { old => old.market != code }
+    let folder = wallpaper_folder()
+    let desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
+    a.issue = if !folder.starts_with("/") { "Can't find your desktop data folder." } else {
+        a.change(folder, desktop, latest) catch { std.sys.IoError { kind, .. } => "Can't save Bing wallpaper files ($kind)." }
+    }
+    if p.rotation.plan is .Some(plan) && plan.market == code {
+        if a.issue.is_empty() {
+            p.rotation.last = a.last
+            p.rotation.retry = 0
+        } else {
+            p.rotation.retry = wallpaper_time().seconds + 300
+        }
+    }
+    // A reused preview slot no longer belongs to the previous region.
+    for old in mut p.albums {
+        if old.thumbnail == a.thumbnail { old.thumbnail = "" }
+    }
+    if p.albums.len() >= blooddeck.devices.MOST_KEYS { p.albums = p.albums.slice(1, p.albums.len()) }
+    p.albums.push(move a)
+}
+
+fn Plugin.wallpaper_face(p: Plugin, settings: std.json.Value, own: str) -> Face {
+    let .Some(code) = market(settings) else {
+        return Face { label: "Set region", icon: icon_for(p.name, ""), problem: "Choose a region or enter a market such as en-AU." }
+    }
+    let face = titled(p.name, own, if code.is_empty() { "Bing" } else { code.clone() })
+    for a in p.albums {
+        if a.market != code { continue }
+        if !a.issue.is_empty() {
+            face.label = "Try again"
+            face.problem = a.issue.clone()
+        } else if !a.thumbnail.is_empty() {
+            face.icon = a.thumbnail.clone()
+            if own.is_empty() { face.label = a.position.clone() }
+        }
+        face.reading = .Some(blooddeck.meters.Reading { name: "Bing", value: a.position.clone(), percent: 0, detail: if a.issue.is_empty() { a.credit.clone() } else { a.issue.clone() } })
+    }
+    move face
+}

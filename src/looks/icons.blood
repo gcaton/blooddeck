@@ -5,8 +5,10 @@ namespace blooddeck.icons
 pub const SMALL: u32 = 35
 pub const LARGE: u32 = 60
 pub const WINDOW: u32 = 256
+pub const THUMBNAIL_LIMIT: u64 = 256 * 1024
 
-/// One icon at every size we draw it. All pictures are square with straight alpha.
+/// One icon at every size we draw it. Icons are square with straight alpha.
+/// Wallpaper thumbnails keep their landscape shape and cache the two common deck widths.
 pub struct Icon {
     name: str
     small: image.Image
@@ -125,6 +127,21 @@ pub fn decode(name: str, bytes: [u8], is_svg: bool) -> Icon fails { image.Error 
     let small = image.resample(window, SMALL, SMALL, .Lanczos)?
     let large = image.resample(window, LARGE, LARGE, .Lanczos)?
     Icon { name: name.clone(), small: move small, large: move large, window: move window }
+}
+
+/// A small 16:9 preview made by the wallpaper plugin. Keep the original
+/// framing, without the transparent margins used for square app icons.
+pub fn thumbnail(path: str) -> Icon needs { std.sys.Fs } fails { Unusable } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, THUMBNAIL_LIMIT) ?? fail Unusable { reason: "can't read $path" }
+    try {
+        let photo = image.jpeg_decode(bytes.view_of(), image.Caps { max_pixels: WINDOW.to_u64() * WINDOW.to_u64() }, 8)?
+        if photo.w * 9 != photo.h * 16 { fail image.Error.Malformed }
+        let small = image.resample(photo, 72, 41, .Lanczos)?
+        let large = image.resample(photo, 96, 54, .Lanczos)?
+        Icon { name: path.clone(), small: move small, large: move large, window: move photo }
+    } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Unusable { reason: "can't use the thumbnail $path" }
+    }
 }
 
 /// Whether a plugin sent the picture itself and not a name.

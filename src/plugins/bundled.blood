@@ -40,6 +40,8 @@ struct Plugin {
     mutes: Vec<Microphone> = []
     next_mute: u64 = 0
     forecasts: Vec<Forecast> = []
+    albums: Vec<Album> = []
+    rotation: Rotation = Rotation {}
     choices: Vec<blooddeck.plugins.Device> = []
     temperatures: Vec<blooddeck.sensors.Sensor> = []
     last_player: str = ""
@@ -87,6 +89,7 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
     defer std.sys.Net.close_quiet(move fd)
     std.sys.Net.send(fd, blooddeck.plugins.encode(blooddeck.plugins.hello(name)))?
     std.sys.Process.ignore_sigpipe()
+    if name == "speed-test" { return speed_tests(fd)? }
     let p = Plugin { name: name.clone() }
     defer p.finish_holds()
     let warned = false
@@ -99,6 +102,10 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
             if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
             let .Some(messages) = peer.from_host(chunk.view_of()) else { return }
             for m in messages {
+                if name == "weather" && m.event == "search_places" {
+                    std.sys.Net.send(fd, blooddeck.plugins.encode(find_places(m)))?
+                    continue
+                }
                 if m.event == "retry" {
                     if name == "command-status" { p.retry_checks() }
                     if name == "weather" { p.forecasts = [] }
@@ -116,6 +123,7 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
                     p.keys = [Shown { key: k.key, context: k.context ?? k.key, settings: k.settings.clone(), name: k.label.clone() } for k in m.keys]
                     p.sync_times(m.active)
                     p.sync_checks()
+                    if name == "bing-wallpaper" { p.sync_rotation(m.settings) }
                     // A press can arrive in the same batch as the new keys.
                     if p.discovery(std.sys.Clock.now()) is .Some(found) { std.sys.Net.send(fd, blooddeck.plugins.encode(found))? }
                 }
@@ -124,6 +132,11 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
                         if p.keys[i].key != m.key { continue }
                         let changed = if m.event == "key_down" {
                             p.keys[i].down = std.sys.Clock.now()
+                            if name == "bing-wallpaper" {
+                                p.keys[i].label = "Loading…"
+                                let reply = blooddeck.plugins.set_label(m.key, p.keys[i].label)
+                                std.sys.Net.send(fd, blooddeck.plugins.encode_for(move reply, p.keys[i].context))?
+                            }
                             p.press(i)
                         } else { p.release(i, m.event == "key_cancel") }
                         if changed is .Some(settings) {
@@ -151,6 +164,7 @@ fn serve(name: str) needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.En
         }
         p.tick_timers(now)
         if p.repeat_volume(now) { refresh = 0 }
+        if name == "bing-wallpaper" && p.rotate() { refresh = 0 }
         if now < refresh || p.keys.is_empty() { continue }
         let quick = name == "command-status" || name == "timer" || name == "stopwatch" || name == "clock" || name == "date"
         refresh = now + if quick { 0 } else { 2 * SECOND }
@@ -213,6 +227,7 @@ fn Plugin.wait(p: Plugin) -> i32 needs { std.sys.Clock } {
         if k.repeat_at != 0 { return 50 }
     }
     match p.name {
+        "bing-wallpaper" => p.rotation.wait(wallpaper_time())
         "timer" => 250
         "stopwatch" => {
             for k in p.keys {
@@ -250,7 +265,7 @@ fn look(settings: std.json.Value, name: str, move plain: Face, move r: blooddeck
 }
 
 /// Runs a program and returns what it printed, or `.None` if it failed.
-pub fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+pub fn ask(program: str, args: Vec<str>, seconds: u64 = 2) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
     let words: Vec<str> = [program.clone()]
     for a in args {
         words.push(a.clone())
@@ -260,7 +275,7 @@ pub fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process,
     for i in 1..words.len() {
         c.args.push(words[i].clone())
     }
-    c.timeout_ns = 2 * SECOND
+    c.timeout_ns = seconds * SECOND
     try { .Some(std.sys.Process.run(c)?.stdout) } catch {
         std.sys.IoError { .. } => .None
         std.sys.Nonzero { .. } => .None
@@ -282,7 +297,7 @@ fn Plugin.invoke(mut p: Plugin, settings: std.json.Value) -> bool needs { std.sy
 }
 
 /// Acts on a press. Returns settings to save, if they changed.
-fn Plugin.press(mut p: Plugin, i: u64) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+fn Plugin.press(mut p: Plugin, i: u64) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env } {
     let settings = p.keys[i].settings.clone()
     let context = p.keys[i].context
     p.keys[i].failure = ""
@@ -299,6 +314,7 @@ fn Plugin.press(mut p: Plugin, i: u64) -> Option<std.json.Value> needs { std.sys
         return .None
     }
     match p.name {
+        "bing-wallpaper" => { if market(settings) is .Some(code) { p.wallpaper(code, false) } }
         "keylight" => { if settings.is_object() { let _ = p.lights.press(settings) } }
         "counter" => {
             let new = blooddeck.plugins.with_number(settings, "count", counted(number(settings, "count", number(settings, "start", 0)), number(settings, "step", 1), text(settings, "way") == "down"))
@@ -405,6 +421,7 @@ fn Plugin.face(mut p: Plugin, i: u64, now: u64) -> Face needs { std.sys.Process,
             let r = p.lights.show(settings, now)
             look(settings, own, usual(r.icon, r.value), move r)
         }
+        "bing-wallpaper" => p.wallpaper_face(settings, own)
         "weather" => p.weather(settings, own, now)
         "command-status" => p.status_face(settings, own)
         "clock" | "date" => p.keys[i].calendar(name)

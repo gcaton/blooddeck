@@ -95,6 +95,9 @@ that received `key_down` gets the matching release. If its view changes during a
 protocol sends `key_up` before the new list. The physical release won't go to the replacement key.
 All presses and releases in the same deck report use the original view, including when a
 multi-action reaches a profile switch while that report is being processed.
+The host handles both named switches (`profile`) and relative ones (`profile_step` set to `"next"`
+or `"previous"`). A display plugin can have either press action. The plugin keeps control of its
+display. The host supplies the direction arrow and profile count only on standalone navigation keys.
 An edit to another key can repeat the same view. Command Status cancels an in-flight check
 on input, keeps the last result and immediately retries it if the new view still needs it.
 
@@ -159,6 +162,9 @@ key 2 to key 7, with an intervening profile on which neither timer is visible.
 - End a hold on `key_cancel` or disconnect without taking an ordinary release action. For example,
   mute the input that was opened on press, even if the default input has changed. A cancelled hold
   mustn't run a reset or sleep action. The app sends `key_cancel` only to clients opting in.
+  Turning keys off on screen lock also cancels holds. While locked, the host ignores physical
+  presses and keeps the latest plugin updates ready to draw on unlock. Idle dimming leaves the
+  key mapping and presses intact.
 
 ### Lifetime and trust
 
@@ -177,6 +183,11 @@ The host can retry a stopped process early. It never resends a press to do so.
 Import preview lists every external plugin's `run` program, even if no key uses it.
 It shows the arguments on request. A custom program named `command-status` is listed as
 an external plugin. The preview only interprets checks for the bundled implementation.
+It also reports automatic Bing wallpaper changes and the shortest automatic interval
+and largest scheduled payload for bundled speed tests.
+Confirmation replaces the installed plugin list and key settings. The host first saves
+the exact previous config in `backups/`. Keep machine-local state such as the last active profile,
+downloaded wallpapers and credentials separate from settings that travel with a deck.
 
 The host checks that key updates belong to the named plugin. Any program of yours can connect under
 any name. Only install trusted plugins and configs. Plugins run with your full user rights, and a
@@ -214,9 +225,20 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   Hue devices can include a `supports` list naming their actions or readings. For example, a
   plug offers `["toggle","on","off"]`. Discovery changes the editor choices without rewriting
   the saved action or the target ID.
+- Weather uses `{"event":"search_places","key":2,"ticket":17,"label":"Brisbane"}` only
+  when the user submits a query. The plugin URL-encodes the query for Open-Meteo and
+  replies with `places`, the same `ticket` and `key`, and up to six `devices`. Each `id` is
+  a validated, rounded latitude and longitude pair. The `title` includes the region and
+  country. An empty list can include a `problem`. The editor drops stale replies and saves
+  `location` and `place` only on selection. Forecasts are cached by coordinates. The
+  `metric` values `temperature`, `feels`, `condition`, `humidity`, `wind`, `gusts`, `chance`,
+  `precipitation` and `uv` all come from the same response for `shows` set to `""` (now),
+  `today` or `tomorrow`. See `src/plugins/places.blood` and `src/plugins/weather.blood`.
 - `set_reading` supplies preview data to the editor. For example,
   `{"event":"set_reading","key":2,"context":19,"reading":{"name":"Desk","value":"40%","percent":40}}`.
-  Optional `detail` holds status text. The Network plugin uses it to explain the current scale.
+  Optional `detail` holds status text. Network uses it to explain the current scale,
+  Internet speed test for the server, payload, time, latency and both speeds, and Bing wallpaper
+  for the actual resolution and photo credits.
   For a single direction, `accent` selects the automatic meter colour. A user's colour choice
   takes precedence. When showing both directions, `rates` contains download followed by upload. Each has an `amount`,
   a `unit` such as `kB` and a `history` of percentages on the shared scale, newest last.
@@ -227,7 +249,8 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   Use the supplied `settings` instead of looking up the visible key at that position. Send
   `{"event":"complete","ticket":17}` after finishing ticket 17, or include a non-empty `label` with
   the failure reason. The host accepts only the pending ticket from the selected connection.
-  On a macro or OBS timeout, the host sends `cancel` with the outstanding ticket. Stop outstanding
+  On a macro or OBS timeout or when blanking the keys on lock, the host sends `cancel` with
+  the outstanding ticket. Stop outstanding
   work and release any held inputs. OBS supports `scene` with a selected scene, `start-recording`
   and `stop-recording`. It checks current state, sends at most one change and matches the request ID
   on the confirmation. A lost connection drops the action, even if OBS reconnects.
@@ -237,7 +260,33 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   physical button press and sends only the paired address in `reading.bridge`. Keep the application
   key out of the plugin protocol, process arguments and deck configuration.
   The built-in Desktop controls plugin receives the configured brightness in `appear.settings`.
-  Only the host changes deck brightness.
+  Only the host changes deck brightness. Temporary idle or lock levels never enter `appear`.
+- Internet speed test (`speed-test`) runs one test for all visible keys. Recompute the shortest
+  positive `minutes` interval on `appear`. Use that key's `size` (`quick` for 10 MB down
+  and 2 MB up, or `extended` for four 25 MB downloads and one 25 MB upload). A `key_down` tests early
+  with the pressed key's size. On `retry`, reuse the failed size if a visible key still
+  offers it. The latency request has no body. Validate each transfer's byte count and
+  duration. Divide the total download bytes by the sum of all download times. If a
+  request fails, report its stage and any HTTP error in `problem` and `reading.detail`
+  and leave the history unchanged. Keep only
+  the three-letter data centre code from the first download's `CF-Ray` header when available.
+  See `src/plugins/speedtest.blood` for watching the socket while exchanging data with
+  a child process, including cancelling a test when the keys disappear.
+- Bing wallpaper (`bing-wallpaper`) defaults to manual use. When a schedule is enabled,
+  the host sends `appear.settings` even with no visible keys. The first scheduled key in
+  profile and key order supplies a normalised `region`, `schedule` (`rotate` or `daily`)
+  and a positive `minutes` interval or optional local `after` value such as `"07:30"`.
+  Removing these settings stops the timer. Repeated views preserve progress. A rotation
+  uses the same cycle as a press. A daily change fetches a fresh archive and selects its
+  newest wallpaper, once per local date. Keep the last success in the local cache so a
+  restart neither repeats the daily change nor resets the interval.
+  A `key_down` advances the cycle for the key's `region` (empty for automatic, or `custom`
+  with a `market` code). The plugin checks the physical display modes, tries UHD for
+  displays above Full HD and reports the actual JPEG dimensions in `reading.detail`.
+  It sends an absolute path to a separate 192 × 108 JPEG with `set_icon`. The host
+  draws these bundled previews across the key above the label. Ordinary file icons keep
+  their square layout. See `src/plugins/rotation.blood`, `src/plugins/displays.blood`
+  and `src/plugins/wallpaper.blood`.
 
 ## Adding one to the app
 
@@ -271,6 +320,8 @@ that don't fit. An external replacement for a required plugin blocks that templa
    - Anything else: `Plugin.face` in `src/plugins/bundled.blood` gives what a key shows, `Plugin.press` and `Plugin.release` what
      a press does, `Plugin.wait` how soon to look again.
    - For a loop of its own, like `macros` or `discord`, write a `serve` and call it from `run` in `bundled.blood`.
+     A loop that shares the socket setup can branch after the greeting like `speed-test`. If it owns
+     children that need cleanup on disconnect, check `finish_child` in `src/app/host.blood` as well.
    - For a sequence step, add it to `Config.can_use` in `src/app/steps.blood` only after it handles
      `invoke` and reports success or failure. Keep slow work in the plugin process.
 4. **Tests**: unit tests beside the file, as `NAME_tests.blood`. The present ones already check that every plugin in the

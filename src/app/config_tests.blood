@@ -20,6 +20,22 @@ test "the example is valid" {
     assert action(c, c.profiles[0].keys[2])? == .Profile { index: 1 }
 }
 
+test "relative switches are a separate action from a named destination" {
+    let c = parse("""
+        {"profiles":[{"name":"main","keys":[{"key":0,"profile_step":"next"},{"key":1,"profile":"next"}]},
+                     {"name":"work","keys":[]},{"name":"next","keys":[]}]}
+        """)?
+    assert action(c, c.profiles[0].keys[0], 0)? == .Profile { index: 1 }
+    assert action(c, c.profiles[0].keys[1], 0)? == .Profile { index: 2 }
+    c.rename_profile("next", "play")?
+    assert c.profiles[0].keys[0].profile_step == "next" && c.profiles[0].keys[1].profile == "play"
+    c.delete_profile("work")?
+    assert parse(format(c)?)? == c
+    assert !format(parse(EXAMPLE)?)?.contains("profile_step")
+    assert reason(one_key("{\"key\":0,\"profile_step\":\"up\"}")) == "key 0 needs next or previous for profile_step"
+    assert reason(one_key("{\"key\":0,\"profile\":\"main\",\"profile_step\":\"next\"}")) == "key 0 has more than one action"
+}
+
 test "missing file gets the example" {
     provide { std.sys.MemFs } {
         let c = parse(read("/cfg/blooddeck/config.json")?)?
@@ -190,6 +206,19 @@ test "startup preferences default to the first profile and follow renaming and d
     c.delete_profile("games")?
     assert c.startup_profile.is_empty() && c.start_index() == 0
     assert parse(format(c)?)?.quit_on_close == .Some(true)
+}
+
+test "last used is separate from a fixed startup profile and stays local to this computer" {
+    let c = parse(EXAMPLE)?
+    assert !format(c)?.contains("resume_last_profile") && c.start_index("more") == 0
+    c.resume_last_profile = .Some(true)
+    assert blooddeck.state.State.new(parse(format(c)?)?, "more").profile == 1
+    assert c.start_index("removed") == 0 && c.start_index() == 0
+    c.add_profile("Last used", "more")?
+    c.startup_profile = "Last used"
+    assert (try format(c)).is_err()
+    c.resume_last_profile = .None
+    assert parse(format(c)?)?.start_index("more") == 2
 }
 
 test "nonblank names are unique among profiles and among plugins" {

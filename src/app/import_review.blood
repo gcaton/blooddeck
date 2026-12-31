@@ -24,6 +24,9 @@ pub struct Program {
 pub struct Review {
     programs: Vec<Program> = []
     automatic: u64 = 0
+    test_minutes: u64 = 0
+    test_mb: u64 = 0
+    wallpaper: bool = false
     page: u64 = 0
     expanded: Option<u64> = .None
     parts: Vec<str> = []
@@ -116,9 +119,13 @@ pub fn review(c: blooddeck.config.Config, current: blooddeck.config.Config, firs
     let later: Vec<Program> = []
     let manual: Vec<Program> = []
     let status = false
+    let speed = false
+    let test_minutes: u64 = 0
+    let test_mb: u64 = 0
     for p in c.plugins {
         if p.run.is_empty() {
             if p.name == "command-status" { status = true }
+            if p.name == "speed-test" { speed = true }
             continue
         }
         let active = current.plugins.contains(p)
@@ -133,6 +140,13 @@ pub fn review(c: blooddeck.config.Config, current: blooddeck.config.Config, firs
             }
         }
         for k in p.keys {
+            if speed && k.plugin == "speed-test" {
+                let settings = k.settings.clone() ?? std.json.Value.Null
+                test_minutes = blooddeck.bundled.shortest_test_interval(test_minutes, settings)
+                if blooddeck.bundled.shortest_test_interval(0, settings) > 0 {
+                    test_mb = std.num.max(test_mb, blooddeck.bundled.test_size(settings).megabytes())
+                }
+            }
             if k.run.is_empty() { continue }
             let source = "${short_note(std.json.encode(p.name))} · key ${k.key + 1}"
             manual.push(Program { when: .Press, source, words: k.run.clone() })
@@ -141,5 +155,5 @@ pub fn review(c: blooddeck.config.Config, current: blooddeck.config.Config, firs
     let automatic = immediate.len()
     immediate.append_move(move later)
     immediate.append_move(move manual)
-    Review { programs: move immediate, automatic }
+    Review { programs: move immediate, automatic, test_minutes, test_mb, wallpaper: blooddeck.bundled.wallpaper_schedule(c).is_some() }
 }

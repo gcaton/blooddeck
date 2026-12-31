@@ -56,7 +56,7 @@ fn Chooser.receive(mut c: Chooser, m: blooddeck.dbus.Message) -> Option<Event> {
         c.serial = 0
         return .Some(.NoChooser)
     }
-    if m.kind != 4 || m.interface != "org.freedesktop.portal.Request" || m.member != "Response" { return .None }
+    if m.kind != blooddeck.dbus.SIGNAL || m.interface != "org.freedesktop.portal.Request" || m.member != "Response" { return .None }
     if c.handle.is_empty() || c.handle != m.path || c.sender != m.sender { return .None }
     c.serial = 0
     .Some(file_response(m.body) ?? .NoChooser)

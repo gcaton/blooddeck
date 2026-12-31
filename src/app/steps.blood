@@ -29,7 +29,7 @@ pub fn Config.lookup(c: Config, step: Step) -> Option<Key> {
 /// response can be steps. No recursion or actions that need a held key.
 pub fn Config.can_use(c: Config, key: Key) -> bool {
     if key.sequence.is_some() { return false }
-    if !key.run.is_empty() || !key.profile.is_empty() || !key.hotkey.is_empty() { return true }
+    if !key.run.is_empty() || key.switches_profile() || !key.hotkey.is_empty() { return true }
     if key.plugin.is_empty() || blooddeck.catalog.meant(c, key.plugin).is_none() { return false }
     let settings: std.json.Value = if key.settings is .Some(v) { v.clone() } else { .Null }
     match key.plugin {

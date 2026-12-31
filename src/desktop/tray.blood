@@ -28,6 +28,10 @@ pub struct Tray {
     serial: u32 = 3
     pending: Vec<u8> = []
     chooser: Chooser = Chooser {}
+    idle: Probe = Probe {}
+    screen: Probe = Probe {}
+    subscribed: bool = false
+    plasma: bool = false
 }
 
 /// Connects to the session bus and asks the desktop to show the icon. Fails when there is no bus.
@@ -46,7 +50,8 @@ pub fn Tray.open() -> Tray needs { std.sys.Unix, std.sys.Net, std.sys.Env } fail
     std.sys.Net.send(fd, std.bytes.of_str("BEGIN\r\n"))?
     let hello = blooddeck.dbus.Head { kind: blooddeck.dbus.CALL, serial: 1, destination: "org.freedesktop.DBus", path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus", member: "Hello" }
     std.sys.Net.send(fd, blooddeck.dbus.encode(hello, blooddeck.dbus.Writer {}))?
-    Tray { fd: std.os.into_raw(move fd) }
+    let plasma = (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").split(":").contains("KDE")
+    Tray { fd: std.os.into_raw(move fd), plasma }
 }
 
 /// Handles the bytes that just arrived and returns what happened.
@@ -67,6 +72,7 @@ pub fn Tray.receive(mut t: Tray, bytes: [u8]) -> Vec<Event> needs { std.os.Libc 
         if m.kind == blooddeck.dbus.REPLY && m.reply_to == REGISTER_SERIAL { events.push(.Ready) }
         if m.kind == blooddeck.dbus.ERROR && m.reply_to == REGISTER_SERIAL { events.push(.Refused) }
         if t.chooser.receive(m) is .Some(e) { events.push(move e) }
+        t.activity_reply(m)
         if m.kind == blooddeck.dbus.CALL {
             if chosen(m)? is .Some(e) { events.push(e) }
             t.answer(m)?
