@@ -11,6 +11,8 @@ pub struct Surface {
     edge: Vec<f64> = []
     /// The latest frame from a visual's helper.
     values: Vec<u64> = []
+    /// The key to go on with when drawing ran out of time.
+    resume: u64 = 0
 }
 
 pub struct Light {
@@ -22,7 +24,10 @@ pub struct Light {
     pixels: Vec<u8> = []
     foreground: Option<blooddeck.render.Foreground> = .None
     picture: ui.ImageId = ui.ImageId.none()
+    /// Whether the pixels are new in this round of the loop, for the window.
     changed: bool = false
+    /// Whether the deck still has to draw them, which can take several rounds.
+    stale: bool = false
     rim: bool = false
 }
 
@@ -129,6 +134,7 @@ pub fn State.advance_surface(mut s: State, now: u64) -> bool {
         s.surface.lights[key].shade = shade
         s.surface.lights[key].rim = rim
         s.surface.lights[key].changed = true
+        s.surface.lights[key].stale = true
         changed = true
     }
     changed
@@ -136,6 +142,19 @@ pub fn State.advance_surface(mut s: State, now: u64) -> bool {
 
 /// The visual on the current profile, if its animation is one.
 pub fn State.visual(s: State) -> Option<blooddeck.visuals.Visual> { blooddeck.visuals.for_effect(s.surface.theme.effect) }
+
+/// What a visual's helper needs to know while its frames can be seen, or nothing if it should stop.
+pub fn State.wanted_view(s: State, helper: str) -> Option<std.json.Value> {
+    let .Some(v) = s.visual() else { return .None }
+    if v.helper != helper || v.count(s.model) == 0 || !s.show_effects() { return .None }
+    let view = std.json.object()
+    view.push("columns", std.json.Value.from_u64(s.model.columns))
+    view.push("rows", std.json.Value.from_u64(s.model.rows))
+    .Some(view.finish())
+}
+
+/// A wanted view as text, to compare with `State.told`.
+pub fn told(view: Option<std.json.Value>) -> str { if view is .Some(v) { v.encode() } else { "" } }
 
 /// Takes a frame for `advance_live` to draw. Refuses one that is late, from
 /// another helper, for another size of deck, or with a value over 100.
@@ -168,7 +187,31 @@ pub fn State.advance_live(mut s: State) -> bool {
         s.surface.lights[key].cells = move cells
         s.surface.lights[key].shade = shade
         s.surface.lights[key].changed = true
+        s.surface.lights[key].stale = true
         changed = true
     }
     changed
+}
+
+/// Everything a key's picture on the deck depends on, except for moving light.
+pub fn State.wanted(s: State, key: u64) -> str { "${s.held[key]} ${s.color_on(key)} ${s.icon_names[key]} ${s.labels[key]}" }
+
+/// Whether drawing this key can wait for the next round. A held key can't.
+pub fn State.is_live(s: State, key: u64) -> bool {
+    key < s.surface.lights.len() && !s.held[key] && (s.surface.lights[key].stale || s.surface.lights[key].phase.is_some())
+}
+
+/// The keys whose picture on the deck is out of date. Those that can wait come last, starting where
+/// drawing stopped, so that each gets its turn on a slow deck.
+pub fn State.to_draw(s: State) -> Vec<u64> {
+    let first: Vec<u64> = []
+    let live: Vec<u64> = []
+    for i in 0..s.model.keys() {
+        let key = (s.surface.resume + i) % s.model.keys()
+        let stale = key < s.surface.lights.len() && s.surface.lights[key].stale
+        if !stale && s.drawn[key] == s.wanted(key) { continue }
+        if s.is_live(key) { live.push(key) } else { first.push(key) }
+    }
+    first.append_move(live)
+    first
 }

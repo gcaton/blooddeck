@@ -162,6 +162,7 @@ pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
     if c.brightness is .Some(b) && b > 100 { fail Invalid { reason: "brightness goes from 0 to 100" } }
     if (c.dim_after_minutes ?? 0) > 1440 { fail Invalid { reason: "dim_after_minutes goes from 0 to 1440" } }
     for p in c.plugins {
+        if p.name.starts_with("visual:") { fail Invalid { reason: "visual: names are kept for the app" } }
         if p.run.is_empty() && blooddeck.catalog.find(p.name).is_none() { fail Invalid { reason: "plugin ${p.name} needs run, the program to start" } }
     }
     c
@@ -470,6 +471,15 @@ pub fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError 
         }
     }
     std.sys.AtomicFile.commit(move file)?
+}
+
+/// Whether the deck theme or any profile's own theme has that animation.
+pub fn Config.uses_effect(c: Config, effect: str) -> bool {
+    if c.theme is .Some(t) && t.effect == effect { return true }
+    for p in c.profiles {
+        if p.theme is .Some(t) && t.effect == effect { return true }
+    }
+    false
 }
 
 /// The plugins in `a` that `b` lacks or starts differently.

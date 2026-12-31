@@ -69,6 +69,8 @@ class Deck:
         self.link, self.model = link, model
         self.drawn = collections.Counter()
         self.images = {}
+        self.order = []  # the keys in the order they were drawn
+        self.pause = 0  # seconds that each picture takes, to act as a slow deck
         self.main, self.sub = pty.openpty()
         tty.setraw(self.sub)
         os.symlink(os.ttyname(self.sub), link)
@@ -103,6 +105,8 @@ class Deck:
                 if last == 1:
                     self.images[key] = parts[key]
                     self.drawn[key] += 1
+                    self.order.append(key)
+                    time.sleep(self.pause)
 
     def wire_key(self, key):
         """The first Stream Deck counts each row from the right."""

@@ -34,3 +34,10 @@ test "failed launches back off even after a minute of system uptime" {
 test "a bundled plugin runs from this program" {
     assert Run.new(blooddeck.config.PluginSpec { name: "clock", run: [] }).command == ["/proc/self/exe", "--plugin", "clock"]
 }
+
+test "a visual's helper runs from this program, right away" {
+    let .Some(v) = blooddeck.visuals.for_effect("music") else { fail NotFound {} }
+    let r = Run.visual(v)
+    assert r.name == "visual:music" && r.title == "Music animation" && r.bundled
+    assert r.command == ["/proc/self/exe", "--plugin", "visual:music"] && r.is_due(1)
+}

@@ -1,0 +1,45 @@
+/// Starts, stops and informs the helpers behind full-profile visuals.
+namespace blooddeck.window
+
+/// Runs a helper for each visual the config uses and tells it when its frames can be seen, and at what
+/// size. Checked on every round of the loop, since edits, locks, hidden windows, profile switches and
+/// new decks all change the answer.
+fn sync_visuals(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.ProcSys } {
+    for v in blooddeck.visuals.all() {
+        let running = false
+        for r in s.runs {
+            if r.name == v.helper { running = true }
+        }
+        let used = s.config.uses_effect(v.effect)
+        if used && !running { s.runs.push(blooddeck.supervisor.Run.visual(v)) }
+        if !used && running { stop_plugin(mut s, v.helper) }
+        if s.told == blooddeck.state.told(s.wanted_view(v.helper)) { continue }
+        let lost: Vec<i32> = []
+        for i in 0..s.peers.len() {
+            if s.peers[i].name == v.helper && !send_view(mut s, i) { lost.push(s.peers[i].fd) }
+        }
+        for fd in lost {
+            drop_peer(mut s, fd)
+        }
+    }
+}
+
+/// Whether a visual's helper is at the other end of `fd`.
+fn is_helper(s: blooddeck.state.State, fd: i32) -> bool {
+    for p in s.peers {
+        if p.fd == fd { return blooddeck.visuals.for_helper(p.name).is_some() }
+    }
+    false
+}
+
+/// Takes the newest of the frames that arrived together. Its problem counts even if nothing can be drawn.
+fn take_frame(mut s: blooddeck.state.State, fd: i32, frame: blooddeck.plugins.Message) {
+    if !is_helper(s, fd) { return }
+    for p in s.peers {
+        if p.fd != fd { continue }
+        let _ = s.put_frame(p.name, frame.values)
+        for r in mut s.runs {
+            if r.name == p.name { r.problem = blooddeck.state.short_note(frame.problem) }
+        }
+    }
+}

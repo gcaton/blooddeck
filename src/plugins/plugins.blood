@@ -12,6 +12,11 @@ pub const MAX_LINE: u64 = 65536
 /// `contexts` adds per-action IDs, `active` and `key_cancel`. Bundled controls
 /// also use `invoke` and `complete` with a matching ticket for multi-actions,
 /// and `retry` and `sign_out` for account controls.
+///
+/// The helper of a full-profile visual gets `appear` with the deck's `columns` and `rows` in `settings`
+/// while its frames can be seen, and without `settings` to stop. It sends `set_frame` (`values`,
+/// `problem`) when its values change. After every `appear` with settings it must send one full frame,
+/// even if nothing changed since the last: the app forgets the old frame when it sends a view.
 @derive(std.Json)
 pub struct Message {
     event: str
@@ -35,6 +40,8 @@ pub struct Message {
     /// The amount behind a drawing, so that the window can show it in other looks.
     @std.Json(default: true, omit_empty: true) reading: Option<blooddeck.meters.Reading>
     @std.Json(omit_empty: true) devices: Vec<Device> = []
+    /// What a visual's helper wants drawn, from 0 to 100 each. The visual decides what they mean.
+    @std.Json(omit_empty: true) values: Vec<u64> = []
 }
 
 /// A choice discovered by a bundled plugin. Only the stable id goes in the config.
@@ -195,6 +202,13 @@ pub fn diagnosed(move m: Message, problem: str) -> Message {
 pub fn set_devices(move devices: Vec<Device>) -> Message {
     let m = message("set_devices", 0)
     m.devices = move devices
+    m
+}
+
+/// A frame for a full-profile visual. An empty problem says that all is well.
+pub fn set_frame(values: Vec<u64>, problem: str) -> Message {
+    let m = diagnosed(message("set_frame", 0), problem)
+    m.values = values.clone()
     m
 }
 

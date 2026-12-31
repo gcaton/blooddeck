@@ -44,6 +44,10 @@ fn send_view(mut s: blooddeck.state.State, i: u64) -> bool needs { std.os.Libc }
     let name = s.peers[i].name.clone()
     let view = s.view_for(name, s.peers[i].contexts)
     s.peers[i].oversized = false
+    if is_helper(s, s.peers[i].fd) {
+        s.told = blooddeck.state.told(view.settings)
+        s.surface.values = []
+    }
     if blooddeck.plugins.view_lines(move view, s.peers[i].parts) is .Some(lines) {
         for line in lines {
             if !send_line(s.peers[i], line) { return false }
@@ -110,9 +114,9 @@ fn hang_up(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc } {
 }
 
 /// Closing the socket lets these plugins mute a held input or reap their
-/// helper processes before exiting.
+/// helper processes, such as the one recording for a visual, before exiting.
 fn finish_child(r: blooddeck.supervisor.Run, connected: bool) needs { std.sys.ProcSys } {
-    if connected && r.bundled && (r.name == "microphone" || r.name == "command-status" || r.name == "speed-test" || r.name == "obs" || r.name == "home-assistant" || r.name == "hue" || r.name == "desktop") { return }
+    if connected && r.bundled && (r.name == "microphone" || r.name == "command-status" || r.name == "speed-test" || r.name == "obs" || r.name == "home-assistant" || r.name == "hue" || r.name == "desktop" || blooddeck.visuals.for_helper(r.name).is_some()) { return }
     blooddeck.launch.stop(r.pid)
 }
 
@@ -131,6 +135,7 @@ fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys
         s.editor.search.ticket = .None
         s.editor.search.status = "Weather plugin disconnected. Try again."
     }
+    if blooddeck.visuals.for_helper(name).is_some() { s.surface.values = [] }
     s.discovered.retain { f => f.source != name }
     s.reset_plugin_keys(name)
     for r in mut s.runs {
@@ -442,6 +447,7 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
             broken = p.broken
         }
     }
+    let frame: Option<blooddeck.plugins.Message> = .None
     // What came before a mistake still counts: it may say which plugin this is.
     for m in messages {
         if m.event == "hello" {
@@ -498,6 +504,10 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
         }
         let context = m.context ?? 0
         if name.is_empty() || (context != 0 && m.event != "set_settings" && s.context(name, m.key) != context) { continue }
+        if m.event == "set_frame" {
+            frame = .Some(m.clone())
+            continue
+        }
         if m.event == "set_label" && s.plugin_label(name, m.key, m.label) {
             // A decorative label accompanying a reading isn't a second success.
             if !m.problem.is_empty() || s.reading(m.key).is_none() { s.report(name, m.key, m.problem, std.sys.Clock.now()) }
@@ -513,6 +523,7 @@ fn plugin_input(mut s: blooddeck.state.State, fd: i32, config_dir: str) needs { 
         if m.event == "set_devices" { s.set_devices(name, m.name, m.devices) }
         if m.event == "set_icon" { plugin_icon(mut s, name, m.key, m.icon, config_dir) }
     }
+    if frame is .Some(m) { take_frame(mut s, fd, m) }
     if broken {
         for p in s.peers {
             if p.fd != fd { continue }

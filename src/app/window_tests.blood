@@ -139,3 +139,17 @@ test "many profiles show the ones around the current" {
         assert place(scene, strip.child("previous"))?.x >= EDGE - 1.0 && new.x + new.w <= place(scene, side())?.x - EDGE + 1.0
     }
 }
+
+test "only a visual's helper can report a problem with a frame, and the next good frame clears it" {
+    let s = example()?
+    let .Some(v) = blooddeck.visuals.for_effect("music") else { fail NotFound {} }
+    s.runs = [blooddeck.supervisor.Run.visual(v), blooddeck.supervisor.Run.new(blooddeck.config.PluginSpec { name: "p", run: ["p"] })]
+    s.peers = [blooddeck.plugins.Peer { fd: 8, name: v.helper.clone() }, blooddeck.plugins.Peer { fd: 9, name: "p" }]
+    assert is_helper(s, 8) && !is_helper(s, 9) && !is_helper(s, 10)
+    // No visual is showing, so there is nothing to draw it on.
+    take_frame(mut s, 8, blooddeck.plugins.set_frame([], "Install pw-record"))
+    take_frame(mut s, 9, blooddeck.plugins.set_frame([], "Not a helper"))
+    assert s.runs[0].problem == "Install pw-record" && s.runs[1].problem.is_empty()
+    take_frame(mut s, 8, blooddeck.plugins.set_frame([0], ""))
+    assert s.runs[0].problem.is_empty()
+}
