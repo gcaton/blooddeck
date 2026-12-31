@@ -10,12 +10,15 @@ priv const WINDOW: u64 = 4096
 priv const LOWEST: f64 = 40.0
 priv const REACH: f64 = 400.0
 /// Decibels an octave that lower bands are turned down, as music is louder there. The top of the range stays as it is:
-/// raising the treble instead would lift faint noise over the floor.
+/// raising the treble instead would lift faint noise over the silence threshold.
 priv const TILT: f64 = 3.0
 /// Decibels from an empty bar to a full one.
 priv const SPAN: f64 = 45.0
-/// The loudness of a full bar follows the music, but never goes below this, so faint noise stays flat. In dBFS, tilted.
-priv const FLOOR: f64 = -50.0
+/// The loudness of a full bar follows the music, but never goes below the floor. While the loudest band is below the
+/// silence threshold, every bar goes to zero. One value can't do both: a floor high enough to keep faint noise flat
+/// leaves quiet music with low bars. Both in dBFS, tilted.
+priv const FLOOR: f64 = -75.0
+priv const SILENCE: f64 = -95.0
 /// Decibels a second it falls when the music gets quieter: the whole span in 10 seconds.
 priv const EASE: f64 = 4.5
 /// How much of a rise is still left after 50 ms.
@@ -138,7 +141,7 @@ pub fn Analyser.frame(mut a: Analyser, ms: u64) -> Vec<u64> {
     a.transform()
     let loudness: Vec<f64> = Vec.with_capacity(a.bands.len())
     let past = ms.to_f64()
-    a.full = std.f64.max(a.full - EASE * past / 1000.0, FLOOR)
+    let loudest: f64 = -200.0
     for b in a.bands {
         let power: f64 = 0.0
         for i in b.from..b.to {
@@ -146,13 +149,14 @@ pub fn Analyser.frame(mut a: Analyser, ms: u64) -> Vec<u64> {
         }
         // The smallest amount only keeps silence from being minus infinity.
         let db = 10.0 * std.f64.log10(power + 1.0e-20) + b.tilt
-        a.full = std.f64.max(a.full, db)
+        loudest = std.f64.max(loudest, db)
         loudness.push(db)
     }
+    a.full = std.f64.max(std.f64.max(a.full - EASE * past / 1000.0, FLOOR), loudest)
     let risen = 1.0 - std.f64.pow(LAG, past / 50.0)
     let out: Vec<u64> = Vec.with_capacity(a.bars.len() * 2)
     for i in 0..a.bars.len() {
-        let wanted = std.f64.clamp((loudness[i] - a.full + SPAN) / SPAN * 100.0, 0.0, 100.0)
+        let wanted = if loudest < SILENCE { 0.0 } else { std.f64.clamp((loudness[i] - a.full + SPAN) / SPAN * 100.0, 0.0, 100.0) }
         a.bars[i] = moved(a.bars[i], wanted, risen, past)
         out.push(std.f64.round(a.bars[i].level).to_u64())
     }

@@ -30,8 +30,8 @@ fn heard(bars: u64, hz: f64, scale: f64, ticks: u64) -> Vec<u64> {
     out
 }
 
-/// Ticks of pink noise, which falls 3 dB an octave as music roughly does. Its peaks are about a tenth of full scale.
-fn pink(ticks: u64) -> Vec<Vec<u8>> {
+/// Ticks of pink noise, which falls 3 dB an octave as music roughly does. Its peaks are about `peak` of full scale.
+fn pink(ticks: u64, peak: f64) -> Vec<Vec<u8>> {
     let seed: u64 = 1
     let (slow, middle, fast) = (0.0f64, 0.0f64, 0.0f64)
     let out: Vec<Vec<u8>> = []
@@ -44,19 +44,11 @@ fn pink(ticks: u64) -> Vec<Vec<u8>> {
             slow = slow * 0.99765 + white * 0.099046
             middle = middle * 0.963 + white * 0.2965164
             fast = fast * 0.57 + white * 1.0526913
-            put(mut sound, std.f64.round((slow + middle + fast + white * 0.1848) * 400.0).to_i64())
+            put(mut sound, std.f64.round((slow + middle + fast + white * 0.1848) * peak * 4000.0).to_i64())
         }
         out.push(move sound)
     }
     out
-}
-
-fn mean(values: [f64]) -> f64 {
-    let sum: f64 = 0.0
-    for v in values {
-        sum += v
-    }
-    sum / values.len().to_f64()
 }
 
 fn highest(levels: [u64]) -> u64 {
@@ -179,24 +171,64 @@ test "the narrowest bands answer too" {
     }
 }
 
+/// The average level of the lowest, middle and highest third of the bars.
+fn thirds(bars: u64, sound: [Vec<u8>]) -> [f64; 3] {
+    let a = Analyser.new(bars)
+    let means: [f64; 3] = [0.0, 0.0, 0.0]
+    for t in 0..sound.len() {
+        a.push(sound[t])
+        let f = a.frame(50)
+        // The first second is for the bars to settle.
+        if t < 20 { continue }
+        for i in 0..bars {
+            means[i * 3 / bars] += f[i].to_f64() / ((sound.len() - 20) * bars / 3).to_f64()
+        }
+    }
+    means
+}
+
 test "pink noise fills the bars evenly" {
-    let sound = pink(100)
+    let sound = pink(100, 0.1)
     for bars in [15u64, 27] {
-        let a = Analyser.new(bars)
-        let means: Vec<f64> = Vec.filled(bars, 0.0)
-        for t in 0..sound.len() {
-            a.push(sound[t])
-            let f = a.frame(50)
-            // The first second is for the bars to settle.
-            if t < 20 { continue }
-            for i in 0..bars {
-                means[i] += f[i].to_f64() / 80.0
+        let m = thirds(bars, sound)
+        assert m[2] > 30.0 && std.f64.abs(m[2] - m[1]) <= 15.0
+        // Bass bands have only a bin or a few, so their loudest is lower than the loudest of many.
+        assert m[0] > 30.0 && std.f64.abs(m[2] - m[0]) <= 20.0
+    }
+}
+
+test "pink noise fills the bars when it is quiet too" {
+    let (loud, quiet) = (pink(100, 0.1), pink(100, 0.01))
+    for bars in [15u64, 27] {
+        let (l, q) = (thirds(bars, loud), thirds(bars, quiet))
+        for i in 0..3u64 {
+            assert std.f64.abs(l[i] - q[i]) <= 15.0
+        }
+    }
+}
+
+test "a fading sound never makes a bar jump up" {
+    let a = Analyser.new(15)
+    let before: Vec<u64> = Vec.filled(30, 100)
+    for t in 0..400 {
+        // 4 dB a second, slower than the full loudness falls, so the bars are still up when it reaches the threshold.
+        // A square wave of whole steps, as rounding a faint tone would add sounds of its own.
+        let step = std.f64.round(655.0 * std.f64.pow(10.0, t.to_f64() * -0.01)).to_i64()
+        let sound: Vec<u8> = []
+        for i in 0..TICK {
+            put(mut sound, if i % 40 < 20 { step } else { 0 - step })
+        }
+        a.push(sound)
+        let f = a.frame(50)
+        // The first second is for the bars to rise.
+        if t >= 20 {
+            for i in 0..30u64 {
+                assert f[i] <= before[i]
             }
         }
-        let third = bars / 3
-        let (low, middle, high) = (mean(means[0..third]), mean(means[third..third * 2]), mean(means[third * 2..bars]))
-        assert high > 30.0 && std.f64.abs(high - middle) <= 15.0
-        // Bass bands have only a bin or a few, so their loudest is lower than the loudest of many.
-        assert low > 30.0 && std.f64.abs(high - low) <= 20.0
+        if t == 260 { assert f[highest(f.slice(0, 15))] > 50 }
+        if t == 280 { assert flat(f.slice(0, 15)) }
+        before = f
     }
+    assert flat(before)
 }
