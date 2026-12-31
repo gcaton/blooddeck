@@ -1,6 +1,9 @@
 """A profile filled by a visual. The test joins the socket in place of the helper, so no sound is involved."""
+import contextlib
 import io
 import json
+import os
+import signal
 import socket
 import subprocess
 import sys
@@ -18,7 +21,7 @@ class Helper:
     """Says it is the music helper."""
 
     def __init__(self, session):
-        path = session.folder / "run/blooddeck.sock"
+        path = session.folder / "run/test.sock"
         self.socket = socket.socket(socket.AF_UNIX)
         assert until(lambda: self.socket.connect_ex(str(path)) == 0), "the app has no socket"
         self.socket.setblocking(False)
@@ -46,6 +49,17 @@ class Helper:
         *lines, self.data = self.data.split(b"\n")
         self.views += [m.get("settings") for m in map(json.loads, lines) if m["event"] == "appear"]
         return self.views
+
+
+def replace_helper(s):
+    """Moves the app's socket to where only this test looks, so that the real helper can't connect."""
+    path = s.folder / "run/blooddeck.sock"
+    assert until(path.exists), "the app has no socket"
+    path.rename(path.with_name("test.sock"))
+    # It may have been quicker than us.
+    for pid in s.processes("--plugin visual:music"):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
 
 
 def segment(session, picture, key):
@@ -81,9 +95,9 @@ def bars(s):
     s.save(config(14))
     deck = s.plug_in()
     app = s.start()
+    replace_helper(s)
     w = Window(s, app)
     assert until(lambda: len(deck.images) == 15)
-    # Until the real helper exists the app's own attempt exits at once. It isn't repeated while we are connected.
     helper = Helper(s)
     s.check("the helper is told the size of the deck", until(helper.told) == [dict(columns=5, rows=3)], helper.views)
     rest = settled(deck)
@@ -149,6 +163,7 @@ def bars(s):
 def large(s):
     s.save(config(31))
     app = s.start()
+    replace_helper(s)
     Window(s, app)
     helper = Helper(s)
     s.check("without a deck the window's size counts", until(helper.told) == [dict(columns=5, rows=3)], helper.views)

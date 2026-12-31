@@ -1,0 +1,7 @@
+namespace blooddeck.listener
+
+test "a view with a size asks for three bars a column" {
+    let size = blooddeck.plugins.with_number(blooddeck.plugins.with_number(std.json.object().finish(), "columns", 8), "rows", 4)
+    assert wanted(.Some(size)) == 24
+    assert wanted(.None) == 0 && wanted(.Some(std.json.object().finish())) == 0
+}

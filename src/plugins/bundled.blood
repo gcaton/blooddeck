@@ -61,12 +61,17 @@ struct Face {
 }
 
 /// Runs the plugin until the app closes the connection.
-pub fn run(name: str) -> u8 needs { blooddeck.hotkey.Uinput, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
-    if blooddeck.catalog.find(name).is_none() {
+pub fn run(name: str) -> u8 needs { blooddeck.hotkey.Uinput, std.sys.Signals, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
+    let visual = blooddeck.visuals.for_helper(name).is_some()
+    if !visual && blooddeck.catalog.find(name).is_none() {
         std.sys.Stdio.eprintln("there is no plugin called $name")
         return 2
     }
     try {
+        if visual {
+            blooddeck.listener.serve(name)?
+            return 0
+        }
         match name {
             "desktop" => blooddeck.desktop.serve()?
             "discord" => blooddeck.discord.serve()?
