@@ -73,3 +73,17 @@ test "reviewing very long command arguments preserves Unicode and clears them on
     r.reveal(0)
     assert r.parts.is_empty() && r.expanded.is_none()
 }
+
+test "import shows what a coding agent's key would run, unless a plugin of the user's own has that name" {
+    let text = """
+    {"profiles":[{"name":"A","keys":[{"key":0,"plugin":"coding-agent","settings":{"agent":"custom","command":"sh -c 'do it'"}},
+                 {"key":1,"plugin":"coding-agent","settings":{"agent":"codex","args":"--yolo"}}]}],
+     "plugins":[{"name":"coding-agent"}]}
+    """
+    let current = blooddeck.config.parse(TEXT)?
+    let r = review(blooddeck.config.parse(text)?, current, 0, 15)
+    assert r.automatic == 0 && r.programs.len() == 2 && r.programs[0].when == .Press
+    assert r.programs[0].words == ["sh", "-c", "do it"] && r.programs[1].words == ["codex", "--yolo"]
+    let own = text.replace("{\"name\":\"coding-agent\"}", "{\"name\":\"coding-agent\",\"run\":[\"x\"]}")
+    assert review(blooddeck.config.parse(own)?, current, 0, 15).programs.len() == 1
+}

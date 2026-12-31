@@ -183,6 +183,7 @@ The host can retry a stopped process early. It never resends a press to do so.
 Import preview lists every external plugin's `run` program, even if no key uses it.
 It shows the arguments on request. A custom program named `command-status` is listed as
 an external plugin. The preview only interprets checks for the bundled implementation.
+It lists the command of each bundled coding agent key as run on a press.
 It also reports automatic Bing wallpaper changes and the shortest automatic interval
 and largest scheduled payload for bundled speed tests.
 Confirmation replaces the installed plugin list and key settings. The host first saves
@@ -273,6 +274,13 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   the three-letter data centre code from the first download's `CF-Ray` header when available.
   See `src/plugins/speedtest.blood` for watching the socket while exchanging data with
   a child process, including cancelling a test when the keys disappear.
+- Coding agent (`coding-agent`) opens a terminal that outlives the plugin. `src/plugins/agents.blood` lists each
+  agent's options and builds the host scripts. To add an agent, check its real flags and add it to `all` there.
+  A session keeps its state in `$XDG_RUNTIME_DIR/blooddeck-agents/ID.PID`, where `ID` is a hash of the agent,
+  folder and custom command. The file holds `running`, `working`, `needs` or `done`, and goes when the session ends.
+  `BLOODDECK_AGENT_STATE` has its path in the session, so another agent's hooks can write to it as well.
+  The plugin sends `set_devices` with `name` set to `agent` or `terminal`. A device whose `id` is already one of the
+  option's picks changes that pick's title.
 - Bing wallpaper (`bing-wallpaper`) defaults to manual use. When a schedule is enabled,
   the host sends `appear.settings` even with no visible keys. The first scheduled key in
   profile and key order supplies a normalised `region`, `schedule` (`rotate` or `daily`)

@@ -8,7 +8,7 @@ pub const PREFIX: str = "blooddeck:"
 pub const DARK: str = "@dark"
 
 /// Every icon and what to call it.
-pub const LIST: [(str, str); 80] = [
+pub const LIST: [(str, str); 85] = [
     ("clock", "Clock"),
     ("date", "Calendar"),
     ("timer", "Timer"),
@@ -75,6 +75,11 @@ pub const LIST: [(str, str); 80] = [
     ("audio-device", "Switch sound"),
     ("command-status", "Terminal"),
     ("multi-action", "Sequence"),
+    ("coding-agent", "Coding agent"),
+    ("coding-agent-on", "Coding agent open"),
+    ("coding-agent-working", "Coding agent working"),
+    ("coding-agent-needs", "Coding agent needs you"),
+    ("coding-agent-done", "Coding agent done"),
     ("weather", "Cloud"),
     ("wind", "Wind"),
     ("humidity", "Humidity"),
@@ -100,6 +105,9 @@ const PANEL: str = "<rect x=\"5\" y=\"2.5\" width=\"14\" height=\"14\" rx=\"3\"/
 const HEADPHONES: str = "<path d=\"M4 15v-3a8 8 0 0 1 16 0v3\"/><rect x=\"4\" y=\"14\" width=\"4\" height=\"6\" rx=\"1.5\"/><rect x=\"16\" y=\"14\" width=\"4\" height=\"6\" rx=\"1.5\"/>"
 /// A red stroke across, with a dark edge that keeps it apart from what it crosses.
 const SLASH: str = "<path d=\"M4 4l16 16\" stroke=\"#26262c\" stroke-width=\"5\"/><path d=\"M4 4l16 16\" stroke=\"#ff6b6b\"/>"
+
+/// A robot's head. The states leave its top right corner to a mark.
+const ROBOT: str = "<rect x='3.5' y='8' width='17' height='12' rx='3'/><path d='M12 8V5M9 13v2M15 13v2M1.5 13v3M22.5 13v3'/>"
 
 const HUE_BULB: str = "<path d='M5 8.5C5 5 7 3 12 3s7 2 7 5.5c0 3-3 4-3.5 8h-7C8 12.5 5 11.5 5 8.5zM9 19h6M10.5 21.5h3'/>"
 
@@ -131,6 +139,11 @@ pub fn shapes(name: str) -> str {
         "obs" => "<rect x='2.5' y='4' width='19' height='15' rx='3'/><path d='M7 8v7M17 8v7'/><circle cx='12' cy='11.5' r='2'/>"
         "home-assistant" => "<path d='M2 11l10-8 10 8M5 10v10h14V10M12 20v-7l-3-3M12 15l3-3'/><circle cx='9' cy='10' r='1'/><circle cx='15' cy='12' r='1'/>"
         "multi-action" => "<path d='M4 6h10M4 12h7M4 18h10M15 9l5 3-5 3z'/><circle cx='19' cy='6' r='1'/><circle cx='19' cy='18' r='1'/>"
+        "coding-agent" => "$ROBOT<circle cx='12' cy='3.7' r='1.3'/>"
+        "coding-agent-on" => "$ROBOT<circle cx='12' cy='3.7' r='1.7' fill='#8acbff' stroke='#8acbff'/>"
+        "coding-agent-working" => "$ROBOT<path d='M7 3.5h.01M12 3.5h.01M17 3.5h.01' stroke='#8acbff' stroke-width='3'/>"
+        "coding-agent-needs" => "$ROBOT<path d='M19 1.5v3.2M19 7.6h.01' stroke='#ffb03b' stroke-width='2.6'/>"
+        "coding-agent-done" => "$ROBOT<path d='M15.5 4l2 2 4-4.2' stroke='#4ade80' stroke-width='2.2'/>"
         "command-status" => "<rect x='2.5' y='4' width='19' height='16' rx='3'/><path d='M6 9l3 3-3 3M12 15h5'/>"
         "audio-device" => "<path d='M2 9v6h3l5 4V5L5 9zM14 9h8l-3-3M22 15h-8l3 3'/>"
         "volume-up" => "<path d=\"M3 9v6h4l5 4V5L7 9zM18 9v6M15 12h6\"/>"

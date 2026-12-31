@@ -307,6 +307,23 @@ fn bing_options() -> Vec<Setting> {
     ]
 }
 
+/// The plugin says which agents and terminals there are.
+fn agent_options() -> Vec<Setting> {
+    let agents: Vec<Pick> = [pick(std.json.encode(a.id), a.title) for a in blooddeck.agents.all()]
+    agents.push(pick("\"custom\"", "Your own command"))
+    [
+        Setting { name: "agent", caption: "Agent", source: "coding-agent", picks: move agents }
+        Setting { name: "command", caption: "Command", words: true, over: "agent", among: ["\"custom\""] }
+        Setting { name: "folder", caption: "Project folder, such as ~/repos/app", words: true }
+        setting("start", "Start with", [pick("\"\"", "New session"), pick("\"continue\"", "Last session"), pick("\"pick\"", "Pick a session")])
+        Setting { name: "worktree", caption: "Work in", picks: [pick("false", "The folder"), pick("true", "New worktree")], over: "start", among: ["\"\""] }
+        Setting { name: "prompt", caption: "Opening prompt", words: true }
+        Setting { name: "model", caption: "Model, blank for the agent's own choice", words: true }
+        Setting { name: "args", caption: "Extra arguments", words: true }
+        Setting { name: "terminal", caption: "Terminal", source: "coding-agent", picks: [pick("\"\"", "Automatic")] }
+    ]
+}
+
 pub fn all() -> Vec<Entry> {
     let warning = Setting { name: "warn", caption: "Warn at this percent, or 0 for automatic" }
     let celsius = setting("unit", "Unit", [pick("\"\"", "Celsius"), pick("\"f\"", "Fahrenheit")])
@@ -420,6 +437,7 @@ pub fn all() -> Vec<Entry> {
             Setting { name: "interval", caption: "Seconds between checks", start: 10 }
             Setting { name: "timeout", caption: "Timeout in seconds (1–10)", start: 2 }
         ], only(looks([l.clone() for l in SHARE]), "shows", ["\"percent\""])) }
+        Entry { name: "coding-agent", presses: true, about: "Opens Claude Code, Codex or another AI coding agent in a terminal, in your project. Shows when it is working or needs you.", options: agent_options() }
         Entry { name: "desktop", presses: true, about: "Controls notifications, keeps the computer awake or sets deck brightness.", options: [
             setting("does", "Control", [pick("\"quiet\"", "Do not disturb"), pick("\"awake\"", "Keep awake"), pick("\"brightness\"", "Deck brightness")])
             Setting { name: "way", caption: "A press", picks: [pick("\"\"", "Set level"), pick("\"pair\"", "Day and evening")], over: "does", among: ["\"brightness\""] }
@@ -526,6 +544,7 @@ fn listed() -> Vec<Item> {
         Item { id: "next-profile", title: "Next profile", label: "Profile position", icon: "next-profile", group: 3, press: blooddeck.editor.NEXT_PROFILE }
         Item { id: "multi-action", title: "Multi-action", label: "Sequence", icon: "multi-action", group: 3, press: 5 }
         Item { id: "command-status", title: "Command status", label: "Status", icon: "command-status", group: 3, plugin: "command-status", extra: true }
+        Item { id: "coding-agent", title: "Coding agent", label: "Agent", icon: "coding-agent", group: 3, plugin: "coding-agent", extra: true }
         Item { id: "desktop", title: "Desktop controls", label: "", icon: "desktop", group: 3, plugin: "desktop", extra: true }
         Item { id: "bing-wallpaper", title: "Bing wallpaper", label: "", icon: "bing-wallpaper", group: 3, plugin: "bing-wallpaper", extra: true }
         Item { id: "macro", title: "Macro", label: "Macro", icon: "macro", group: 3, plugin: "macro", extra: true }

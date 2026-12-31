@@ -1,0 +1,31 @@
+namespace blooddeck.bundled
+
+fn agent_key(json: str) -> std.json.Value { std.json.Value.parse(json) ?? .Null }
+
+test "a coding agent's key shows the project, then its branch or state" {
+    let s = agent_key("{\"agent\":\"codex\",\"folder\":\"~/repos/thing\"}")
+    let id = blooddeck.agents.session(s)
+    let p = Plugin { name: "coding-agent" }
+    assert p.agent_face(s, "", 0).label == "thing" && p.agent_face(agent_key("{}"), "", 0).label == "Claude Code"
+    p.agents.states = [(id.clone(), blooddeck.agents.Status { branch: "main" })]
+    assert p.agent_face(s, "Mine", 0).label == "Mine\nmain"
+    p.agents.states = [(id.clone(), blooddeck.agents.Status { branch: "main", state: "needs", sessions: 1 })]
+    let f = p.agent_face(s, "", 0)
+    assert f.label == "thing\nNeeds you" && f.icon == "blooddeck:coding-agent-needs" && f.problem.is_empty()
+    assert f.reading is .Some(r) && r.on == .Some(false) && r.detail == "Codex · Needs you · branch main"
+}
+
+test "missing agents and folders are said, and a new terminal is announced" {
+    let s = agent_key("{\"agent\":\"codex\",\"folder\":\"/gone\"}")
+    let p = Plugin { name: "coding-agent" }
+    p.agents.states = [(blooddeck.agents.session(s), blooddeck.agents.Status { there: false })]
+    assert p.agent_face(s, "", 0).label == "gone\nNo folder" && !p.agent_face(s, "", 0).problem.is_empty()
+    p.agents.known = true
+    assert p.agent_face(s, "", 0).label == "gone\nNot installed"
+    p.agents.found = ["codex"]
+    p.agents.opened = [Opened { session: blooddeck.agents.session(s), at: 10 * SECOND }]
+    assert p.agent_face(s, "", 11 * SECOND).label == "gone\nOpening…" && p.agent_face(s, "", 30 * SECOND).label == "gone\nNo folder"
+    let choices = p.agents.choices()
+    assert choices[0].name == "agent" && choices[0].devices[0].title == "Claude Code (not installed)" && choices[0].devices[1].title == "Codex"
+    assert choices[1].name == "terminal" && choices[1].devices.is_empty()
+}

@@ -403,3 +403,35 @@ test "Bing changes only on press by default and rotation requires a positive int
     e.choose(2, 0)
     assert blooddeck.bundled.wallpaper_schedule(blooddeck.config.parse(e.apply(updated)?)?).is_none()
 }
+
+test "a coding agent's form offers only what the agent can do" {
+    let text = one("\"plugin\":\"coding-agent\",\"settings\":{\"agent\":\"claude\",\"start\":\"pick\",\"prompt\":\"hi\",\"model\":\"opus\"}", "coding-agent")
+    let e = opened(text, 2)?
+    let (agent, start) = (option(e, "agent")?, option(e, "start")?)
+    assert e.offered(start).len() == 3 && !e.matters(option(e, "worktree")?) && !e.matters(option(e, "command")?)
+    // Codex has a session picker, Aider doesn't, nor does it take a prompt.
+    e.choose(agent, 1)
+    assert e.picked("start") == "\"pick\""
+    e.choose(agent, 5)
+    assert e.picked("agent") == "\"aider\"" && e.picked("start") == "\"\"" && e.offered(start).len() == 2
+    assert !e.matters(option(e, "prompt")?) && e.matters(option(e, "model")?)
+    let k = saved(e, text)?
+    assert k.settings is .Some(v) && blooddeck.agents.command(v) == ["aider", "--model", "opus"]
+    e.choose(agent, 7)
+    assert e.matters(option(e, "command")?) && !e.matters(start) && !e.matters(option(e, "args")?)
+    e.choose(agent, 0)
+    e.options[option(e, "args")?].number.value = "'open"
+    assert reason(e, text) == "The arguments have a quote that never ends."
+}
+
+test "what is installed renames an agent's pick instead of adding another" {
+    let e = opened(one("\"plugin\":\"coding-agent\",\"settings\":{\"agent\":\"codex\"}", "coding-agent"), 2)?
+    let at = option(e, "agent")?
+    let count = e.options[at].setting.picks.len()
+    let setting = e.options[at].setting.clone()
+    let found = blooddeck.catalog.Found { source: "coding-agent", option: "agent", picks: [blooddeck.catalog.Pick { value: "\"codex\"", title: "Codex (not installed)" }] }
+    e.update_found(setting, found)
+    e.update_found(setting, found)
+    assert e.options[at].setting.picks.len() == count && e.picked("agent") == "\"codex\""
+    assert e.options[at].setting.picks[1].title == "Codex (not installed)"
+}

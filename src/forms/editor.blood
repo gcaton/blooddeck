@@ -230,6 +230,7 @@ pub fn Editor.states(e: Editor) -> Option<(str, str)> {
     match e.plugin {
         "mute" => if e.picked("press") == "\"\"" { .Some(("Sound on", "Muted")) } else { .None }
         "microphone" => .Some(("Mic on", "Muted"))
+        "coding-agent" => .Some(("Working", "Waiting"))
         "discord" => if e.picked("action") == "\"deafen\"" { .Some(("Sound on", "Deafened")) } else { .Some(("Mic on", "Muted")) }
         "play-pause" => if e.picked("press") == "\"\"" { .Some(("Playing", "Paused")) } else { .None }
         "audio-device" => if e.picked("device") != "\"\"" && e.picked("device") != "\"@inputs\"" { .Some(("Selected", "Other")) } else { .None }
@@ -288,9 +289,7 @@ fn Editor.find_options(mut e: Editor, entry: blooddeck.catalog.Entry, around: Ve
         if setting.name == "rgb" { o.number.value = "#ff8040" }
         for f in around {
             if f.source != setting.source || (!f.option.is_empty() && f.option != setting.name) { continue }
-            for p in f.picks {
-                o.setting.picks.push(p.clone())
-            }
+            o.offer(f.picks)
         }
         for i in 0..o.setting.picks.len() {
             if !setting.usual.is_empty() && o.setting.picks[i].value == setting.usual { o.pick = i }
@@ -332,6 +331,18 @@ pub fn Editor.pick_place(mut e: Editor, index: u64) -> bool {
     false
 }
 
+/// Adds what was found. A found pick can say more about one that is there already.
+fn Chosen.offer(mut o: Chosen, found: Vec<blooddeck.catalog.Pick>) {
+    for p in found {
+        let known = for old in mut o.setting.picks {
+            if old.value != p.value { continue }
+            old.title = p.title.clone()
+            break true
+        } else { false }
+        if !known { o.setting.picks.push(p.clone()) }
+    }
+}
+
 fn Chosen.pick_value(mut o: Chosen, text: str) {
     for i in 0..o.setting.picks.len() {
         if o.setting.picks[i].value == text {
@@ -360,7 +371,7 @@ pub fn Editor.update_found(mut e: Editor, setting: blooddeck.catalog.Setting, fo
         if o.setting.source != found.source || o.setting.name != setting.name { continue }
         let selected = o.setting.picks[o.pick].value.clone()
         o.setting.picks = setting.picks.clone()
-        o.setting.picks.append_move(found.picks.clone())
+        o.offer(found.picks)
         o.pick_value(selected)
     }
 }
@@ -395,6 +406,11 @@ pub fn Editor.matters(e: Editor, option: u64) -> bool {
         if (s.name == "day" || s.name == "evening") && (e.picked("does") == "\"input\"" || e.picked("does") == "\"power\"") { return false }
     }
     if e.grouped() && (s.name == "brightness" || s.name == "kelvin") { return false }
+    if e.plugin == "coding-agent" {
+        if (s.name == "model" || s.name == "prompt") && !e.supports(s.name, "") { return false }
+        // A command of the user's own has arguments already, and only one way to start.
+        if (s.name == "args" || s.name == "start") && e.picked("agent") == "\"custom\"" { return false }
+    }
     if e.plugin == "audio-device" && s.name == "other" && (e.picked("device") == "\"\"" || e.picked("device") == "\"@inputs\"") { return false }
     if s.name == "color" {
         let arrows = (e.plugin == "network" || e.plugin == "speed-test") && e.picked("shows") == "\"both\""
@@ -414,6 +430,10 @@ pub fn Editor.picked(e: Editor, name: str) -> str {
 /// The selected Hue light or sensor advertises what it can do. While offline, keep the user's
 /// original choice and all the options available for editing.
 fn Editor.supports(e: Editor, field: str, value: str) -> bool {
+    if e.plugin == "coding-agent" {
+        let agent = std.json.decode<str>(e.picked("agent")) ?? ""
+        return blooddeck.agents.supports(agent, field, std.json.decode<str>(value) ?? "")
+    }
     if !e.wants_hue() || (field != "action" && field != "shows") { return true }
     let source = if field == "action" { "light" } else { "sensor" }
     if e.picked("kind") != std.json.encode(source) { return true }
@@ -436,6 +456,11 @@ pub fn Editor.choose(mut e: Editor, option: u64, index: u64) {
     if option >= e.options.len() || index >= e.options[option].setting.picks.len() { return }
     e.options[option].pick = index
     let changed = e.options[option].setting.name.clone()
+    if e.plugin == "coding-agent" && changed == "agent" && !e.supports("start", e.picked("start")) {
+        for o in mut e.options {
+            if o.setting.name == "start" { o.pick = 0 }
+        }
+    }
     if !e.wants_hue() || (changed != "light" && changed != "sensor" && changed != "kind") { return }
     // Switching the target explicitly may make the previous action or reading impossible.
     for i in 0..e.options.len() {
@@ -615,7 +640,7 @@ pub fn Editor.launcher(e: Editor) -> Option<u64> {
 /// Whether what a press is about is still being typed, going by what it is so far.
 pub fn Editor.is_unfinished(e: Editor) -> bool {
     // Wait for the complete command, schedule or address before starting a request.
-    if e.plugin == "command-status" || e.plugin == "weather" || e.plugin == "speed-test" || e.plugin == "bing-wallpaper" || e.wants_service() { return true }
+    if e.plugin == "command-status" || e.plugin == "weather" || e.plugin == "speed-test" || e.plugin == "bing-wallpaper" || e.plugin == "coding-agent" || e.wants_service() { return true }
     let target = e.target.value.trim()
     if !e.presses || target.is_empty() { return false }
     if e.press == APP { return (try e.app()) is .Err(_) }
@@ -660,8 +685,8 @@ fn Chosen.value(o: Chosen) -> std.json.Value fails { blooddeck.config.Invalid } 
     if o.pick < o.setting.picks.len() { return std.json.Value.parse(o.setting.picks[o.pick].value) ?? .Null }
     if o.setting.words {
         let text = o.number.value.trim().clone()
-        if o.setting.name == "command" && (try blooddeck.command.split(text)).is_err() {
-            fail blooddeck.config.Invalid { reason: "The command has a quote that never ends." }
+        if (o.setting.name == "command" || o.setting.name == "args") && (try blooddeck.command.split(text)).is_err() {
+            fail blooddeck.config.Invalid { reason: "The ${if o.setting.name == "args" { "arguments have" } else { "command has" }} a quote that never ends." }
         }
         if o.setting.name == "location" && !text.is_empty() && blooddeck.bundled.place_query(text).is_none() {
             fail blooddeck.config.Invalid { reason: "Enter latitude and longitude in degrees, separated by a comma." }
@@ -725,7 +750,7 @@ pub fn Editor.apply(e: Editor, text: str) -> str fails { blooddeck.config.Invali
         k.settings = if written.is_empty() { .None } else { .Some(std.json.Value.parse(written) catch { std.json.Bad { .. } => fail blooddeck.config.Invalid { reason: "The settings are not valid JSON." } }) }
     }
     for i in 0..e.options.len() {
-        if (e.plugin == "keylight" || e.plugin == "bing-wallpaper" || e.plugin == "weather" || e.wants_hue()) && !e.matters(i) { continue }
+        if (e.plugin == "keylight" || e.plugin == "bing-wallpaper" || e.plugin == "weather" || e.plugin == "coding-agent" || e.wants_hue()) && !e.matters(i) { continue }
         let o = e.options[i]
         let old: std.json.Value = if k.settings is .Some(v) { v.clone() } else { .Null }
         let value = o.value()?
