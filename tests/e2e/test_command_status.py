@@ -22,6 +22,7 @@ case "$1" in
     long) /usr/bin/head -c 50000 /dev/zero ;;
     slow) echo $$ > "$LOG.pid"; exec /bin/sleep 30 ;;
     closed) echo $$ > "$LOG.pid"; exec /bin/sleep 30 >&- ;;
+    resume) /bin/sleep .5; echo Healthy ;;
     *) echo "$1" ;;
 esac
 """)
@@ -74,6 +75,16 @@ esac
                 time.sleep(.1)
                 show()
                 s.check("cancellation works after stdout closes", until(lambda: not Path(f"/proc/{pid}").exists(), .7))
+                show("resume")
+                assert until(lambda: "resume" in lines())
+                show("resume")
+                s.check("a still-visible interrupted check runs again before its interval",
+                        until(lambda: lines().count("resume") == 2, 1.5), lines())
+                while True:
+                    reply = json.loads(stream.readline())
+                    if reply["event"] == "set_reading" and reply["context"] == 10:
+                        s.check("refreshing a view never invents a timeout", reply["reading"]["value"] == "Healthy", reply)
+                        break
                 conn.shutdown(socket.SHUT_WR)
                 assert child.wait(timeout=4) == 0
 

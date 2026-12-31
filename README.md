@@ -394,6 +394,8 @@ Checks are serial. Keys with the same command, interval and timeout share a resu
 1–86400 seconds and timeout is 1–10 seconds. Output is limited to 4 KiB. The first line can be
 plain text or a whole percentage from 0 to 100. A non-zero exit code replaces the output on
 the key with a message such as **Exit 3**. Timeouts also show on the key.
+If a profile or config change interrupts a check, the plugin keeps its previous result and
+retries promptly if the check is still visible.
 
 ### Weather
 

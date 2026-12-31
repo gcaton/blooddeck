@@ -95,6 +95,8 @@ that received `key_down` gets the matching release. If its view changes during a
 protocol sends `key_up` before the new list. The physical release won't go to the replacement key.
 All presses and releases in the same deck report use the original view, including when a
 multi-action reaches a profile switch while that report is being processed.
+An edit to another key can repeat the same view. Command Status cancels an in-flight check
+on input, keeps the last result and immediately retries it if the new view still needs it.
 
 Each line in either direction can contain up to 65,536 bytes of JSON before the newline.
 Add `"parts":true` to `hello` to accept larger views. The host still sends a single `appear`

@@ -137,7 +137,7 @@ fn Plugin.repeat_volume(mut p: Plugin, now: u64) -> bool needs { std.sys.Process
 }
 
 fn mic_read(move words: Vec<str>, fd: i32) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
-    if query(move words, fd, 2, 262144) is .Ok(output) { output } else { "" }
+    if query(move words, fd, 2, 262144) is .Printed { text } { text } else { "" }
 }
 
 fn Plugin.volumes(mut p: Plugin, fd: i32) -> Vec<blooddeck.plugins.Device> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {

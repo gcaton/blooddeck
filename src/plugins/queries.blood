@@ -7,54 +7,64 @@ fn pending(fd: i32) -> bool needs { std.os.Libc } {
     (std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 0) ?? 1) != 0
 }
 
-fn query(move words: Vec<str>, fd: i32, seconds: u64, limit: u64) -> Result<str, str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
-    if pending(fd) { return .Err("Interrupted") }
+enum Query {
+    Printed { text: str }
+    Failed { reason: str }
+    Interrupted
+}
+
+fn query(move words: Vec<str>, fd: i32, seconds: u64, limit: u64) -> Query needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if pending(fd) { return .Interrupted }
     if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
     let c = std.sys.command(words[0])
     c.args = words.slice(1, words.len())
     c.timeout_ns = seconds * SECOND
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
     let deadline = std.sys.Clock.now() + c.timeout_ns
-    let child = std.sys.spawn_io(c, options) ?? return .Err("Can't run")
+    let child = std.sys.spawn_io(c, options) ?? return .Failed { reason: "Can't run" }
     let output = std.bytes.Bytes.new()
     loop {
         // Releases, a changed view and a disconnect take priority over slow reads.
-        if pending(fd) || std.sys.Clock.now() >= deadline {
+        let interrupted = pending(fd)
+        if interrupted || std.sys.Clock.now() >= deadline {
             std.sys.IoChild.abort(move child)
-            return .Err("Timed out")
+            if interrupted { return .Interrupted }
+            return .Failed { reason: "Timed out" }
         }
         let n = child.read_stdout_within(mut output, 50000000) catch {
             std.sys.IoError { kind: .TimedOut, .. } => continue
             std.sys.IoError { .. } => {
                 std.sys.IoChild.abort(move child)
-                return .Err("Read failed")
+                return .Failed { reason: "Read failed" }
             }
         }
         if n == 0 { break }
         if output.len() > limit {
             std.sys.IoChild.abort(move child)
-            return .Err("Too long")
+            return .Failed { reason: "Too long" }
         }
     }
     // Some programs close stdout long before exiting. Keep responding
     // to a profile change even after EOF.
     loop {
-        if pending(fd) || std.sys.Clock.now() >= deadline {
+        let interrupted = pending(fd)
+        if interrupted || std.sys.Clock.now() >= deadline {
             std.sys.IoChild.abort(move child)
-            return .Err("Timed out")
+            if interrupted { return .Interrupted }
+            return .Failed { reason: "Timed out" }
         }
         let finished = child.wait_within(50000000) catch {
             std.sys.IoError { .. } => {
                 std.sys.IoChild.abort(move child)
-                return .Err("Timed out")
+                return .Failed { reason: "Wait failed" }
             }
         }
         if finished.is_some() { break }
     }
-    let exit = std.sys.IoChild.wait(move child) ?? return .Err("Timed out")
+    let exit = std.sys.IoChild.wait(move child) ?? return .Failed { reason: "Wait failed" }
     if exit is .Code { code } {
-        if code != 0 { return .Err("Exit $code") }
-    } else { return .Err("Stopped") }
-    let printed = output.to_str() ?? return .Err("Bad text")
-    .Ok(move printed)
+        if code != 0 { return .Failed { reason: "Exit $code" } }
+    } else { return .Failed { reason: "Stopped" } }
+    let printed = output.to_str() ?? return .Failed { reason: "Bad text" }
+    .Printed { text: move printed }
 }

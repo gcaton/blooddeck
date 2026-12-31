@@ -45,25 +45,39 @@ fn Plugin.sync_checks(mut p: Plugin) {
     }
 }
 
-fn Check.run(mut check: Check, fd: i32) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
-    check.failed = true
-    let words = blooddeck.command.split(check.command) ?? return "Bad command"
-    if words.is_empty() || words[0].is_empty() { return "Set command" }
-    let printed = match query(move words, fd, check.timeout, MAX_STATUS) {
-        .Ok(text) => text
-        .Err(reason) => return reason
+fn Check.run(check: Check, fd: i32) -> Query needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let words = blooddeck.command.split(check.command) ?? return .Failed { reason: "Bad command" }
+    if words.is_empty() || words[0].is_empty() { return .Failed { reason: "Set command" } }
+    let result = query(move words, fd, check.timeout, MAX_STATUS)
+    let .Printed { text } = result else { return move result }
+    let first = text.split("\n")[0].trim().clone()
+    if first.is_empty() { return .Failed { reason: "No output" } }
+    .Printed { text: short_text(first, 120) }
+}
+
+/// Control messages are not check results. Keep the previous reading and
+/// leave this check due in case it survives the next sync_checks.
+fn Check.finish(mut c: Check, move result: Query, now: u64) -> bool {
+    match move result {
+        .Interrupted => return false
+        .Failed { reason } => {
+            c.failed = true
+            c.answer = move reason
+        }
+        .Printed { text } => {
+            c.failed = false
+            c.answer = move text
+        }
     }
-    let first = printed.split("\n")[0].trim().clone()
-    if first.is_empty() { return "No output" }
-    check.failed = false
-    short_text(first, 120)
+    c.next = now + c.interval * SECOND
+    true
 }
 
 fn Plugin.run_checks(mut p: Plugin, fd: i32) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } {
     for c in mut p.checks {
         if std.sys.Clock.now() < c.next || pending(fd) { continue }
-        c.answer = c.run(fd)
-        c.next = std.sys.Clock.now() + c.interval * SECOND
+        let result = c.run(fd)
+        if !c.finish(move result, std.sys.Clock.now()) { return }
     }
 }
 
@@ -79,7 +93,7 @@ fn Plugin.status_face(p: Plugin, settings: std.json.Value, own: str) -> Face {
         if !c.matches(wanted) { continue }
         let answer = if c.answer.is_empty() { "Checking" } else { short_text(c.answer, 28) }
         let r = blooddeck.meters.Reading { name: "Status", value: answer.clone(), percent: 0, icon: "command-status", calm: true, detail: c.answer.clone() }
-        if !c.failed && text(settings, "shows") == "percent" {
+        if !c.answer.is_empty() && !c.failed && text(settings, "shows") == "percent" {
             if percent_of(c.answer) is .Some(amount) {
                 r.percent = amount
                 r.value = "$amount%"
