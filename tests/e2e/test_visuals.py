@@ -73,6 +73,15 @@ def segment(session, picture, key):
     return max(abs(a - b) for a, b in zip(pixel, want)) < 24
 
 
+def corner(picture):
+    return Image.open(io.BytesIO(picture)).convert("RGB").getpixel((1, 1))
+
+
+def darkened(picture, plain):
+    """Whether a key has a quarter of the light it has without a frame."""
+    return max(abs(a - b / 4) for a, b in zip(corner(picture), corner(plain))) < 8
+
+
 def config(last):
     """Profile Music moves and Still doesn't. The last key goes from one to the other."""
     return dict(profiles=[
@@ -101,10 +110,19 @@ def bars(s):
     helper = Helper(s)
     s.check("the helper is told the size of the deck", until(helper.told) == [dict(columns=5, rows=3)], helper.views)
     rest = settled(deck)
+    plain = dict(deck.images)
+    helper.frame([0] * 30)
+    dark = settled(deck)
+    s.check("a frame of nothing darkens the keys with bars", all(darkened(deck.images[k], plain[k]) for k in range(10)))
+    s.check("and lights none", not any(segment(s, deck.images[k], k) for k in range(10)))
+    s.check("and leaves the bottom row alone", all(deck.images[k] == plain[k] and dark[k] == rest[k] for k in range(10, 15)))
+    helper.frame([0] * 30)
+    s.check("another one draws nothing", settled(deck) == dark)
+    rest = dark
     helper.frame([100] * 30)
     s.check("a frame changes the keys with bars", until(lambda: all(deck.drawn[k] > rest[k] for k in range(10))))
     full = settled(deck)
-    s.check("and leaves the bottom row alone", all(full[k] == rest[k] for k in range(10, 15)), full - rest)
+    s.check("and still leaves the bottom row alone", all(full[k] == rest[k] for k in range(10, 15)), full - rest)
     s.check("the bars have their colours", all(segment(s, deck.images[k], k) for k in range(10)))
     pictures = dict(deck.images)
     helper.frame([100] * 30)
@@ -116,6 +134,11 @@ def bars(s):
     settled(deck)
     s.check("after many frames the last one is on the deck", deck.images == pictures)
     s.check("no view was sent in the meantime", helper.told() == [dict(columns=5, rows=3)], helper.views)
+
+    levels = [100, 88, 70, 92, 60, 48, 75, 55, 40, 58, 35, 22, 45, 18, 0]
+    helper.frame(levels + [min(100, n + 9) for n in levels])
+    settled(deck)
+    w.shot("bars.png")
 
     # A window that was closed shows bars that moved without it, although they are steady now.
     helper.frame([0] * 30)
@@ -145,12 +168,12 @@ def bars(s):
     s.check("a late frame draws nothing", settled(deck) == still)
     deck.tap(14)
     s.check("coming back asks for frames again", until(lambda: helper.told()[-1] == dict(columns=5, rows=3)), helper.views)
-    s.check("and starts without the old bars", settled(deck) and not any(segment(s, deck.images[k], k) for k in range(10)))
+    s.check("and starts without the old bars", settled(deck) and all(deck.images[k] == plain[k] for k in range(10)))
     helper.frame([100] * 30)
     s.check("until a frame arrives", until(lambda: all(segment(s, deck.images[k], k) for k in range(10))))
 
     helper.socket.close()
-    s.check("losing the helper clears the bars", until(lambda: not any(segment(s, deck.images[k], k) for k in range(10))))
+    s.check("losing the helper clears the bars", until(lambda: all(deck.images[k] == plain[k] for k in range(10))))
     helper = Helper(s)
     s.check("a new one is told what to do", until(helper.told) == [dict(columns=5, rows=3)], helper.views)
     themed = s.load()

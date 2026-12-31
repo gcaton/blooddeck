@@ -233,7 +233,23 @@ test "held and coloured keys stay still under the bars" {
     assert s.surface.lights[0].phase.is_none() && s.surface.lights[1].phase.is_none() && s.surface.lights[2].phase.is_some()
     s.held[1] = false
     assert s.advance_live() && s.surface.lights[1].phase.is_some() && s.surface.lights[1].changed && !s.surface.lights[2].changed
-    assert s.put_frame("visual:music", Vec.filled(30, 0u64)) && s.advance_live() && s.surface.lights[2].phase.is_none()
+    let before = s.surface.lights[2].cells.clone()
+    assert s.put_frame("visual:music", Vec.filled(30, 0u64)) && s.advance_live() && s.surface.lights[2].cells != before
+    assert s.surface.lights[0].phase.is_none()
+}
+
+test "a frame of nothing darkens the keys with bars once, until the frame is forgotten" {
+    let s = musical()?
+    for _ in 0..2u64 {
+        assert s.put_frame("visual:music", Vec.filled(30, 0u64)) && s.advance_live()
+        for key in 0..15u64 { assert s.surface.lights[key].phase.is_some() == (key < 10) }
+        let base = blooddeck.render.shade(.Empty, s.themed(5))
+        assert s.surface.lights[5].pixels[0] == ((base.0.to_u32() + 2) / 4).to_u8()
+        assert s.put_frame("visual:music", Vec.filled(30, 0u64)) && !s.advance_live()
+        s.forget_frame("visual:music")
+        assert s.advance_live() && !s.advance_live()
+        for l in s.surface.lights { assert l.phase.is_none() }
+    }
 }
 
 test "a visual's helper is told the size of the deck, but only while its bars can be seen" {

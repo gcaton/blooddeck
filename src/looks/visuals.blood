@@ -33,12 +33,12 @@ pub fn for_helper(name: str) -> Option<Visual> {
 /// How many numbers a frame has on this deck, or 0 if it can't show any.
 pub fn Visual.count(v: Visual, m: blooddeck.devices.Model) -> u64 { blooddeck.bars.count(m) }
 
-/// Everything a key's picture depends on, so equal cells need no redraw. Empty if nothing on it is lit.
+/// Everything a key's picture depends on, so equal cells need no redraw. Empty if it keeps its usual look.
 pub fn Visual.cells(v: Visual, m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
     blooddeck.bars.cells(m, key, values)
 }
 
-/// A key's RGBA picture on a background of `base`. The cells must not be empty.
+/// A key's RGBA picture, where `base` is its usual background. The cells must not be empty.
 pub fn Visual.pixels(v: Visual, m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
     blooddeck.bars.pixels(m, cells, p, base)
 }

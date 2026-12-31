@@ -180,7 +180,8 @@ pub fn State.put_frame(mut s: State, helper: str, values: Vec<u64>) -> bool {
     true
 }
 
-/// Only keys whose lit segments changed get new pixels. A held key or one
+/// Only keys whose lit segments changed get new pixels. The first frame also
+/// darkens the keys where nothing is lit. A held key or one
 /// with its own colour stays still, whatever the theme's `edges` says.
 pub fn State.advance_live(mut s: State) -> bool {
     let .Some(v) = s.visual() else { return false }

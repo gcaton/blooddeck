@@ -12,7 +12,8 @@ pub fn count(m: blooddeck.devices.Model) -> u64 {
 
 /// For each bar on the key, how many segments are lit and which one is its peak, counted
 /// from 1 at the foot, or 0 if that is on another key. Then the key's row, counted from 0
-/// at the lowest bars, and the number of rows with bars. Empty if nothing is lit.
+/// at the lowest bars, and the number of rows with bars. Empty for a key below the bars, or
+/// without a frame for this deck.
 pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
     let down = key / m.columns + 1
     if values.is_empty() || values.len() != count(m) || down >= m.rows { return [] }
@@ -20,18 +21,15 @@ pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64>
     let row = rows - down
     let below = row * DOWN
     let out: Vec<u64> = []
-    let any = false
     for i in 0..ACROSS {
         let bar = key % m.columns * ACROSS + i
         let level = height(values[bar], rows)
         let peak = height(values[m.columns * ACROSS + bar], rows)
         let lit = if level > below { std.num.min(level - below, DOWN) } else { 0 }
         let mark = if peak > below && peak <= below + DOWN { peak - below } else { 0 }
-        if lit > 0 || mark > 0 { any = true }
         out.push(lit)
         out.push(mark)
     }
-    if !any { return [] }
     out.push(row)
     out.push(rows)
     out
@@ -40,14 +38,18 @@ pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64>
 /// A value from 0 to 100 in segments of the whole picture, rounded.
 fn height(value: u64, rows: u64) -> u64 { (value * rows * DOWN + 50) / 100 }
 
+fn darken(part: u8) -> u8 { ((part.to_u32() + 2) / 4).to_u8() }
+
 /// The colour goes from the palette's trail at the foot of the whole picture to its crest at the top.
+/// Behind them the key's own `base` is mixed with three parts black, as some palettes have nearly the same colours in both.
 pub fn pixels(m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
     let side = m.side().to_u64()
+    let back = (darken(base.0), darken(base.1), darken(base.2))
     let out = Vec.filled(side * side * 4, 255u8)
     for i in 0..side * side {
-        out[i * 4] = base.0
-        out[i * 4 + 1] = base.1
-        out[i * 4 + 2] = base.2
+        out[i * 4] = back.0
+        out[i * 4 + 1] = back.1
+        out[i * 4 + 2] = back.2
     }
     let row = cells[ACROSS * 2]
     let last = cells[ACROSS * 2 + 1] * DOWN - 1
