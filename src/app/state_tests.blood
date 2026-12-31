@@ -233,8 +233,9 @@ test "held and coloured keys stay still under the bars" {
     assert s.surface.lights[0].phase.is_none() && s.surface.lights[1].phase.is_none() && s.surface.lights[2].phase.is_some()
     s.held[1] = false
     assert s.advance_live() && s.surface.lights[1].phase.is_some() && s.surface.lights[1].changed && !s.surface.lights[2].changed
-    let before = s.surface.lights[2].cells.clone()
-    assert s.put_frame("visual:music", Vec.filled(30, 0u64)) && s.advance_live() && s.surface.lights[2].cells != before
+    let .Some(v) = s.visual() else { fail NotFound {} }
+    let nothing = Vec.filled(30, 0u64)
+    assert s.put_frame("visual:music", nothing) && s.advance_live() && s.surface.lights[2].cells == v.cells(s.model, 2, nothing)
     assert s.surface.lights[0].phase.is_none()
 }
 
