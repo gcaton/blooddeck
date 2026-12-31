@@ -64,6 +64,12 @@ once frees its number for a new connection, which the window would take for the 
 **Keys are drawn offscreen** by `render.blood`, with the same text engine as the window, and encoded for the model in
 `devices.blood`. Plugins that show an amount send SVGs made by `meters.blood` and `faces.blood`.
 
+**Visuals** are animations that move with numbers from a helper process instead of the clock, see `visuals.blood`. Every round of
+the loop, `sync_visuals` in `visual_host.blood` starts or stops the helpers to match the config, and tells each the deck's size
+while its frames can be seen, or to stop. Its `set_frame`s are drawn by `State.advance_live`. `sync_deck` stops drawing moving keys
+after 25 ms so that presses are handled, then goes on in the next round with the newest frame. Tests must never start the real
+`pw-record`, which would listen to the computer: `harness.py` puts a silent stand-in first in `PATH`, which a test can replace.
+
 **Capabilities.** Functions list what they touch in `needs { ... }`, so a new effect has to be added all the way up to `main`.
 C functions beyond what `std` declares must also be named in `ffi` in `package.blood`.
 
