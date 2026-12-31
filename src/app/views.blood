@@ -1722,7 +1722,7 @@ fn draw_power(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32) {
         draw_tip(mut v, "deck-only", "Desktop idle time is unavailable. Only deck activity resets the timer.")
     }
     if off && s.icon.screen.value.is_none() && s.icon.screen.serial == 0 {
-        draw_tip(mut v, "no-lock", "This desktop isn’t reporting screen locks.")
+        draw_tip(mut v, "no-lock", if s.power.mode == .Off { "Can't check for unlock. Switch this setting off to wake the keys." } else { "This desktop isn’t reporting screen locks." })
     }
     if s.power.mode == .Dim {
         let level = s.power.mode.level(s.config.brightness, false) ?? 0

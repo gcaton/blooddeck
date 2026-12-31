@@ -12,7 +12,7 @@ with Session() as s:
     app = s.start()
     w = Window(s, app)
     s.check("GNOME draws the title bar", until(lambda: "_NET_FRAME_EXTENTS(CARDINAL) = 0, 0, 0, 0" not in (x := w.xprop("-id", str(w.id), "_NET_FRAME_EXTENTS")) and "=" in x))
-    until(lambda: len(deck.drawn) == 15)
+    assert until(lambda: len(deck.images) == 15 and not deck.blank())
     deck.tap(0)
     until(seen.exists)
     time.sleep(0.2)
@@ -21,6 +21,9 @@ with Session() as s:
     time.sleep(0.3)
     w.close()
     s.check("closing the window hides it", until(lambda: w.find() is None) and app.alive())
+    seen.unlink()
+    deck.tap(0)
+    s.check("the hidden app keeps the keys visible and working", until(seen.exists) and not deck.blank())
     path = s.folder / "run/blooddeck.sock"
     with socket.socket(socket.AF_UNIX) as plugin:
         plugin.settimeout(3)
@@ -40,6 +43,7 @@ with Session() as s:
     s.check("a visible window stays open on relaunch", other.exit_code() == 0 and w.find() == w.id and app.alive())
     s.desktop.tray_quit()
     s.check("the tray menu quits", app.exit_code() == 0, app.process.poll())
+    s.check("Quit clears every key", until(deck.blank, 1))
     s.check("and says so", "quitting, Quit was chosen in the tray menu" in app.log.read_text())
 
     # A host from before launcher support reads to EOF without acknowledging.
@@ -61,6 +65,7 @@ with Session() as s:
     # Closing that listener left a stale socket, as after a crash.
     app = s.start("--hidden")
     s.check("a new session can replace a stale socket", until(lambda: len(s.desktop.tray_items) == 2))
+    s.check("restarting in the tray redraws the keys", until(lambda: not deck.blank()))
     # An unfinished external edit must not prevent reaching the running app.
     saved = s.config.read_text()
     s.save("{")
@@ -70,7 +75,14 @@ with Session() as s:
     s.save(saved)
     app.process.send_signal(signal.SIGTERM)
     s.check("SIGTERM quits and says so", app.exit_code() == 0 and "quitting, got signal 15" in app.log.read_text(), app.process.poll())
+    s.check("SIGTERM clears every key", until(deck.blank, 1))
     s.check("the socket is cleaned up", not path.exists())
+
+    app = s.start("--hidden")
+    assert until(lambda: not deck.blank())
+    app.process.send_signal(signal.SIGHUP)
+    s.check("a terminal hangup clears the keys and releases the socket",
+            app.exit_code() == 0 and until(deck.blank, 1) and not path.exists())
 
     s.save("{")
     other = s.start()
@@ -87,6 +99,22 @@ with Session() as s:
     app = s.start("--hidden")
     w = Window(s, app)
     s.check("without a tray the window shows even if asked to hide", True)
-    time.sleep(0.5)
+    assert until(lambda: not deck.blank())
+    w.click_key(0)
+    w.fill("side/form/name/label", "draft")
+    external = s.load()
+    external["profiles"][0]["keys"][0]["label"] = "other"
+    s.save(external)
     w.close()
     s.check("closing it then quits and says so", app.exit_code() == 0 and "there is no tray icon" in app.log.read_text(), app.process.poll())
+    s.check("quitting with a pending edit preserves an external change", s.load() == external)
+    s.check("closing without a tray clears every key", until(deck.blank, 1))
+
+    # A failed launch should leave the blank deck alone and release the socket.
+    del s.env["DISPLAY"], s.env["WAYLAND_DISPLAY"]
+    before = deck.drawn.copy()
+    started = s.folder / "started"
+    s.save(dict(profiles=[dict(name="main", keys=[])], plugins=[dict(name="example", run=["touch", str(started)])]))
+    app = s.start()
+    s.check("a missing display stops startup before drawing or running plugins",
+            app.exit_code() == 2 and not path.exists() and deck.drawn == before and not started.exists())

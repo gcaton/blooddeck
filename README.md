@@ -199,9 +199,14 @@ work during a drag, including when dragging from the library.
 Open **Settings** from the window or tray to check the connected model and firmware, adjust brightness,
 choose a startup profile, open the config folder or check the app version. **Credits and licences**
 opens the [third-party notices](THIRD-PARTY-NOTICES.md).
-By default, closing the window hides it in the tray. Open blooddeck again or choose **Show window**
-in the tray to return to the same window. Choose **Quit** under **When I close the window** to exit
-instead. Without a tray icon, closing always quits.
+
+By default, closing the window hides it in the tray and the keys keep working. Open blooddeck again
+or choose **Show window** in the tray to return to the same window. To exit, choose **Quit** in the
+tray or set **When I close the window** to **Quit**. Without a tray icon, closing always quits.
+
+On a normal quit, blooddeck finishes pending autosaves and blanks every key on the connected deck.
+If the app crashes or is forcibly killed, the last pictures can remain on the keys. Reopen blooddeck
+to make them work again.
 
 **Profile on startup** offers **First profile**, **Last used** and each named profile. Last used
 remembers switches from the deck and the window in a private `last-profile` file beside `config.json`.
@@ -213,11 +218,12 @@ when the screen locks. Both are off by default. Idle brightness is half the sele
 up and capped at 10%. The deck wakes when you use the desktop or press a key. The press still works.
 If you haven't set a brightness, the deck wakes at 100%.
 
-Locking turns brightness down to zero, blanks the pictures, cancels holds and pending multi-action
-steps, and ignores deck presses until unlock. The desktop needs to report its state over D-Bus.
+Locking turns brightness down to zero, blanks the pictures, cancels holds, macros and pending
+multi-action steps, and ignores deck presses until unlock. The desktop needs to report its state over D-Bus.
 Blooddeck checks GNOME's IdleMonitor and ScreenSaver interfaces and the freedesktop ScreenSaver
 interface used by Plasma. If idle time is unavailable the timer follows the deck alone. Settings
-warns if lock detection is unavailable.
+warns if lock detection is unavailable. If the connection drops while locked, the keys stay off
+until the desktop reports an unlock or you disable **Turn keys off when the screen locks**.
 
 For the native app, turn on **Start at login, in the tray** in Settings. The command-line
 equivalents are `just autostart-on` and `just autostart-off`. For Flatpak, add
@@ -755,8 +761,9 @@ a mistake. The list hides waits you've chosen to skip.
 | `scrollup`, `scrolldown` | Scrolls one notch |
 | `300ms` | Waits, up to `60000ms` |
 
-A press plays them once, over and over while held, or until the next press. Pressing a key that plays stops it.
-So does switching the profile. Select a step to move it earlier or later. A final wait counts before
+A press plays them once, over and over while held, or until the next press. Pressing a playing macro
+key again, switching profiles, unplugging the deck or blanking it on lock stops playback.
+Select a step to move it earlier or later. A final wait counts before
 the next round, along with the gap between rounds (50–60000 ms). **Skip them** leaves out the recorded waits.
 
 - Recording covers only the red box. Watching the whole desktop would need read access to every keyboard,

@@ -1,4 +1,5 @@
 """Drive idle time and lock signals without changing the real desktop."""
+import signal
 import subprocess
 import threading
 import time
@@ -19,7 +20,8 @@ class Screen:
         path = s.folder / "run/screen"
         config = s.folder / "screen.conf"
         config.write_text(BUS_CONFIG.format(path=path))
-        s.desktop.processes.append(subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork"], env=s.env))
+        self.daemon = subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork"], env=s.env)
+        s.desktop.processes.append(self.daemon)
         assert until(path.exists)
         self.address = s.env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={path}"
         self.ready = threading.Event()
@@ -53,10 +55,12 @@ class Screen:
 with Session() as s:
     screen = Screen(s)
     mark = s.folder / "pressed"
+    typed = s.folder / "typed"
     s.save(dict(profiles=[dict(name="main", keys=[dict(key=0, color="#dd0000", run=["touch", str(mark)]),
                                                   dict(key=1, color="#008800"),
-                                                  dict(key=2, sequence=[dict(key=0, profile="main", delay_ms=1500)])])],
-                brightness=65))
+                                                  dict(key=2, sequence=[dict(key=0, profile="main", delay_ms=1500)]),
+                                                  dict(key=3, plugin="macro", settings=dict(steps="a", repeat="toggle", interval=100))])],
+                plugins=[dict(name="macro")], brightness=65))
     deck, app = s.plug_in(), s.start()
     w = Window(s, app)
     assert until(lambda: len(deck.images) == 15)
@@ -80,37 +84,51 @@ with Session() as s:
     mark.unlink()
     time.sleep(1.2)
     s.check("the next idle report cannot undo a deck wake", not w.place(POWER + "dimmed"))
+    deck.tap(3)
+    assert until(lambda: typed.stat().st_size >= 192)
     initial = deck.images[2]
     deck.tap(2)
     assert until(lambda: deck.images[2] != initial)
     screen.lock(True)
 
-    def blank():
-        return len(deck.images) == 15 and all(max(deck.middle(i)) < 4 for i in range(15))
-
-    s.check("locking immediately blacks out all keys", until(blank, 3))
+    s.check("locking immediately blacks out all keys", until(deck.blank, 3))
     deck.tap(0)
+    stopped = typed.stat().st_size
     time.sleep(1.2)
+    s.check("locking stops a repeating macro even after releasing its key", typed.stat().st_size == stopped)
     s.check("locking cancels an outstanding multi-action delay", not mark.exists())
     s.check("a locked press is ignored and temporary levels were never saved",
-            not mark.exists() and blank() and s.config.read_bytes() == before)
+            not mark.exists() and deck.blank() and s.config.read_bytes() == before)
+    seen = deck.drawn.copy()
     c = s.load()
     c["profiles"][0]["keys"][1]["color"] = "#0000dd"
     s.save(c)
     time.sleep(1.5)
-    s.check("reloading the config while locked leaves keys blank", blank())
+    s.check("reloading the config and plugin icons while locked leaves the blank keys alone",
+            deck.blank() and deck.drawn == seen, deck.drawn - seen)
     screen.lock(False)
     s.check("unlock draws the current keys", until(lambda: deck.middle(1)[2] > 150))
     deck.tap(0)
     s.check("new presses work after unlock", until(mark.exists))
+    s.check("unlocking does not resume the macro", typed.stat().st_size == stopped)
     w.close()
-    assert app.exit_code() == 0
+    assert app.exit_code() == 0 and until(deck.blank)
     screen.lock(True)
-    seen = deck.drawn[0]
+    seen = deck.drawn.copy()
     app = s.start()
     w = Window(s, app)
     s.check("a session already locked at startup also stays dark",
-            until(lambda: deck.drawn[0] > seen and blank()) and deck.drawn[0] == seen + 1)
+            until(lambda: all(deck.drawn[i] > seen[i] for i in seen)) and deck.blank())
+    app.process.send_signal(signal.SIGINT)
+    s.check("quitting while locked leaves the blank keys alone",
+            app.exit_code() == 0 and all(deck.drawn[i] == seen[i] + 1 for i in seen), deck.drawn - seen)
+    before = deck.drawn.copy()
+    app = s.start()
+    w = Window(s, app)
+    assert until(lambda: deck.drawn[0] > before[0] and deck.blank())
+    deck.unplug()
+    deck = s.plug_in()
+    s.check("a freshly connected deck is blanked while locked", until(deck.blank))
     screen.lock(False)
     s.check("the restarted app wakes too", until(lambda: deck.middle(1)[2] > 150))
     w.click_on("deck/top/settings")
@@ -123,3 +141,13 @@ with Session() as s:
     s.check("disabling both stops queries and ignores subsequent locks",
             len(screen.queries) == count and deck.middle(1)[2] > 150 and
             "dim_after_minutes" not in s.load() and "off_when_locked" not in s.load())
+
+    mark.unlink()
+    w.click_on(POWER + "segments/pick1")
+    assert until(deck.blank)
+    screen.daemon.terminate()
+    assert until(lambda: w.place(POWER + "no-lock"))
+    deck.tap(0)
+    s.check("losing the session bus while locked keeps the keys blank and inactive", deck.blank() and not mark.exists())
+    w.click_on(POWER + "segments/pick0")
+    s.check("turning off blanking explicitly wakes the deck", until(lambda: deck.middle(1)[2] > 150))

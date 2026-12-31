@@ -338,9 +338,18 @@ pub fn serve() needs { std.sys.Unix, std.sys.Net, std.sys.Env, std.sys.Fs, std.s
         if std.sys.Net.recv(fd, mut chunk)? == 0 { return }
         let .Some(messages) = peer.from_host(chunk.view_of()) else { return }
         for m in messages {
-            if m.event == "cancel" && m.ticket is .Some(ticket) && ticket != 0 {
+            if m.event == "cancel" {
+                // Direct presses have ticket zero. A multi-action step
+                // gets its own cancellation with the matching ticket.
+                let ticket = m.ticket ?? 0
                 for p in mut playing {
-                    if p.ticket == ticket { p.release(raw)? }
+                    if p.ticket != ticket { continue }
+                    p.release(raw)?
+                    if ticket == 0 {
+                        for k in keys {
+                            if k.key == p.key { k.show(fd, false, raw >= 0)? }
+                        }
+                    }
                 }
                 playing.retain { p => p.ticket != ticket }
                 continue

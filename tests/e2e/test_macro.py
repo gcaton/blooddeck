@@ -173,4 +173,15 @@ with Session() as s:
     deck.tap(0)
     s.check("returning restores the original macro without restarting",
             until(lambda: typed.stat().st_size >= before + 288) and s.processes("--plugin macro") == first)
+    deck.unplug()
+    time.sleep(.3)
+    stopped = typed.stat().st_size
+    time.sleep(.45)
+    s.check("unplugging stops a macro that needs another press to stop", typed.stat().st_size == stopped)
+    deck = s.plug_in()
+    assert until(lambda: len(deck.images) == 15)
+    s.check("reconnecting alone does not resume playback", typed.stat().st_size == stopped)
+    before = typed.stat().st_size
+    deck.tap(0)
+    s.check("a fresh press starts playback after reconnecting", until(lambda: typed.stat().st_size >= before + 192))
     deck.tap(0)

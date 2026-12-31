@@ -259,6 +259,11 @@ fn request_window(fd: std.os.Fd) -> bool needs { std.sys.Net, std.os.Libc } {
     }
 }
 
+fn declare_window(mut sh: ui.app.Shell<ui.app.Main, Msg>, visible: bool) {
+    sh.window_with(ui.app.MAIN, "blooddeck", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(MIN_WIDTH, MIN_HEIGHT)), visible }, capacity: 4096 })
+    sh.on_close(.WindowClosed)
+}
+
 fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc, blooddeck.hotkey.Uinput, blooddeck.titlebar.CEnv, ui.WindowHost } fails { std.sys.IoError, std.Malformed, std.json.Bad, blooddeck.config.Invalid } {
     let config_path = std.path.join(std.sys.config_dir() ?? ".", "blooddeck/config.json")
     let at = Places {
@@ -302,18 +307,12 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
     s.sandboxed = blooddeck.sandbox.is_inside()
 
     // Opened before anything starts a thread, since threads must inherit the blocked signals.
-    let signals = std.sys.Signals.open([.Term, .Int])?
+    let signals = std.sys.Signals.open([.Term, .Int, .Hup])?
     defer signals.close() catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("could not stop watching signals: $kind") }
     let signal_fd: i32 = if std.sys.Signals.poll_fd(signals) is .Some(fd) { fd.raw_fd() } else { -1 }
 
     load_icons(mut s, at.config_dir)
     find_deck(mut s)
-    ready_keyboard(mut s)
-    for p in s.config.plugins {
-        s.runs.push(blooddeck.supervisor.Run.new(p))
-    }
-    tend_plugins(mut s, at.socket)
-
     let fonts = blooddeck.fonts.unpack(std.path.parent(at.socket) ?? "/tmp")
     defer blooddeck.fonts.remove(fonts)
     let renderer = blooddeck.render.Renderer.open(s.model.side(), fonts)
@@ -328,9 +327,6 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
         std.Malformed { .. } => blooddeck.tray.Tray { fd: -1 }
     }
     s.visible = !hidden || s.icon.fd < 0
-    // Don't flash the active profile when starting in a locked session.
-    s.power.checking = s.config.off_when_locked == .Some(true) && s.icon.fd >= 0
-    update_power(mut s)
     let listen_fd = listener.borrow().raw_fd()
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -338,10 +334,27 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
     for f in fonts {
         r.font(f.face, f.path, f.weight)
     }
+    // Even a hidden session needs a window to watch its file descriptors.
+    // Check it before starting plugins or sending anything to the keys.
+    declare_window(mut r.sh, s.visible)
+    r.reconcile_windows()
+    if !r.is_open(ui.app.MAIN) {
+        std.sys.Stdio.eprintln("could not open a window")
+        return 2
+    }
+    ready_keyboard(mut s)
+    for p in s.config.plugins {
+        s.runs.push(blooddeck.supervisor.Run.new(p))
+    }
+    tend_plugins(mut s, at.socket)
+    // Don't flash the active profile when starting in a locked session.
+    s.power.checking = s.config.off_when_locked == .Some(true) && s.icon.fd >= 0
+    update_power(mut s)
     // Only the tests ask where things are.
     let places = std.sys.Env.var("BLOODDECK_PLACES") ?? ""
     // Why the app is about to quit.
     let reason = ""
+    let exit_code: u8 = 0
     let running = true
     while running {
         if s.show_effects() { r.sample_clock() }
@@ -360,8 +373,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
         running = r.next(
             mut s,
             { s, mut sh =>
-                sh.window_with(ui.app.MAIN, "blooddeck", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(MIN_WIDTH, MIN_HEIGHT)), visible: s.visible }, capacity: 4096 })
-                sh.on_close(.WindowClosed)
+                declare_window(mut sh, s.visible)
                 if signal_fd >= 0 { sh.fd(signal_fd, .SignalReady) }
                 if s.icon.fd >= 0 { sh.fd(s.icon.fd, .TrayReady) }
                 if s.deck >= 0 { sh.fd(s.deck, .DeckReady) }
@@ -408,6 +420,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                             use_config(mut s, config_text, s.profile_name(), at)
                             // The changes made here may not fit what is in the file now.
                             s.history = []
+                            s.history_field = ""
                             if s.config_error.is_empty() && (s.panel == .EditKey || s.panel == .PickIcon) {
                                 if s.editor.is_changed() {
                                     let found = blooddeck.catalog.look_around()
@@ -559,7 +572,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
                         s.typed_field = "${s.editor.profile} ${s.editor.key} $field"
                     }
                     .Settle => {
-                        if s.typed == 1 && s.recorder.is_none() && !s.editor.is_unfinished() {
+                        if s.typed == 1 && can_autosave(s) {
                             let field = s.typed_field.clone()
                             let _ = save_form(mut s, mut config_text, field, at)
                         }
@@ -757,29 +770,33 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
             r.wake_now()
         }
         if r.has_open_error(ui.app.MAIN) {
-            std.sys.Stdio.eprintln("could not open a window")
-            return 2
+            reason = "could not open a window"
+            exit_code = 2
+            break
         }
     }
     if reason.is_empty() { reason = "the window system asked for it" }
     std.sys.Stdio.eprintln("blooddeck: quitting, $reason")
-    if s.transfer.pid > 1 { blooddeck.launch.stop(s.transfer.pid) }
-    clear_transfer(mut s)
-    save_last_profile(mut s, last_path, mut last)
-    if s.power.mode == .Dim {
-        s.power.mode = .Normal
-        dim(mut s, true)
-    }
-    if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
-    let _ = save_brightness(mut s, config_text, at.config)
-    if !s.unsaved.is_empty() { std.sys.Stdio.eprintln("blooddeck: some plugin settings could not be saved") }
+    // Let plugins release held inputs while we clear the keys and save.
     for p in s.peers {
         let _ = std.os.Libc.shutdown(p.fd, SHUT_RDWR) catch { std.os.Errno { .. } => 0 }
     }
     for r in s.runs {
         finish_child(r, s.has_peer(r.name))
     }
-    0
+    finish_deck(mut s)
+    if s.transfer.pid > 1 { blooddeck.launch.stop(s.transfer.pid) }
+    clear_transfer(mut s)
+    save_last_profile(mut s, last_path, mut last)
+    if s.typed > 0 && can_autosave(s) && s.editor.is_changed() {
+        try { config_text = write_key(mut s, config_text, at.config)? } catch {
+            blooddeck.config.Invalid { reason } => std.sys.Stdio.eprintln("blooddeck: could not save the last key edit: $reason")
+        }
+    }
+    if save_settings(mut s, config_text, at.config) is .Some(next) { config_text = next }
+    let _ = save_brightness(mut s, config_text, at.config)
+    if !s.unsaved.is_empty() { std.sys.Stdio.eprintln("blooddeck: some plugin settings could not be saved") }
+    exit_code
 }
 
 pub fn main() -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.ProcSys, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.os.Libc } {

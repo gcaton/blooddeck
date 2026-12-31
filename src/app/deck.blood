@@ -1,14 +1,27 @@
 /// Finding the deck, reading its keys and drawing them, and the virtual keyboard.
 namespace blooddeck.window
 
-/// Forgets an unplugged deck. Keys that were down count as released.
+/// A locked or disconnected deck can't deliver a release or the next
+/// press that would stop a repeating macro.
+fn cancel_presses(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
+    for key in 0..s.held.len() {
+        if s.held[key] { key_event(mut s, "", key, "key_cancel") }
+    }
+    let lost: Vec<i32> = []
+    for p in s.peers {
+        if p.name != "macro" || !p.contexts || blooddeck.catalog.meant(s.config, p.name).is_none() { continue }
+        if !tell(p, blooddeck.plugins.key_event("cancel", 0)) { lost.push(p.fd) }
+    }
+    for fd in lost { drop_peer(mut s, fd) }
+}
+
+/// Forget the physical key states too when the deck goes away.
 fn lose_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
     if s.deck < 0 { return }
     s.closing.push(s.deck)
     s.deck = -1
-    for key in s.set_held(Vec.filled(blooddeck.devices.MOST_KEYS, false)) {
-        key_event(mut s, "", key, "key_cancel")
-    }
+    cancel_presses(mut s)
+    s.held = Vec.filled(blooddeck.devices.MOST_KEYS, false)
 }
 
 /// Opens the deck if one is there. A deck that was just plugged in can refuse for a moment, until
@@ -20,6 +33,7 @@ fn find_deck(mut s: blooddeck.state.State) needs { std.sys.Fs, std.sys.Env, std.
             s.model = blooddeck.devices.by_product(found.model.product) ?? blooddeck.devices.usual()
             s.prepare_surface(true)
             s.forget_drawn()
+            s.blanked = false
             s.firmware = blooddeck.hid.firmware(s.deck, s.model) catch { std.os.Errno { code } => "unknown (errno $code)" }
             s.dimmed = .None
         }
@@ -43,13 +57,12 @@ fn update_power(mut s: blooddeck.state.State, tick: bool = false) needs { std.os
     let pending = screen.value.is_none() && screen.serial != 0
     if s.power.checking && pending { return }
     s.power.checking = false
-    let locked = lock && screen.value == .Some(1)
+    // Keep a confirmed lock through a lost connection to the desktop.
+    let locked = lock && (screen.value == .Some(1) || (old == .Off && screen.value.is_none()))
     if old == .Off && !locked { s.power.wake() }
     s.power.mode = s.power.next(minutes, s.icon.idle.value, locked)
     if old != .Off && s.power.mode == .Off {
-        for key in 0..s.held.len() {
-            if s.held[key] { key_event(mut s, "", key, "key_cancel") }
-        }
+        cancel_presses(mut s)
         if s.sequence.waiting >= 0 || s.sequence.pause_ms != 0 {
             cancel_waiting(mut s)
             s.labels[s.sequence.key] = s.sequence.label.clone()
@@ -106,7 +119,11 @@ fn deck_input(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc
 /// Draws every deck key whose picture is out of date.
 fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) needs { std.sys.ProcSys, std.os.Libc, ui.WindowHost } {
     if s.deck < 0 || s.model.pixels == 0 || s.power.checking { return }
-    if s.power.mode == .Off { return blank_deck(mut s) }
+    if s.power.mode == .Off {
+        if !blank_deck(mut s) { lose_deck(mut s) }
+        return
+    }
+    s.blanked = false
     r.fit(s.model.side())
     for key in 0..s.model.keys() {
         let paint = blooddeck.render.Paint { look: s.look(key), color: s.color_on(key) }
@@ -138,18 +155,29 @@ fn sync_deck(mut s: blooddeck.state.State, mut r: blooddeck.render.Renderer) nee
 
 /// Some decks remain readable at their lowest brightness. Send an actual
 /// black frame, and leave it in place across plugin and animation updates.
-fn blank_deck(mut s: blooddeck.state.State) needs { std.sys.ProcSys, std.os.Libc } {
-    let pixels: Vec<u8> = []
+fn blank_deck(mut s: blooddeck.state.State) -> bool needs { std.os.Libc } {
+    if s.blanked { return true }
+    let side = s.model.side().to_u64()
+    let pixels = blooddeck.art.key_picture(s.model, Vec.filled(side * side * 4, 0u8)) ?? return false
     for key in 0..s.model.keys() {
-        if s.drawn[key] == "off" { continue }
-        if pixels.is_empty() {
-            let side = s.model.side().to_u64()
-            pixels = blooddeck.art.key_picture(s.model, Vec.filled(side * side * 4, 0u8)) ?? return
-        }
-        blooddeck.hid.draw(s.deck, s.model, key, pixels) catch {
-            std.os.Errno { .. } => return lose_deck(mut s)
-        }
-        s.drawn[key] = "off"
+        blooddeck.hid.draw(s.deck, s.model, key, pixels) catch { std.os.Errno { .. } => return false }
+    }
+    s.forget_drawn()
+    s.blanked = true
+    true
+}
+
+/// The keys keep their last pictures after the app exits. Blank them
+/// before restoring brightness so a locked profile never flashes up.
+fn finish_deck(mut s: blooddeck.state.State) needs { std.os.Libc, std.sys.Stdio } {
+    if s.deck < 0 || s.model.pixels == 0 { return }
+    if !blank_deck(mut s) {
+        std.sys.Stdio.eprintln("blooddeck: could not clear the deck")
+        return
+    }
+    if s.power.mode != .Normal {
+        s.power.mode = .Normal
+        dim(mut s, true)
     }
 }
 

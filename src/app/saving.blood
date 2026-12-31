@@ -82,6 +82,19 @@ fn change(s: blooddeck.state.State, text: str, config_path: str, edit: |mut bloo
     }?
 }
 
+fn can_autosave(s: blooddeck.state.State) -> bool {
+    (s.panel == .EditKey || s.panel == .PickIcon) && s.recorder.is_none() && !s.editor.is_unfinished()
+}
+
+/// Write just the key. On quit there's no need to reload it or restart plugins.
+fn write_key(mut s: blooddeck.state.State, text: str, path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { blooddeck.config.Invalid } {
+    if s.editor.launcher() is .Some(i) {
+        let loaded = s.icon_called(s.editor.apps[i].icon).is_some()
+        s.editor.apps[i].check_icon(loaded)
+    }
+    save(s.config_error, text, path) { now => s.editor.apply(now)? }?
+}
+
 /// Saves the form that edits a key. On a mistake the form says why. `field` is what is still being typed
 /// in, or empty when that is over.
 fn save_form(mut s: blooddeck.state.State, mut text: str, field: str, at: Places) -> bool needs { std.sys.Clock, std.sys.ProcSys, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, blooddeck.hotkey.Uinput } {
@@ -106,11 +119,7 @@ fn save_form(mut s: blooddeck.state.State, mut text: str, field: str, at: Places
             s.editor.show_app(login.url)
             service_event(mut s, "retry")
         }
-        if s.editor.launcher() is .Some(i) {
-            let loaded = s.icon_called(s.editor.apps[i].icon).is_some()
-            s.editor.apps[i].check_icon(loaded)
-        }
-        save(s.config_error, text, at.config) { now => s.editor.apply(now)? }?
+        write_key(mut s, text, at.config)?
     } catch {
         blooddeck.config.Invalid { reason } => {
             s.editor.error = reason

@@ -129,6 +129,16 @@ class Deck:
         """The colour in the middle of a key."""
         return Image.open(io.BytesIO(self.images[key])).convert("RGB").getpixel((self.model.pixels // 2,) * 2)
 
+    def blank(self):
+        """Every screen has received a black picture, allowing for JPEG rounding."""
+        for key in range(self.model.columns * self.model.rows):
+            if key not in self.images:
+                return False
+            picture = Image.open(io.BytesIO(self.images[key])).convert("RGB")
+            if any(high > 3 for _, high in picture.getextrema()):
+                return False
+        return True
+
     def unplug(self):
         os.unlink(self.link)
         self.stop = True

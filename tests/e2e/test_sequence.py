@@ -33,6 +33,7 @@ with Session() as s:
                 before = typed.read_bytes()
                 send(event="cancel", ticket=80)
                 send(event="invoke", ticket=81, settings=dict(steps="900ms, z"))
+                send(event="cancel")  # Only playback started by pressing a macro key.
                 send(event="cancel", ticket=80)
                 done = json.loads(stream.readline())
                 s.check("timeout cancels only the matching playback", done["ticket"] == 81 and

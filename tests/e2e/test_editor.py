@@ -109,6 +109,21 @@ with Session() as s:
     s.check("a key on another profile is edited", until(lambda: s.entry(0, 1)["label"] == "other") and s.entry(0)["label"] == "hello")
     s.check("little work with the form open", (busy := app.ticks(4)) < 40, f"{busy} ticks in 4 s")
     s.check("still running", app.alive(), app.process.poll())
+    shown = deck.images[0]
+    w.fill(LABEL, "first")
+    assert until(lambda: s.entry(0, 1)["label"] == "first" and deck.images[0] != shown)
+    changed = s.load()
+    changed["profiles"][1]["keys"][0]["label"] = "external"
+    shown = deck.images[0]
+    s.save(changed)
+    assert until(lambda: deck.images[0] != shown)
+    w.fill(LABEL, "next")
+    assert until(lambda: s.entry(0, 1)["label"] == "next")
+    w.click_on(UNDO)
+    s.check("typing in the same field after a reload starts a new undo", s.entry(0, 1)["label"] == "external")
+    w.fill(LABEL, "last")
+    s.desktop.tray_quit()
+    s.check("quitting before autosave keeps the final label", app.exit_code() == 0 and s.entry(0, 1)["label"] == "last")
 
 # Command Status keeps an interval draft until Enter, giving the one-second
 # reload time to bring in another program's edit before the draft is saved.

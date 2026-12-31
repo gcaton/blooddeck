@@ -167,6 +167,9 @@ pub struct State {
     child_env: Vec<str> = []
     /// What each deck key shows; empty means unknown.
     drawn: Vec<str> = []
+    /// The whole deck is black. Plugin and theme changes can invalidate
+    /// individual pictures in `drawn` without changing this.
+    blanked: bool = false
     status: str = ""
     /// Survives ordinary status changes until the plugin confirms recovery.
     mute_pending: bool = false

@@ -173,6 +173,9 @@ A plugin that exits or fails to launch is tried again after 1 second, then 2, 4 
 Bad JSON, or not reading its messages, ends the connection and restarts the plugin. Removing
 it from the config, or quitting the app, stops it and everything it started.
 
+Closing the window to the tray keeps the plugin session running. On quit the host clears the
+physical keys itself. Treat a disconnect as the end of any holds, even without a final `key_cancel`.
+
 **Settings → Plugin health** tracks the connection separately from successful key updates.
 Add an optional short `problem` string to `set_reading` or a standalone `set_label` to report a
 failure, for example `{"event":"set_label","key":2,"label":"Offline","problem":"No server reply."}`.
@@ -252,8 +255,11 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   `{"event":"complete","ticket":17}` after finishing ticket 17, or include a non-empty `label` with
   the failure reason. The host accepts only the pending ticket from the selected connection.
   On a macro or OBS timeout or when blanking the keys on lock, the host sends `cancel` with
-  the outstanding ticket. Stop outstanding
-  work and release any held inputs. OBS supports `scene` with a selected scene, `start-recording`
+  the outstanding ticket. Stop outstanding work and release any held inputs.
+  The bundled macro plugin also receives `cancel` without a ticket when the deck is unplugged or
+  blanked on lock. This stops playback started directly by a key, including repeats waiting for a
+  second press. A multi-action step still needs its own ticket to cancel it.
+  OBS supports `scene` with a selected scene, `start-recording`
   and `stop-recording`. It checks current state, sends at most one change and matches the request ID
   on the confirmation. A lost connection drops the action, even if OBS reconnects.
   Only bundled actions explicitly allowed by `Config.can_use` can be steps.

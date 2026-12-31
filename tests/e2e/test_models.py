@@ -27,7 +27,7 @@ with Session(model) as s:
     ran = s.folder / "ran"
     last = count - 1
     # The first key is red. One key is on no deck this size, and has to survive an edit.
-    s.save({"profiles": [{"name": "main", "keys": [
+    s.save({"quit_on_close": True, "profiles": [{"name": "main", "keys": [
         {"key": 0, "color": "#ff0000"}, {"key": last, "label": "L", "run": ["touch", str(ran)]},
         {"key": 35, "label": "far"}]}]})
     deck = s.plug_in()
@@ -63,6 +63,12 @@ with Session(model) as s:
     else:
         time.sleep(1.5)
         s.check(f"{name}: themes don't try to draw on the pedal", app.alive() and not deck.drawn)
+    w.close()
+    assert app.exit_code() == 0
+    if model.pixels:
+        s.check(f"{name}: quitting during an animation clears every key", until(deck.blank, 1))
+    else:
+        s.check(f"{name}: quitting sends no pictures", not deck.drawn)
 
 if name == "XL":
     # Without a device the window starts at 15 keys. Only the XL can show
