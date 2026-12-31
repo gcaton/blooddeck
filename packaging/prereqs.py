@@ -108,6 +108,7 @@ def missing_packages(args):
             tool("/usr/bin/date", "coreutils")
             need(Path("/usr/share/zoneinfo/UTC").is_file(), "time zone data", "tzdata")
         tool("wpctl", "wireplumber")
+        tool("pw-record", "pipewire-utils", "pipewire-bin")
         for name in ("busctl", "systemd-inhibit", "systemctl"):
             tool(name, "systemd")
         tool("notify-send", "libnotify", "libnotify-bin")

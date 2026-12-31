@@ -102,7 +102,6 @@ has separate rules for Elgato devices, virtual keyboard input and monitor contro
 
 Add `--check` to any of these to report missing items without installing them. Host packages use
 DNF on Fedora or APT on Debian and Ubuntu. See [packaging](packaging/README.md) for details.
-None of them checks for `pw-record`, which the [Music animation](#music-animation) needs.
 
 ## The window
 
@@ -293,8 +292,8 @@ them on. After changing to another size, add the template again. The Pedal has n
 no bars and isn't offered the template.
 
 The bars follow whatever plays through the default output, including when you change it. They need
-`pw-record` on the host, from `pipewire-utils` on Fedora or `pipewire-bin` on Debian and Ubuntu. If it is
-missing or can't start, the bars stay flat, the theme form says so and the app tries again every five seconds.
+`pw-record` on the host, from `pipewire-utils` on Fedora or `pipewire-bin` on Debian and Ubuntu.
+`just prereqs --plugins` installs it. If it is missing or can't start, the bars stay flat, the theme form says so and the app tries again every five seconds.
 
 blooddeck listens only while the current profile shows the bars, on the deck or in the open window. It
 stops on other profiles and while the keys are off on lock. The sound is never saved.
