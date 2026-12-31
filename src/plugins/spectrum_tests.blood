@@ -30,6 +30,35 @@ fn heard(bars: u64, hz: f64, scale: f64, ticks: u64) -> Vec<u64> {
     out
 }
 
+/// Ticks of pink noise, which falls 3 dB an octave as music roughly does. Its peaks are about a tenth of full scale.
+fn pink(ticks: u64) -> Vec<Vec<u8>> {
+    let seed: u64 = 1
+    let (slow, middle, fast) = (0.0f64, 0.0f64, 0.0f64)
+    let out: Vec<Vec<u8>> = []
+    for _ in 0..ticks {
+        let sound: Vec<u8> = []
+        for _ in 0..TICK {
+            seed = seed * 48271 % 2147483647
+            let white = seed.to_f64() / 2147483647.0 * 2.0 - 1.0
+            // Paul Kellet's filter: white noise through three low-passes.
+            slow = slow * 0.99765 + white * 0.099046
+            middle = middle * 0.963 + white * 0.2965164
+            fast = fast * 0.57 + white * 1.0526913
+            put(mut sound, std.f64.round((slow + middle + fast + white * 0.1848) * 400.0).to_i64())
+        }
+        out.push(move sound)
+    }
+    out
+}
+
+fn mean(values: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for v in values {
+        sum += v
+    }
+    sum / values.len().to_f64()
+}
+
 fn highest(levels: [u64]) -> u64 {
     let best: u64 = 0
     for i in 0..levels.len() {
@@ -55,19 +84,21 @@ test "a tone lights its own band" {
 }
 
 test "silence and faint noise stay flat" {
-    let a = Analyser.new(15)
-    assert flat(a.frame(50))
-    a.push(Vec.filled(TICK * 2, 0u8))
-    assert flat(a.frame(50))
-    let seed: u64 = 1
-    for _ in 0..40 {
-        let noise: Vec<u8> = []
-        for _ in 0..TICK {
-            seed = seed * 48271 % 2147483647
-            put(mut noise, (seed % 7).to_i64() - 3)
-        }
-        a.push(noise)
+    for bars in [9u64, 12, 15, 24, 27] {
+        let a = Analyser.new(bars)
         assert flat(a.frame(50))
+        a.push(Vec.filled(TICK * 2, 0u8))
+        assert flat(a.frame(50))
+        let seed: u64 = 1
+        for _ in 0..40 {
+            let noise: Vec<u8> = []
+            for _ in 0..TICK {
+                seed = seed * 48271 % 2147483647
+                put(mut noise, (seed % 7).to_i64() - 3)
+            }
+            a.push(noise)
+            assert flat(a.frame(50))
+        }
     }
 }
 
@@ -145,5 +176,27 @@ test "the narrowest bands answer too" {
     for i in 0..27u64 {
         let middle = 40.0 * std.f64.pow(400.0, (i.to_f64() + 0.5) / 27.0)
         assert heard(27, middle, 0.5, 5)[i] >= 85
+    }
+}
+
+test "pink noise fills the bars evenly" {
+    let sound = pink(100)
+    for bars in [15u64, 27] {
+        let a = Analyser.new(bars)
+        let means: Vec<f64> = Vec.filled(bars, 0.0)
+        for t in 0..sound.len() {
+            a.push(sound[t])
+            let f = a.frame(50)
+            // The first second is for the bars to settle.
+            if t < 20 { continue }
+            for i in 0..bars {
+                means[i] += f[i].to_f64() / 80.0
+            }
+        }
+        let third = bars / 3
+        let (low, middle, high) = (mean(means[0..third]), mean(means[third..third * 2]), mean(means[third * 2..bars]))
+        assert high > 30.0 && std.f64.abs(high - middle) <= 15.0
+        // Bass bands have only a bin or a few, so their loudest is lower than the loudest of many.
+        assert low > 30.0 && std.f64.abs(high - low) <= 20.0
     }
 }

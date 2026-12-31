@@ -9,9 +9,12 @@ priv const WINDOW: u64 = 4096
 /// The bands are spaced evenly by pitch from the lowest frequency, up to this many times as high.
 priv const LOWEST: f64 = 40.0
 priv const REACH: f64 = 400.0
+/// Decibels an octave that lower bands are turned down, as music is louder there. The top of the range stays as it is:
+/// raising the treble instead would lift faint noise over the floor.
+priv const TILT: f64 = 3.0
 /// Decibels from an empty bar to a full one.
 priv const SPAN: f64 = 45.0
-/// The loudness of a full bar follows the music, but never goes below this, so faint noise stays flat. In dBFS.
+/// The loudness of a full bar follows the music, but never goes below this, so faint noise stays flat. In dBFS, tilted.
 priv const FLOOR: f64 = -50.0
 /// Decibels a second it falls when the music gets quieter: the whole span in 10 seconds.
 priv const EASE: f64 = 4.5
@@ -22,11 +25,13 @@ priv const FALL: f64 = 160.0
 priv const PEAK_FALL: f64 = 60.0
 priv const HOLD: f64 = 400.0
 
-/// The FFT bins of one band, without the last.
+/// The FFT bins of one band, `to` not included.
 @derive(Copy)
 priv struct Band {
     from: u64
     to: u64
+    /// Decibels to add for the tilt, never more than 0.
+    tilt: f64
 }
 
 @derive(Copy)
@@ -43,7 +48,7 @@ pub struct Analyser {
     priv next: u64 = 0
     /// The first half of a sample whose second half hasn't come yet.
     priv half: Option<u8> = .None
-    /// The loudness of a full bar, in dBFS.
+    /// The loudness of a full bar, in dBFS after the tilt.
     priv full: f64 = FLOOR
     priv bars: Vec<Bar>
     priv bands: Vec<Band>
@@ -96,9 +101,11 @@ pub fn Analyser.new(bars: u64) -> Analyser {
 fn band(i: u64, n: u64) -> Band {
     let from = std.f64.ceil(edge(i.to_f64(), n)).to_u64()
     let to = std.f64.ceil(edge(i.to_f64() + 1.0, n)).to_u64()
-    if from < to { return Band { from, to } }
-    let nearest = std.f64.round(edge(i.to_f64() + 0.5, n)).to_u64()
-    Band { from: nearest, to: nearest + 1 }
+    let middle = edge(i.to_f64() + 0.5, n)
+    let tilt = TILT * std.f64.log2(middle / edge(n.to_f64(), n))
+    if from < to { return Band { from, to, tilt } }
+    let nearest = std.f64.round(middle).to_u64()
+    Band { from: nearest, to: nearest + 1, tilt }
 }
 
 /// Where band `i` of `n` starts, in bins. Half a band more is its middle.
@@ -138,7 +145,7 @@ pub fn Analyser.frame(mut a: Analyser, ms: u64) -> Vec<u64> {
             power = std.f64.max(power, a.re[i] * a.re[i] + a.im[i] * a.im[i])
         }
         // The smallest amount only keeps silence from being minus infinity.
-        let db = 10.0 * std.f64.log10(power + 1.0e-20)
+        let db = 10.0 * std.f64.log10(power + 1.0e-20) + b.tilt
         a.full = std.f64.max(a.full, db)
         loudness.push(db)
     }
