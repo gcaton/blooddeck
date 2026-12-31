@@ -346,6 +346,7 @@ fn run(hidden: bool) -> u8 needs { std.sys.Random, std.sys.Signals, std.sys.Cloc
     for p in s.config.plugins {
         s.runs.push(blooddeck.supervisor.Run.new(p))
     }
+    sync_visuals(mut s)
     tend_plugins(mut s, at.socket)
     // Don't flash the active profile when starting in a locked session.
     s.power.checking = s.config.off_when_locked == .Some(true) && s.icon.fd >= 0

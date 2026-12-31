@@ -1,0 +1,92 @@
+namespace blooddeck.window
+
+const MUSIC: str = "visual:music"
+const OTHER: str = "visual:other"
+
+/// Profile a shows one visual and b another, with both helpers connected. Returns the far ends too.
+fn two_visuals() -> (blooddeck.state.State, [i32; 2]) needs { std.os.Libc } fails { std.json.Bad, blooddeck.config.Invalid, std.os.Errno } {
+    let c = blooddeck.config.parse("{\"profiles\":[{\"name\":\"a\",\"keys\":[]},{\"name\":\"b\",\"keys\":[]}]}")?
+    let s = blooddeck.state.State.new(move c)
+    s.visuals.push(blooddeck.visuals.Visual { effect: "wave", helper: OTHER.clone(), title: "Other", tip: "" })
+    s.config.profiles[0].theme = .Some(blooddeck.themes.Theme { effect: "music" })
+    s.config.profiles[1].theme = .Some(blooddeck.themes.Theme { effect: "wave" })
+    s.show_profile(0)
+    let ends = [-1i32; 2]
+    let names = [MUSIC, OTHER]
+    for i in 0..2u64 {
+        let (near, far) = std.os.unix_pair_nonblocking()?
+        s.peers.push(blooddeck.plugins.Peer { fd: std.os.into_raw(move near), name: names[i].clone() })
+        ends[i] = std.os.into_raw(move far)
+    }
+    (move s, ends)
+}
+
+/// The views a helper was sent since the last look: whether each says to show something or to stop.
+fn heard(end: i32) -> Vec<str> needs { std.os.Libc } {
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = std.os.Libc.read(end, mut buf) catch { std.os.Errno { .. } => 0 }
+    let p = blooddeck.plugins.Peer { fd: end }
+    [if m.settings.is_some() { "show" } else { "stop" } for m in p.receive(buf.view_of()[0..n.to_u64()]) if m.event == "appear"]
+}
+
+fn close_all(s: blooddeck.state.State, ends: [i32; 2]) needs { std.sys.Net } {
+    for p in s.peers {
+        std.sys.Net.close_quiet(std.os.from_raw(p.fd))
+    }
+    for fd in s.closing {
+        std.sys.Net.close_quiet(std.os.from_raw(fd))
+    }
+    for fd in ends {
+        std.sys.Net.close_quiet(std.os.from_raw(fd))
+    }
+}
+
+test "two helpers are each told once, and frames survive later rounds" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let (s, ends) = two_visuals()?
+        for i in 0..2u64 {
+            assert send_view(mut s, i)
+        }
+        assert heard(ends[0]) == ["show"] && heard(ends[1]) == ["stop"]
+        assert s.put_frame(MUSIC, Vec.filled(30, 50u64))
+        for _ in 0..3u64 {
+            sync_visuals(mut s)
+        }
+        assert heard(ends[0]).is_empty() && heard(ends[1]).is_empty() && s.surface.values.len() == 30
+        assert s.runs.len() == 2
+        // A lock turns off the one that is showing, and only that one hears of it.
+        s.power.mode = .Off
+        sync_visuals(mut s)
+        assert heard(ends[0]) == ["stop"] && heard(ends[1]).is_empty() && s.surface.values.is_empty()
+        close_all(s, ends)
+    }
+}
+
+test "informing or losing a helper that isn't showing keeps the current frame" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let (s, ends) = two_visuals()?
+        assert s.put_frame(MUSIC, Vec.filled(30, 50u64)) && send_view(mut s, 1)
+        assert s.surface.values.len() == 30
+        drop_peer(mut s, s.peers[1].fd)
+        assert s.surface.values.len() == 30 && s.peers.len() == 1
+        drop_peer(mut s, s.peers[0].fd)
+        assert s.surface.values.is_empty()
+        close_all(s, ends)
+    }
+}
+
+test "a profile switch stops one helper and informs the other" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let (s, ends) = two_visuals()?
+        sync_visuals(mut s)
+        let _ = heard(ends[0])
+        let _ = heard(ends[1])
+        finish_turn(mut s, .Some(1))
+        for _ in 0..3u64 {
+            sync_visuals(mut s)
+        }
+        assert heard(ends[0]) == ["stop"] && heard(ends[1]) == ["show"]
+        assert !s.put_frame(MUSIC, Vec.filled(30, 50u64)) && s.put_frame(OTHER, Vec.filled(30, 50u64))
+        close_all(s, ends)
+    }
+}

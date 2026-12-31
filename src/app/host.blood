@@ -45,8 +45,8 @@ fn send_view(mut s: blooddeck.state.State, i: u64) -> bool needs { std.os.Libc }
     let view = s.view_for(name, s.peers[i].contexts)
     s.peers[i].oversized = false
     if is_helper(s, s.peers[i].fd) {
-        s.told = blooddeck.state.told(view.settings)
-        s.surface.values = []
+        s.peers[i].told = blooddeck.state.told(view.settings)
+        s.forget_frame(name)
     }
     if blooddeck.plugins.view_lines(move view, s.peers[i].parts) is .Some(lines) {
         for line in lines {
@@ -135,7 +135,7 @@ fn drop_peer(mut s: blooddeck.state.State, fd: i32) needs { std.os.Libc, std.sys
         s.editor.search.ticket = .None
         s.editor.search.status = "Weather plugin disconnected. Try again."
     }
-    if blooddeck.visuals.for_helper(name).is_some() { s.surface.values = [] }
+    s.forget_frame(name)
     s.discovered.retain { f => f.source != name }
     s.reset_plugin_keys(name)
     for r in mut s.runs {

@@ -70,6 +70,8 @@ pub struct Peer {
     name: str = ""
     contexts: bool = false
     parts: bool = false
+    /// The view last sent to a visual's helper, as text, or empty if that was to stop.
+    told: str = ""
     /// The current view could not be sent. Do not deliver presses against an empty view.
     oversized: bool = false
     /// Only used by the plugin while receiving a split view.

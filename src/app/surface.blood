@@ -26,7 +26,7 @@ pub struct Light {
     picture: ui.ImageId = ui.ImageId.none()
     /// Whether the pixels are new in this round of the loop, for the window.
     changed: bool = false
-    /// Whether the deck still has to draw them, which can take several rounds.
+    /// Whether the deck still has to be sent them, which can take several rounds.
     stale: bool = false
     rim: bool = false
 }
@@ -88,7 +88,7 @@ pub fn State.prepare_surface(mut s: State, restart: bool) {
     let backgrounds = [palette.background(s.model, key) for key in 0..s.model.keys()]
     let lights: Vec<Light> = []
     if theme.effect != "still" {
-        let live = blooddeck.visuals.for_effect(theme.effect).is_some()
+        let live = s.visual_for(theme.effect).is_some()
         for key in 0..s.model.keys() {
             let tile = if live { blooddeck.themes.Tile {} } else { blooddeck.themes.pattern(theme.effect, s.model, key) }
             lights.push(Light { tile, shade: (0, 0, 0) })
@@ -141,7 +141,14 @@ pub fn State.advance_surface(mut s: State, now: u64) -> bool {
 }
 
 /// The visual on the current profile, if its animation is one.
-pub fn State.visual(s: State) -> Option<blooddeck.visuals.Visual> { blooddeck.visuals.for_effect(s.surface.theme.effect) }
+pub fn State.visual(s: State) -> Option<blooddeck.visuals.Visual> { s.visual_for(s.surface.theme.effect) }
+
+fn State.visual_for(s: State, effect: str) -> Option<blooddeck.visuals.Visual> {
+    for v in s.visuals {
+        if v.effect == effect { return .Some(v.clone()) }
+    }
+    .None
+}
 
 /// What a visual's helper needs to know while its frames can be seen, or nothing if it should stop.
 pub fn State.wanted_view(s: State, helper: str) -> Option<std.json.Value> {
@@ -153,8 +160,13 @@ pub fn State.wanted_view(s: State, helper: str) -> Option<std.json.Value> {
     .Some(view.finish())
 }
 
-/// A wanted view as text, to compare with `State.told`.
+/// A wanted view as text, to compare with `Peer.told`.
 pub fn told(view: Option<std.json.Value>) -> str { if view is .Some(v) { v.encode() } else { "" } }
+
+/// Forgets the latest frame if this helper sent it. One for another visual stays.
+pub fn State.forget_frame(mut s: State, helper: str) {
+    if s.visual() is .Some(v) && v.helper == helper { s.surface.values = [] }
+}
 
 /// Takes a frame for `advance_live` to draw. Refuses one that is late, from
 /// another helper, for another size of deck, or with a value over 100.
