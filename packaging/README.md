@@ -129,3 +129,17 @@ Change it in `package.blood`, `src/app/about.blood` and the metainfo file. Set t
 date, write release notes and update the screenshot URLs to the release tag. Refresh the
 [window captures](https://docs.flathub.org/docs/for-app-authors/metainfo-guidelines/quality-guidelines#screenshots)
 when the interface changes. `just e2e about` checks the versions, captions and local screenshot paths.
+
+To try the [Flatpak workflow](../.github/workflows/flatpak.yml) before a release, choose
+**Actions → Flatpak → Run workflow** on GitHub. Each runner builds the checked-out manifest,
+installs its bundle and checks for the window program and wgpu-native. Download the two
+`.flatpak` files from the run's **Artifacts**. Manual runs never publish a release.
+
+To publish, push a new tag matching `v` and the version in `package.blood`, for example
+`v0.1.0`. Once both builds pass, the workflow creates a GitHub release with generated notes,
+`blooddeck-x86_64.flatpak`, `blooddeck-aarch64.flatpak` and `SHA256SUMS`. If the release already
+exists, it attaches the files without replacing existing assets. The release job uses GitHub's
+built-in token. Downloads require repository access while the repository is private.
+
+See the [installation instructions](../README.md#flatpak). To check a single download, put
+`SHA256SUMS` beside it and run `sha256sum --check --ignore-missing SHA256SUMS` in that folder.

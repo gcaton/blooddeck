@@ -1,0 +1,88 @@
+name: Flatpak
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.created
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      APP_ID: io.github.gcaton.blooddeck
+      FLATHUB: https://dl.flathub.org/repo/flathub.flatpakrepo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the release tag
+        if: github.event_name == 'push'
+        run: |
+          version=$(awk -F '"' '/^[[:space:]]*version:/ {print $2}' package.blood)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error file=package.blood::Expected tag v$version, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+      - name: Set up Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder ostree unzip
+          flatpak remote-add --user --if-not-exists flathub "$FLATHUB"
+
+      - name: Build and install the bundle
+        run: |
+          # The manifest copies the checkout, so keep the build and its cache outside it.
+          flatpak-builder --user --assumeyes --install-deps-from=flathub \
+            --state-dir="$RUNNER_TEMP/state" --repo="$RUNNER_TEMP/repo" \
+            --default-branch=stable "$RUNNER_TEMP/build" "packaging/$APP_ID.yml"
+          bundle="blooddeck-$(flatpak --default-arch).flatpak"
+          flatpak build-bundle --runtime-repo="$FLATHUB" "$RUNNER_TEMP/repo" "$bundle" "$APP_ID" stable
+          flatpak install --user --noninteractive --bundle "$bundle"
+          files="$(flatpak info --user --show-location "$APP_ID")/files"
+          test -x "$files/bin/blooddeck-window"
+          test -f "$files/lib/libwgpu_native.so"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: blooddeck-*.flatpak
+          archive: false
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: blooddeck-*.flatpak
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Publish both Flatpaks on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bundles=(blooddeck-x86_64.flatpak blooddeck-aarch64.flatpak)
+          sha256sum "${bundles[@]}" > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${bundles[@]}" SHA256SUMS
+          else
+            gh release create "$GITHUB_REF_NAME" "${bundles[@]}" SHA256SUMS \
+              --verify-tag --title "blooddeck $GITHUB_REF_NAME" --generate-notes \
+              --notes "[Install the Flatpak]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/README.md#flatpak)"
+          fi

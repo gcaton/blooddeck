@@ -27,13 +27,26 @@ and you can [write more](#writing-one). Plugins made for Elgato's software aren'
 
 ## Getting started
 
-Choose **Flatpak** or a **native build**. Both installers support Linux on x86_64 and aarch64.
-You'll need `just` and Python 3. Run the commands from the repository folder as your usual user.
+Choose a **Flatpak** or a **native build** on Linux (x86_64 or aarch64).
+Only builds from source need `just`, Python 3 and a checkout of this repository.
 Quit other deck software before opening blooddeck so only one app draws on the keys.
 
 ### Flatpak
 
-Build and install the Flatpak for your user.
+With [Flatpak installed](https://flatpak.org/setup/), download `blooddeck-x86_64.flatpak` or
+`blooddeck-aarch64.flatpak` from the [latest release](https://github.com/gcaton/blooddeck/releases/latest).
+Run `uname -m` to see which one you need. In the download folder, run
+
+```sh
+flatpak install --user "./blooddeck-$(uname -m).flatpak"
+flatpak run io.github.gcaton.blooddeck
+```
+
+Flatpak can fetch the required runtime from Flathub. To update, download the new bundle,
+install it the same way and choose **Quit** in the tray before reopening blooddeck.
+See [device access and plugin tools](#device-access-and-plugin-tools) if your deck needs permissions.
+
+To build the Flatpak yourself, run these commands from the repository folder as your usual user.
 
 ```sh
 just prereqs
@@ -41,8 +54,7 @@ just flatpak
 ```
 
 `just flatpak` finishes after installing. Open **blooddeck** from your application menu or run
-`flatpak run io.github.gcaton.blooddeck`. If it was running during an update, choose **Quit**
-from its tray menu once, then open it again to use the new build.
+`flatpak run io.github.gcaton.blooddeck`.
 
 Commands on keys and plugins you write run on the host. Try
 [setting up your first key](#your-first-key). See [packaging](packaging/README.md) for
@@ -986,6 +998,7 @@ Blood unit tests sit beside what they test, as `NAME_tests.blood`.
 | [`docs/`](docs/) | Plugin guide and screenshots |
 | [`examples/`](examples/) | Example plugins in Python and Blood |
 | [`tests/e2e/`](tests/e2e/) | End-to-end tests |
+| [`.github/workflows/`](.github/workflows/) | Build the Flatpaks and [publish a GitHub release](packaging/README.md#a-new-version) |
 | [`packaging/`](packaging/) | Prerequisite installer, Flatpak, desktop entry, app icon, font licence and udev rules |
 | `build/` | Local programs built by `just`, ignored by Git |
 
