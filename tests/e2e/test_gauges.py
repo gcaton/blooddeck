@@ -79,6 +79,7 @@ with Session() as s:
         s.check("By direction restores both colours", until(directions))
     w.look(4)
     w.click_on("side/form/icons/row0/icon0")
+    s.check("the network icon can still be changed", until(lambda: s.entry(net).get("icon") == "blooddeck:folder"))
     if adapters:
         def two_rates():
             picture = network_image()
@@ -86,5 +87,4 @@ with Session() as s:
                        for band in (range(33, 45), range(51, 63)))
 
         s.check("both rates fit below a custom icon", until(two_rates))
-    s.check("the network icon can still be changed", s.entry(net).get("icon") == "blooddeck:folder")
     w.shot("network-icon.png")
