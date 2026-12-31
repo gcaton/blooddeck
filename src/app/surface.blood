@@ -9,10 +9,14 @@ pub struct Surface {
     playback: blooddeck.themes.Playback = blooddeck.themes.Playback {}
     lights: Vec<Light> = []
     edge: Vec<f64> = []
+    /// The latest frame from a visual's helper.
+    values: Vec<u64> = []
 }
 
 pub struct Light {
     tile: blooddeck.themes.Tile
+    /// What a visual last drew here, or empty.
+    cells: Vec<u64> = []
     phase: Option<u64> = .None
     shade: (u8, u8, u8)
     pixels: Vec<u8> = []
@@ -79,12 +83,16 @@ pub fn State.prepare_surface(mut s: State, restart: bool) {
     let backgrounds = [palette.background(s.model, key) for key in 0..s.model.keys()]
     let lights: Vec<Light> = []
     if theme.effect != "still" {
+        let live = blooddeck.visuals.for_effect(theme.effect).is_some()
         for key in 0..s.model.keys() {
-            lights.push(Light { tile: blooddeck.themes.pattern(theme.effect, s.model, key), shade: (0, 0, 0) })
+            let tile = if live { blooddeck.themes.Tile {} } else { blooddeck.themes.pattern(theme.effect, s.model, key) }
+            lights.push(Light { tile, shade: (0, 0, 0) })
         }
     }
     let edge: Vec<f64> = if theme.edges && !lights.is_empty() { blooddeck.themes.edge_mask(s.model.side()) } else { [] }
-    s.surface = Surface { product: s.model.product, theme, backgrounds, lights, edge }
+    // The helper won't repeat a frame just because the palette changed.
+    let values: Vec<u64> = if theme.effect == s.surface.theme.effect && s.surface.product == s.model.product { s.surface.values.clone() } else { [] }
+    s.surface = Surface { product: s.model.product, theme, backgrounds, lights, edge, values }
     s.forget_drawn()
 }
 
@@ -98,8 +106,10 @@ pub fn State.show_effects(s: State) -> bool {
 }
 
 /// Only keys touched by the band get new pixels. A held key or a colour
-/// explicitly chosen for this state always wins over an effect.
+/// explicitly chosen for this state always wins over an effect. Visuals
+/// are drawn by `advance_live`.
 pub fn State.advance_surface(mut s: State, now: u64) -> bool {
+    if s.visual().is_some() { return false }
     s.surface.playback.advance(s.surface.theme, now)
     let changed = false
     for key in 0..s.surface.lights.len() {
@@ -118,6 +128,45 @@ pub fn State.advance_surface(mut s: State, now: u64) -> bool {
         s.surface.lights[key].phase = phase
         s.surface.lights[key].shade = shade
         s.surface.lights[key].rim = rim
+        s.surface.lights[key].changed = true
+        changed = true
+    }
+    changed
+}
+
+/// The visual on the current profile, if its animation is one.
+pub fn State.visual(s: State) -> Option<blooddeck.visuals.Visual> { blooddeck.visuals.for_effect(s.surface.theme.effect) }
+
+/// Takes a frame for `advance_live` to draw. Refuses one that is late, from
+/// another helper, for another size of deck, or with a value over 100.
+pub fn State.put_frame(mut s: State, helper: str, values: Vec<u64>) -> bool {
+    let .Some(v) = s.visual() else { return false }
+    if v.helper != helper || values.is_empty() || values.len() != v.count(s.model) { return false }
+    for value in values {
+        if value > 100 { return false }
+    }
+    s.surface.values = values.clone()
+    true
+}
+
+/// Only keys whose lit segments changed get new pixels. A held key or one
+/// with its own colour stays still, whatever the theme's `edges` says.
+pub fn State.advance_live(mut s: State) -> bool {
+    let .Some(v) = s.visual() else { return false }
+    let changed = false
+    for key in 0..s.surface.lights.len() {
+        let still = s.held[key] || !s.own_color(key).is_empty()
+        let cells: Vec<u64> = if still { [] } else { v.cells(s.model, key, s.surface.values) }
+        let shade = if cells.is_empty() { (0u8, 0u8, 0u8) } else { blooddeck.render.shade(s.look(key), s.themed(key)) }
+        s.surface.lights[key].changed = false
+        if s.surface.lights[key].cells == cells && s.surface.lights[key].shade == shade { continue }
+        let pixels: Vec<u8> = if cells.is_empty() { [] } else {
+            v.pixels(s.model, cells, blooddeck.themes.PALETTES[s.surface.theme.palette_index()], shade)
+        }
+        s.surface.lights[key].pixels = move pixels
+        s.surface.lights[key].phase = if cells.is_empty() { .None } else { .Some(0) }
+        s.surface.lights[key].cells = move cells
+        s.surface.lights[key].shade = shade
         s.surface.lights[key].changed = true
         changed = true
     }

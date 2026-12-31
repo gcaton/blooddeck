@@ -203,6 +203,47 @@ test "light crosses empty and populated keys but holds and state colours take pr
     assert !s.show_effects() && s.surface.lights.is_empty() && s.color_on(14).is_empty()
 }
 
+/// Profile a moves with music and b is still.
+fn musical() -> State fails { std.json.Bad, blooddeck.config.Invalid } {
+    let c = blooddeck.config.parse(TEXT)?
+    c.set_theme(.Some("a"), .Some(blooddeck.themes.Theme { palette: "spectrum", effect: "music", edges: true }))?
+    State.new(move c)
+}
+
+test "only the current visual's helper can draw" {
+    let s = musical()?
+    let full = Vec.filled(30, 100u64)
+    assert s.visual().is_some() && !s.advance_live()
+    assert !s.put_frame("visual:other", full) && !s.put_frame("visual:music", Vec.filled(29, 100u64)) && !s.put_frame("visual:music", [])
+    let loud = full.clone()
+    loud[29] = 101
+    assert !s.put_frame("visual:music", loud) && !s.advance_live()
+    assert s.put_frame("visual:music", full) && !s.advance_surface(800_000_000)
+    assert s.advance_live() && !s.advance_live()
+    s.show_profile(1)
+    assert s.surface.values.is_empty() && s.visual().is_none()
+    assert !s.put_frame("visual:music", full) && !s.advance_live()
+}
+
+test "held and coloured keys stay still under the bars" {
+    let s = musical()?
+    s.config.profiles[0].keys[0].color = "#ffeedd"
+    s.held[1] = true
+    assert s.put_frame("visual:music", Vec.filled(30, 100u64)) && s.advance_live()
+    assert s.surface.lights[0].phase.is_none() && s.surface.lights[1].phase.is_none() && s.surface.lights[2].phase.is_some()
+    s.held[1] = false
+    assert s.advance_live() && s.surface.lights[1].phase.is_some() && s.surface.lights[1].changed && !s.surface.lights[2].changed
+    assert s.put_frame("visual:music", Vec.filled(30, 0u64)) && s.advance_live() && s.surface.lights[2].phase.is_none()
+}
+
+test "a new palette redraws the bars it has" {
+    let s = musical()?
+    assert s.put_frame("visual:music", Vec.filled(30, 100u64)) && s.advance_live()
+    let c = s.config.clone()
+    c.set_theme(.Some("a"), .Some(blooddeck.themes.Theme { palette: "ocean", effect: "music" }))?
+    assert s.restyle(c) && s.advance_live() && s.surface.lights[1].phase.is_some()
+}
+
 test "changing an external key colour keeps the state but replacing its program clears it" {
     let s = State.new(blooddeck.config.parse(TEXT)?)
     s.peers.push(blooddeck.plugins.Peer { fd: 9, name: "p" })

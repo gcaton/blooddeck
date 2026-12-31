@@ -1,0 +1,91 @@
+namespace blooddeck.bars
+
+/// The levels and peaks for an MK.2, all at nothing.
+fn quiet() -> Vec<u64> { Vec.filled(30, 0u64) }
+
+fn music() -> blooddeck.visuals.Visual fails { NotFound } {
+    let .Some(v) = blooddeck.visuals.for_effect("music") else { fail NotFound {} }
+    v
+}
+
+test "the table finds music by its animation and its helper" {
+    let v = music()?
+    assert v.helper == "visual:music" && v.title == "Music animation"
+    assert v.tip == "Moves with the sound this computer plays. Nothing is recorded or saved."
+    let .Some(same) = blooddeck.visuals.for_helper("visual:music") else { fail NotFound {} }
+    assert same.effect == "music"
+    assert blooddeck.visuals.for_effect("wave").is_none() && blooddeck.visuals.for_helper("music").is_none()
+}
+
+test "bars fill every row but the last on each deck" {
+    let v = music()?
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 {
+            assert v.count(m) == 0
+            continue
+        }
+        assert v.count(m) == m.columns * 6
+        let full = Vec.filled(v.count(m), 100u64)
+        for key in 0..m.keys() {
+            let cells = v.cells(m, key, full)
+            if key >= m.keys() - m.columns {
+                assert cells.is_empty()
+                continue
+            }
+            assert cells[0] == 6 && cells[2] == 6 && cells[4] == 6
+            let side = m.side().to_u64()
+            assert v.pixels(m, cells, blooddeck.themes.PALETTES[5], (1, 2, 3)).len() == side * side * 4
+        }
+    }
+}
+
+test "levels start at the foot and neighbours change alone" {
+    let v = music()?
+    let m = blooddeck.devices.usual()
+    let values = quiet()
+    for key in 0..m.keys() { assert v.cells(m, key, values).is_empty() }
+    values[0] = 50
+    assert v.cells(m, 5, values)[0] == 6 && v.cells(m, 0, values).is_empty() && v.cells(m, 6, values).is_empty()
+    values[0] = 75
+    assert v.cells(m, 5, values)[0] == 6 && v.cells(m, 0, values)[0] == 3
+    let before = [v.cells(m, key, values) for key in 0..m.keys()]
+    values[14] = 100
+    for key in 0..m.keys() { assert (v.cells(m, key, values) != before[key]) == (key == 4 || key == 9) }
+}
+
+test "a peak shows as one segment on one key" {
+    let v = music()?
+    let m = blooddeck.devices.usual()
+    let values = quiet()
+    values[15] = 100
+    let cells = v.cells(m, 0, values)
+    assert cells[0] == 0 && cells[1] == 6 && v.cells(m, 5, values).is_empty()
+    // Only the top segment of the first bar is lit.
+    let p = blooddeck.themes.PALETTES[5]
+    let pixels = v.pixels(m, cells, p, (1, 2, 3))
+    let lit: u64 = 0
+    for row in 0..72u64 {
+        for col in 0..72u64 {
+            let at = (row * 72 + col) * 4
+            assert pixels[at + 3] == 255
+            if pixels[at] == 1 && pixels[at + 1] == 2 && pixels[at + 2] == 3 { continue }
+            assert row < 12 && col >= 3 && col < 21
+            lit += 1
+        }
+    }
+    assert lit == 9 * 18
+}
+
+test "colour runs from the trail at the foot to the crest at the top" {
+    let v = music()?
+    let m = blooddeck.devices.usual()
+    let p = blooddeck.themes.PALETTES[5]
+    let full = Vec.filled(30, 100u64)
+    // The middle of the first bar's top and bottom segments.
+    let top = v.pixels(m, v.cells(m, 0, full), p, (1, 2, 3))
+    let foot = v.pixels(m, v.cells(m, 5, full), p, (1, 2, 3))
+    let high = (6 * 72 + 12) * 4
+    let low = (66 * 72 + 12) * 4
+    assert "#${std.enc.hex_str([top[high], top[high + 1], top[high + 2]])}" == p.crest
+    assert "#${std.enc.hex_str([foot[low], foot[low + 1], foot[low + 2]])}" == p.trail
+}
