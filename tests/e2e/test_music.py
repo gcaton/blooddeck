@@ -15,7 +15,8 @@ RECORDER = r"""#!/usr/bin/python3
 import array, json, math, os, pathlib, sys, time
 tools = pathlib.Path(__file__).parent
 with open(tools / "started", "a") as f:
-    f.write(json.dumps([os.getpid(), sys.argv[1:]]) + "\n")
+    f.write(json.dumps([os.getpid(), sys.argv[1:], time.monotonic()]) + "\n")
+# VERSION
 sent, rest, start = 0, b"", time.monotonic()
 while True:
     time.sleep(0.02)
@@ -45,10 +46,18 @@ def flat(deck):
     return not any(lit(deck, k) for k in range(5, 10))
 
 
-def install(tools):
-    recorder = tools / "pw-record"
-    recorder.write_text(RECORDER)
+def install(tools, version=""):
+    """Replaces the recorder at once, as another one may be about to start."""
+    recorder = tools / "new"
+    recorder.write_text(RECORDER.replace("# VERSION", version))
     recorder.chmod(0o755)
+    recorder.rename(tools / "pw-record")
+
+
+def started(tools):
+    """The process, arguments and time of every start so far."""
+    path = tools / "started"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
 def config():
@@ -83,7 +92,7 @@ with Session() as s:
     s.check("a low tone lights the lowest bars", until(lambda: lit(deck, 5)))
     time.sleep(0.5)
     s.check("and not the highest", lit(deck, 5) and not lit(deck, 9))
-    calls = [json.loads(line) for line in (tools / "started").read_text().splitlines()]
+    calls = [call[:2] for call in started(tools)]
     s.check("it records what the output plays, once", calls == [[*recorders(), ARGUMENTS]], calls)
     dead = subprocess.run(["ps", "--ppid", str(helper()[0]), "-o", "stat="], capture_output=True, text=True).stdout
     s.check("nothing is left unreaped", app.zombies() == [] and "Z" not in dead, dead.split())
@@ -149,3 +158,37 @@ with Session() as s:
     s.check("but doesn't restart the helper", len(s.processes("--plugin visual:music")) == 1 and app.alive())
     install(tools)
     s.check("installing it is enough", until(lambda: lit(deck, 5), 7) and until(lambda: not problem()))
+
+with Session() as s:
+    tools = s.folder / "tools"
+    tools.mkdir()
+    install(tools, "sys.exit(1)")
+    deck, app, w = start(s, f"{tools}:{s.env['PATH']}")
+    w.click_on("deck/top/settings")
+    w.click_on("side/form/health")
+    problem = lambda: w.place("side/form/plugin-0/error")
+    s.check("a recorder that always fails is a problem", until(problem) and flat(deck))
+    steady = []
+    until(lambda: steady.append(bool(problem())) or len(started(tools)) >= 4, 8)
+    times = [call[2] for call in started(tools)]
+    s.check("which stays while it tries again", len(times) >= 4 and all(steady), steady)
+    s.check("no more than twice in 5 seconds", all(b - a >= 5 for a, b in zip(times, times[2:])), times)
+
+    # Before PipeWire 1.4 it doesn't know -a.
+    install(tools, 'if "-a" in sys.argv: sys.exit(1)')
+    s.check("an older recorder moves the bars", until(lambda: lit(deck, 5), 7) and until(lambda: not problem()))
+    calls = [call[1] for call in started(tools)]
+    s.check("without the option it doesn't know", calls[-2:] == [ARGUMENTS, ARGUMENTS[1:]], calls)
+    deck.tap(14)
+    assert until(lambda: not s.processes("pw-record"))
+    deck.tap(14)
+    s.check("and does so again", until(lambda: s.processes("pw-record") and lit(deck, 5)))
+    s.check("without trying the option first", [call[1] for call in started(tools)] == [*calls, ARGUMENTS[1:]])
+
+    # Newer ones write a sound file unless they have -a.
+    install(tools, 'if "-a" not in sys.argv: os.write(1, b".snd" + bytes(24))')
+    calls = len(started(tools))
+    os.kill(s.processes("pw-record")[0], signal.SIGKILL)
+    assert until(lambda: len(started(tools)) > calls, 7)
+    s.check("after an update it uses the option", until(lambda: lit(deck, 5)) and
+            [call[1] for call in started(tools)[calls:]] == [ARGUMENTS[1:], ARGUMENTS], started(tools)[calls:])

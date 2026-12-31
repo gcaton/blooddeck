@@ -11,10 +11,27 @@ const GAP: u64 = 100 * MS
 const RETRY: u64 = 5000 * MS
 const PROBLEM: str = "Can't listen. Check that pw-record, from PipeWire's tools, is installed."
 /// Records what the default output plays, not a microphone, and doesn't keep an idle output awake.
-const RECORDER: [str; 13] = [
-    "pw-record", "-a", "--rate", "48000", "--channels", "1", "--format", "s16", "--latency", "20ms"
+const ARGUMENTS: [str; 11] = [
+    "--rate", "48000", "--channels", "1", "--format", "s16", "--latency", "20ms"
     "-P", "{ stream.capture.sink = true, node.passive = true, node.name = \"blooddeck-visual\" }", "-"
 ]
+
+/// Asks for plain samples. Before PipeWire 1.4 this is a mistake that ends `pw-record`, but there "-" already means
+/// plain samples. That is from reading its source: it wasn't tried on such a system.
+const RAW: str = "-a"
+/// How a sound file starts. Newer versions write one to "-" without `RAW`.
+const FILE: str = ".snd"
+
+/// Why listening ended.
+@derive(Copy)
+enum End {
+    /// The app wants something else.
+    Told
+    /// `pw-record` can't start, or ended without any samples.
+    Unheard
+    /// `pw-record` ended after it worked.
+    Lost
+}
 
 struct Listener {
     peer: blooddeck.plugins.Peer = blooddeck.plugins.Peer { fd: 0 }
@@ -25,6 +42,8 @@ struct Listener {
     /// The frame the app has, or empty if it has none.
     sent: Vec<u64> = []
     problem: str = ""
+    /// Whether `pw-record` last worked without `RAW`.
+    old: bool = false
     quit: bool = false
 }
 
@@ -49,7 +68,7 @@ fn Listener.input(mut l: Listener, deck: std.os.Fd, ms: i32) needs { std.sys.Net
     for m in messages {
         if m.event != "appear" { continue }
         l.bars = wanted(m.settings)
-        // The app forgets its frame when it sends a view, so it needs one even if nothing changed.
+        // The app may have forgotten its frame, so it needs one even if nothing changed.
         l.sent = []
     }
 }
@@ -61,15 +80,17 @@ fn Listener.show(mut l: Listener, deck: std.os.Fd, move values: Vec<u64>, proble
     l.problem = problem.clone()
 }
 
-/// Sends frames until the app wants something else. False if `pw-record` can't start, or ended.
-fn Listener.listen(mut l: Listener, deck: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
-    let words: Vec<str> = [w.clone() for w in RECORDER]
+/// Sends frames until the app wants something else or `pw-record` ends. `old` leaves out `RAW`.
+fn Listener.listen(mut l: Listener, deck: std.os.Fd, old: bool) -> End needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let words: Vec<str> = ["pw-record"]
+    if !old { words.push(RAW.clone()) }
+    for a in ARGUMENTS { words.push(a.clone()) }
     if blooddeck.sandbox.is_inside() { words = blooddeck.sandbox.outside(words, [], true) }
     let c = std.sys.command(words[0])
     c.args = words.slice(1, words.len())
     // It stays in our process group, which the app stops if we are killed and can't do so ourselves.
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
-    let child = std.sys.spawn_io(c, options) ?? return false
+    let child = std.sys.spawn_io(c, options) ?? return .Unheard
     defer std.sys.IoChild.abort(move child)
     let bars = l.bars
     let analyser = blooddeck.spectrum.Analyser.new(bars)
@@ -78,7 +99,7 @@ fn Listener.listen(mut l: Listener, deck: std.os.Fd) -> bool needs { std.sys.Net
     let framed = started
     loop {
         l.input(deck, 0)?
-        if l.quit || l.bars != bars { return true }
+        if l.quit || l.bars != bars { return .Told }
         let now = std.sys.Clock.now()
         if now - framed >= PACE {
             if now - heard >= GAP { analyser.hush() }
@@ -88,11 +109,14 @@ fn Listener.listen(mut l: Listener, deck: std.os.Fd) -> bool needs { std.sys.Net
             framed = now
         }
         let chunk = std.bytes.Bytes.new()
+        let ended: End = if heard == started { .Unheard } else { .Lost }
         let n = child.read_stdout_within(mut chunk, framed + PACE - now) catch {
             std.sys.IoError { kind: .TimedOut, .. } => continue
-            std.sys.IoError { .. } => return false
+            std.sys.IoError { .. } => return ended
         }
-        if n == 0 { return false }
+        if n == 0 { return ended }
+        if old && heard == started && chunk.view_of().starts_with(std.bytes.of_str(FILE)) { return .Unheard }
+        l.old = old
         heard = std.sys.Clock.now()
         analyser.push(chunk.view_of())
     }
@@ -108,8 +132,13 @@ fn Listener.run(mut l: Listener, deck: std.os.Fd, name: str) needs { std.sys.Net
         } else if now < retry {
             l.show(deck, Vec.filled(l.bars * 2, 0u64), PROBLEM)?
             l.input(deck, ((retry - now) / MS + 1).to_i32())?
-        } else if !l.listen(deck)? {
-            retry = std.sys.Clock.now() + RETRY
+        } else {
+            let old = l.old
+            let end = l.listen(deck, old)?
+            if end is .Unheard { end = l.listen(deck, !old)? }
+            // Start over with `RAW`, which newer versions must have.
+            if end is .Unheard { l.old = false }
+            if !(end is .Told) { retry = std.sys.Clock.now() + RETRY }
         }
     }
 }
