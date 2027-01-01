@@ -1,0 +1,45 @@
+name: Deck report
+description: Say how blooddeck works on your Stream Deck, good or bad
+title: "Deck: "
+body:
+  - type: markdown
+    attributes:
+      value: Only the MK.2 has been tried on real hardware, so a report that everything works is useful too.
+  - type: input
+    id: deck
+    attributes:
+      label: Stream Deck model
+      placeholder: XL V2
+    validations:
+      required: true
+  - type: input
+    id: usb
+    attributes:
+      label: USB ID
+      description: From `lsusb -d 0fd9:`
+      placeholder: 0fd9:008f
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: blooddeck version and build
+      placeholder: 0.1.0, Flatpak
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      description: Leave out anything your deck doesn't have.
+      options:
+        - label: The app finds the deck
+        - label: Pictures are the right way up, the right size and on the right keys
+        - label: Each press reaches the right key
+        - label: Brightness changes
+        - label: It comes back after unplugging
+  - type: textarea
+    id: notes
+    attributes:
+      label: What doesn't?
+      description: A photo of the deck helps if the pictures are wrong. Crop out the serial number.

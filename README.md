@@ -7,7 +7,7 @@ as you make them. A key can show how busy your processor is, turn red when you m
 get everything ready for a meeting with one press.
 
 [Getting started](#getting-started) · [Supported decks](#decks) · [The window](#the-window) ·
-[Plugins](#plugins) · [Config](#config) · [Tests](#tests)
+[Plugins](#plugins) · [Config](#config) · [Tests](#tests) · [Contributing](CONTRIBUTING.md)
 
 ![The blooddeck window with the keys on the left, four profiles below them and the library on the right](docs/images/window.png)
 
@@ -891,7 +891,7 @@ can still refer to a hidden key. Plugging in a larger deck makes the extra keys 
 | + XL | 36 | 9 × 4 |
 
 **Only the MK.2 has been tried on real hardware.** The other models follow the
-`elgato-streamdeck` crate. The [model tests](tests/e2e/test_models.py) simulate the original
+`elgato-streamdeck` crate. If you have one, [say how it works](https://github.com/gcaton/blooddeck/issues/new?template=deck.yml). The [model tests](tests/e2e/test_models.py) simulate the original
 Stream Deck, Mini, XL, + and Pedal. Dials, touch strips and the Neo's extra screen aren't supported.
 
 Run `just` for the command menu or `just --list --group deck` for the native command-line tools.
@@ -1089,6 +1089,7 @@ Blood unit tests sit beside what they test, as `NAME_tests.blood`.
 | [`examples/`](examples/) | Example plugins in Python and Blood |
 | [`tests/e2e/`](tests/e2e/) | End-to-end tests |
 | [`.github/workflows/`](.github/workflows/) | Build the Flatpaks and [publish a GitHub release](packaging/README.md#a-new-version) |
+| [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) | Forms for bugs, deck reports and ideas |
 | [`packaging/`](packaging/) | Prerequisite installer, Flatpak, desktop entry, app icon, font licence and udev rules |
 | [`LICENSES/`](LICENSES/) | Licence texts for the code and libraries listed in [Credits and licences](THIRD-PARTY-NOTICES.md) |
 | `build/` | Local programs built by `just`, ignored by Git |

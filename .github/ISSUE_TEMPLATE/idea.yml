@@ -1,0 +1,22 @@
+name: Idea
+description: Suggest a plugin, a feature or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like to do?
+      description: What you're after and how you manage now, rather than just the feature.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How could it work?
+      description: What the key would show and what a press would do, if you have something in mind.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Helping out
+      options:
+        - label: I'd like to work on this myself
