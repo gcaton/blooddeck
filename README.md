@@ -1088,7 +1088,7 @@ Blood unit tests sit beside what they test, as `NAME_tests.blood`.
 | [`docs/`](docs/) | Plugin guide and screenshots |
 | [`examples/`](examples/) | Example plugins in Python and Blood |
 | [`tests/e2e/`](tests/e2e/) | End-to-end tests |
-| [`.github/workflows/`](.github/workflows/) | Build the Flatpaks and [publish a GitHub release](packaging/README.md#a-new-version) |
+| [`.github/workflows/`](.github/workflows/) | Lint, unit test and build pull requests and `main`. Build the Flatpaks and [publish a GitHub release](packaging/README.md#a-new-version) |
 | [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) | Forms for bugs, deck reports and ideas |
 | [`packaging/`](packaging/) | Prerequisite installer, Flatpak, desktop entry, app icon, font licence and udev rules |
 | [`LICENSES/`](LICENSES/) | Licence texts for the code and libraries listed in [Credits and licences](THIRD-PARTY-NOTICES.md) |
