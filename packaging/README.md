@@ -4,7 +4,7 @@ Run `just prereqs` and then `just flatpak` for a per-user install. The build fir
 `just prereqs --check` so a missing SDK extension is reported before downloading and compiling.
 Start the app from the menu or with `flatpak run io.github.gcaton.blooddeck`. Reopening shows the
 window of the running copy. After an update, choose **Quit** in the tray before starting the new build.
-Use `just e2e-flatpak` to test the installed launcher and tray on a [private desktop](../README.md#tests).
+Use `just e2e-flatpak` to test the installed launcher and tray on a [private desktop](../CONTRIBUTING.md#tests).
 
 The Flatpak keeps its config in `~/.var/app/io.github.gcaton.blooddeck/config/blooddeck`.
 Keys and your own plugins start programs outside the sandbox.
@@ -63,9 +63,17 @@ Update the source links and notices with each dependency change.
 ## Prerequisites
 
 Use `just prereqs --help` for options. Add `--check` to check without installing. It exits with
-status 1 if anything selected is missing. Run as your usual user. System packages, files under
+status 1 if anything selected is missing. Run as your usual user. The installer uses DNF on Fedora
+and APT on Debian and Ubuntu. System packages, files under
 `/usr/local` and udev rules use `sudo`. On systems without DNF or APT, install the listed host
 packages yourself and run the command again.
+
+| Command | What it checks and installs |
+|---|---|
+| `just prereqs` | Flatpak build tools, runtime, SDK and LLVM extension |
+| `just prereqs native` | Blood, its locked packages, Clang, wgpu-native and the desktop libraries |
+| `just prereqs --plugins` | Flatpak prerequisites plus host tools for bundled plugins. Works with `native` too |
+| `just prereqs all --udev` | Both builds, plugin tools and the device rules |
 
 - **Flatpak** is the default. The checker reads the manifest with `flatpak-builder`. It accepts
   system and user installs of `org.freedesktop.Platform`, `org.freedesktop.Sdk` and
@@ -85,12 +93,22 @@ packages yourself and run the command again.
   and display I²C. Skip this if your rules already cover them. The installer leaves a different
   `/etc/udev/rules.d/60-blooddeck.rules` alone. Reconnect the deck or reboot after installation.
 
+### Native requirements
+
+The native build uses Blood 0.0.26 from `~/.blood/bin/blood` unless you set `BLOOD`. The window
+needs Clang with [C23 `#embed`](https://clang.llvm.org/c_status.html#c23) support, `wgpu-native` v29
+(library in `/usr/local/lib`, headers in `/usr/local/include/webgpu`), a Vulkan driver and development
+packages for Wayland, XCB including RandR, xkbcommon, FreeType, HarfBuzz and Fontconfig.
+
 ## Launcher
 
-The scalable launcher artwork in `io.github.gcaton.blooddeck.svg` also ships in
-`src/desktop/logo.blood` for unpackaged builds and tray pixmaps. Update both together.
-The unit tests compare the two. Native builds can use `just install-desktop` after building the
-window. The launcher uses the Wayland app ID as its filename and the X11 class in `StartupWMClass`.
+For a native launcher, run `just build-window` followed by `just install-desktop`. This builds
+the app without opening it. The launcher points at `build/blooddeck-window` in this checkout.
+Install the launcher again if you move the checkout.
+
+The launcher uses the Wayland app ID as its filename and the X11 class in `StartupWMClass`.
+The scalable artwork in `io.github.gcaton.blooddeck.svg` also ships in `src/desktop/logo.blood`
+for unpackaged builds and tray pixmaps. Update both together. The unit tests compare the two.
 
 ## Before sending it to Flathub
 
@@ -119,7 +137,7 @@ decide whether to accept it. Research or debugging alone is exempt when no gener
 - Keep the desktop entry, icon and [metainfo](https://docs.flathub.org/docs/for-app-authors/metainfo-guidelines)
   upstream. Check the [device instructions](../README.md#device-access-and-plugin-tools) on a clean host.
   Flatpak can't install udev rules directly. Check which plugins need host tools, accounts or a user's
-  own [Discord app](../README.md#discord). Requiring host components or complicated setup for core
+  own [Discord app](../docs/plugins.md#discord). Requiring host components or complicated setup for core
   features can prevent acceptance.
 
 ### Build and permissions
