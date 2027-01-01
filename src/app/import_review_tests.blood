@@ -101,3 +101,31 @@ test "import says that the music animation listens, whichever theme uses it" {
     c.profiles[last].theme = .Some(blooddeck.themes.Theme { effect: "wave" })
     assert !review(c, c, 0, 15).listens
 }
+
+test "import shows hotkeys and macro steps, including those only used by a multi-action" {
+    let text = """
+    {"profiles":[{"name":"A","keys":[{"key":0,"label":"Mute","plugin":"macro","settings":{"steps":"super, 800ms, \\"a, b\\", enter"}},
+                 {"key":1,"sequence":[{"profile":"B","key":0},{"profile":"B","key":1}]},{"key":2,"plugin":"macro"}]},
+                 {"name":"B","keys":[{"key":0,"hotkey":"ctrl+alt+t"},{"key":1,"plugin":"macro","settings":{"steps":"enter"}},
+                 {"key":2,"plugin":"macro","settings":{"steps":"f5"},"run":["launch"]}]}],
+     "plugins":[{"name":"macro"}]}
+    """
+    let current = blooddeck.config.parse(TEXT)?
+    let r = review(blooddeck.config.parse(text)?, current, 0, 15)
+    assert r.automatic == 0 && r.programs.len() == 5
+    assert r.programs[0].when == .Macro && r.programs[0].source.contains("key 1") && r.programs[0].words == ["super, 800ms, \"a, b\", enter"]
+    assert r.programs[0].executable() == "4 steps" && r.programs[0].has_more()
+    assert r.programs[1].when == .Hotkey && r.programs[1].executable() == "\"ctrl+alt+t\"" && !r.programs[1].has_more()
+    assert r.programs[2].when == .Macro && r.programs[2].executable() == "1 step"
+    assert r.programs[3].when == .Macro && r.programs[4].when == .Press && r.programs[4].words == ["launch"]
+    r.reveal(0)
+    assert std.text.join(r.parts, "") == std.json.encode(r.programs[0].words)
+}
+
+test "a plugin of the user's own called macro isn't said to type" {
+    let text = """
+    {"profiles":[{"name":"A","keys":[{"key":0,"plugin":"macro","settings":{"steps":"enter"}}]}],"plugins":[{"name":"macro","run":["x"]}]}
+    """
+    let r = review(blooddeck.config.parse(text)?, blooddeck.config.parse(TEXT)?, 0, 15)
+    assert r.programs.len() == 1 && r.programs[0].when == .Start
+}

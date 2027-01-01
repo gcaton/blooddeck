@@ -1,4 +1,4 @@
-/// Show configured programs from the checked snapshot without starting them.
+/// Show configured programs and keystrokes from the checked snapshot without starting them.
 namespace blooddeck.state
 
 pub const PER_PAGE: u64 = 3
@@ -10,12 +10,16 @@ pub enum Trigger {
     Check
     Later
     Press
+    /// Typing can run anything, such as a command in a terminal it opened.
+    Hotkey
+    Macro
     Invalid
 }
 
 pub struct Program {
     when: Trigger
     source: str
+    /// For a hotkey or macro, its keys or steps as the only word.
     words: Vec<str>
     interval: u64 = 0
     timeout: u64 = 0
@@ -42,13 +46,25 @@ pub fn Program.timing(p: Program) -> str {
         .Check => "Automatic check · visible on import"
         .Later => "Automatic check · when visible"
         .Press => "On press or in a multi-action"
+        .Hotkey => "Hotkey · on press or in a multi-action"
+        .Macro => "Macro · types on press or in a multi-action"
         .Invalid => "Invalid check · cannot run"
     }
 }
 
 pub fn Program.executable(p: Program) -> str {
     if p.words.is_empty() || p.words[0].is_empty() { return "No program" }
+    if p.when == .Macro {
+        // The text can be private, so it waits behind a button like a program's arguments.
+        let steps = blooddeck.macros.spans(p.words[0]).len()
+        return if steps == 1 { "1 step" } else { "$steps steps" }
+    }
     short_note(std.json.encode(p.words[0]))
+}
+
+/// Whether `executable` leaves something out.
+pub fn Program.has_more(p: Program) -> bool {
+    p.when == .Macro || p.words.len() > 1 || (!p.words.is_empty() && std.json.encode(p.words[0]).len() > 160)
 }
 
 pub fn Review.pages(r: Review) -> u64 { (r.programs.len() + PER_PAGE - 1) / PER_PAGE }
@@ -123,6 +139,7 @@ pub fn review(c: blooddeck.config.Config, current: blooddeck.config.Config, firs
     let status = false
     let speed = false
     let agents = false
+    let macros = false
     let test_minutes: u64 = 0
     let test_mb: u64 = 0
     for p in c.plugins {
@@ -130,6 +147,7 @@ pub fn review(c: blooddeck.config.Config, current: blooddeck.config.Config, firs
             if p.name == "command-status" { status = true }
             if p.name == "speed-test" { speed = true }
             if p.name == "coding-agent" { agents = true }
+            if p.name == "macro" { macros = true }
             continue
         }
         let active = current.plugins.contains(p)
@@ -155,8 +173,12 @@ pub fn review(c: blooddeck.config.Config, current: blooddeck.config.Config, firs
             if agents && k.plugin == "coding-agent" {
                 manual.push(Program { when: .Press, source: source.clone(), words: blooddeck.agents.command(k.settings.clone() ?? .Null) })
             }
-            if k.run.is_empty() { continue }
-            manual.push(Program { when: .Press, source, words: k.run.clone() })
+            if macros && k.plugin == "macro" {
+                let steps = blooddeck.measuring.text(k.settings.clone() ?? .Null, "steps")
+                if !blooddeck.macros.spans(steps).is_empty() { manual.push(Program { when: .Macro, source: source.clone(), words: [move steps] }) }
+            }
+            if !k.hotkey.is_empty() { manual.push(Program { when: .Hotkey, source: source.clone(), words: [k.hotkey.clone()] }) }
+            if !k.run.is_empty() { manual.push(Program { when: .Press, source, words: k.run.clone() }) }
         }
     }
     let automatic = immediate.len()

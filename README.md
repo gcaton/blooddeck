@@ -304,8 +304,8 @@ stops on other profiles and while the keys are off on lock. The sound is never s
 2. On the new PC, choose **Import…**. Import **replaces** the current profiles, keys, plugins and
    settings. It does not merge decks. You can also pick an existing `config.json`. If your desktop has
    no file dialog, enter the full path to the file.
-3. Check the startup profile and **Programs and commands** before choosing **Replace**. Only import files
-   you trust. **Undo** brings back the previous deck during this session.
+3. Check the startup profile and **Programs, commands and keystrokes** before choosing
+   **Replace**. Only import files you trust. **Undo** brings back the previous deck during this session.
 
 Before replacing anything, blooddeck saves the current `config.json` in a private,
 timestamped `backups/before-import-*.json` under the config folder. If the backup fails, the
@@ -315,11 +315,11 @@ Previewing, cancelling or restoring only missing pictures creates no backup.
 
 The preview flags automatic wallpaper changes and scheduled speed tests, including their
 shortest interval and largest transfer size. It also says if a theme listens to the computer's sound.
-It lists external plugin programs, automatic status checks and commands triggered by a
-press or multi-action. It shows which ones can start immediately on this deck, groups identical
+It lists external plugin programs, automatic status checks, and the commands, hotkeys and macros triggered by a
+press or multi-action. Typed keys can run commands too, for example in a terminal. It shows which ones can start immediately on this deck, groups identical
 checks by profile and shows the effective interval and timeout. Key numbers start at 1 in the
-window. Use **Show full command** to see the exact program and arguments as a JSON array.
-Only open it where private arguments are safe to display. Changing pages hides the arguments again.
+window. Use **Show full command** to see the exact program and arguments as a JSON array, and **Show all steps** for
+what a macro types. Only open them where private arguments and text are safe to display. Changing pages hides the arguments again.
 Previewing starts none of these programs. Bundled plugins can also use host tools and saved connections.
 
 The file includes all profiles, key positions, actions, looks, colours, themes, plugin settings and deck preferences.
