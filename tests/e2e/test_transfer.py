@@ -153,6 +153,18 @@ with Session() as s:
     w.shot("listens.png")
     w.click_on(FORM + "confirm/cancel")
 
+    typing = s.folder / "typing.json"
+    typing.write_text(json.dumps(dict(plugins=[dict(name="macro")], profiles=[dict(name="Main", keys=[
+        dict(key=0, hotkey="ctrl+c"), dict(key=1, label="Mute", plugin="macro", settings=dict(steps='super, 800ms, "hello", enter'))])])))
+    preview(typing)
+    s.check("the preview lists a hotkey, and a macro with its steps hidden",
+            w.place(FORM + "review/program-0/executable") and not w.place(FORM + "review/program-0/details")
+            and w.place(FORM + "review/program-1/details") and not w.place(FORM + "review/program-1/arguments"))
+    w.click_on(FORM + "review/program-1/details")
+    s.check("the steps can be inspected", w.place(FORM + "review/program-1/arguments"))
+    w.shot("typing.png")
+    w.click_on(FORM + "confirm/cancel")
+
     preview(backup)
     time.sleep(0.25)
     s.check("a deck without it doesn't mention listening", not w.place(FORM + "review/listens"))

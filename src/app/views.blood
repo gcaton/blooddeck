@@ -1598,10 +1598,10 @@ fn draw_review(r: blooddeck.state.Review, mut v: ui.View<Msg>) {
         draw_tip(mut v, "speed", "Cloudflare speed tests run automatically while their keys are visible. Shortest interval ${r.test_minutes} min · up to ${r.test_mb} MB per test plus overhead.")
     }
     if r.programs.is_empty() {
-        draw_tip(mut v, "none", "No external plugin programs or key commands.")
+        draw_tip(mut v, "none", "No external plugin programs, commands, hotkeys or macros.")
         return
     }
-    draw_caption(mut v, "title", "Programs and commands")
+    draw_caption(mut v, "title", "Programs, commands and keystrokes")
     draw_tip(mut v, "count", "${r.programs.len()} listed · ${r.automatic} can start immediately")
     if r.pages() > 1 {
         v.row("pages", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -1620,8 +1620,13 @@ fn draw_review(r: blooddeck.state.Review, mut v: ui.View<Msg>) {
             if p.interval != 0 { draw_tip(mut v, "interval", "Every ${p.interval} s · timeout ${p.timeout} s") }
             draw_caption(mut v, "executable", p.executable())
             let open = r.expanded == .Some(i)
-            if p.words.len() > 1 || (!p.words.is_empty() && std.json.encode(p.words[0]).len() > 160) {
-                button(mut v, "details", if open { "Hide command" } else { "Show full command" }, .Outlined, .Fill, 36.0, .ReviewProgram { index: i })
+            if p.has_more() {
+                let what = match p.when {
+                    .Macro => if open { "Hide steps" } else { "Show all steps" }
+                    .Hotkey => if open { "Hide hotkey" } else { "Show full hotkey" }
+                    _ => if open { "Hide command" } else { "Show full command" }
+                }
+                button(mut v, "details", what, .Outlined, .Fill, 36.0, .ReviewProgram { index: i })
             }
             if open && r.part < r.parts.len() {
                 draw_tip(mut v, "arguments", r.parts[r.part])
