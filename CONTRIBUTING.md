@@ -11,6 +11,8 @@ Check the [existing issues](https://github.com/gcaton/blooddeck/issues?q=is%3Ais
 **Only the MK.2 has been tried on real hardware**, so a report from any [other deck](README.md#decks)
 helps, even if everything worked.
 
+For a security problem, [report it privately](SECURITY.md) instead.
+
 Issues are public. `config.json` can hold commands, macro text, addresses and folder names, so paste only the
 part that matters and read it through first. Never post `discord.json`, `discord-token.json` or other
 files with passwords or tokens.
