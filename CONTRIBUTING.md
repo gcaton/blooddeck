@@ -25,7 +25,7 @@ it before you put in the time. Small fixes can go straight to a pull request.
 3. Make the change, with tests. Unit tests sit beside the code as `NAME_tests.blood`, and end-to-end
    tests are in [`tests/e2e/`](tests/e2e/).
 4. Run `just test` as you go, then everything under [Tests](README.md#tests) before you open the pull request.
-   No workflow runs these on pull requests, so say which ones you ran.
+   GitHub checks, lints, runs the unit tests and builds each pull request, but doesn't run `just e2e`, so say if you did.
 
 `just e2e` uses a pretend deck and leaves yours alone. `just window` and the deck commands use your real one.
 

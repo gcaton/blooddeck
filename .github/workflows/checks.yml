@@ -1,0 +1,47 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Branch rules require these by name, so renaming one means changing the rule too.
+  checks:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Lint
+            recipes: check lint
+          - name: Test
+            recipes: test
+          - name: Build
+            recipes: build build-window build-counter
+    runs-on: ubuntu-24.04
+    # Ubuntu 24.04's clang and just are too old for #embed and the justfile.
+    container: fedora:45
+    timeout-minutes: 20
+    steps:
+      - name: Install git, just and Python
+        run: |
+          echo assumeyes=True >> /etc/dnf/dnf.conf
+          dnf install git just python3
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the native build prerequisites
+        run: just prereqs native
+
+      - name: Run just ${{ matrix.recipes }}
+        run: just ${{ matrix.recipes }}
