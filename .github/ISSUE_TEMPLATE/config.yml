@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup and usage
+    url: https://github.com/gcaton/blooddeck#readme
+    about: Installing, device access, plugins and config are covered in the README.
+  - name: Writing a plugin
+    url: https://github.com/gcaton/blooddeck/blob/main/docs/writing-plugins.md
+    about: The plugin guide has the messages and a complete example.

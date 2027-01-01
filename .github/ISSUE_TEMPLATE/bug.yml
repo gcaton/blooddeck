@@ -1,0 +1,68 @@
+name: Bug
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you expected instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I make it happen?
+      placeholder: |
+        1. Put a Timer on a key
+        2. Press the key
+        3. Unplug the deck
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: blooddeck version
+      description: Shown in Settings. For a build from source, add the commit.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Build
+      options:
+        - Flatpak
+        - Native
+    validations:
+      required: true
+  - type: input
+    id: deck
+    attributes:
+      label: Stream Deck model
+      placeholder: MK.2
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution and desktop
+      placeholder: Fedora 43, GNOME on Wayland
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: >-
+        If the app quits or won't open, choose Quit in the tray if it's there, start it from a terminal and paste
+        what it prints. For the Flatpak, that's `flatpak run io.github.gcaton.blooddeck`.
+        If it started at login, try `journalctl --user | grep blooddeck`.
+      render: text
+  - type: textarea
+    id: config
+    attributes:
+      label: Config
+      description: >-
+        The key or profile involved, from `config.json`. This is public, so take out anything private.
+        Never paste passwords or tokens.
+      render: json
