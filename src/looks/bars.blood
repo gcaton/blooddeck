@@ -6,9 +6,7 @@ const ACROSS: u64 = 3
 const DOWN: u64 = 6
 
 /// Every bar's level, then every bar's peak.
-pub fn count(m: blooddeck.devices.Model) -> u64 {
-    if m.rows < 2 || m.pixels == 0 { 0 } else { m.columns * ACROSS * 2 }
-}
+pub fn count(columns: u64) -> u64 { columns * ACROSS * 2 }
 
 /// For each bar on the key, how many segments are lit and which one is its peak, counted
 /// from 1 at the foot, or 0 if that is on another key. Then the key's row, counted from 0
@@ -16,7 +14,7 @@ pub fn count(m: blooddeck.devices.Model) -> u64 {
 /// without a frame for this deck.
 pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
     let down = key / m.columns + 1
-    if values.is_empty() || values.len() != count(m) || down >= m.rows { return [] }
+    if values.is_empty() || values.len() != count(m.columns) || down >= m.rows { return [] }
     let rows = m.rows - 1
     let row = rows - down
     let below = row * DOWN

@@ -10,6 +10,8 @@ pub struct Theme {
     interval: u64 = 15
     /// Let light pass along the edges of individually coloured keys.
     edges: bool = false
+    /// How Music looks: a style in `visuals.STYLES`. Left out of the file for bars, as versions before styles refuse it.
+    @std.Json(omit_empty: true) style: str = ""
 }
 
 /// Five stops across the deck, then the crest and trailing light of a wave.
@@ -54,10 +56,21 @@ pub fn Theme.interval_index(t: Theme) -> u64 {
     0
 }
 
+/// Its place in `visuals.STYLES`.
+pub fn Theme.style_index(t: Theme) -> u64 {
+    for i in 0..blooddeck.visuals.STYLES.len() {
+        if blooddeck.visuals.STYLES[i].id == t.style { return i }
+    }
+    0
+}
+
+pub fn Theme.style_id(t: Theme) -> str { blooddeck.visuals.STYLES[t.style_index()].id.clone() }
+
 pub fn Theme.problem(t: Theme) -> str {
     if PALETTES[t.palette_index()].id != t.palette { return "unknown palette: ${t.palette}" }
     if EFFECTS[t.effect_index()].0 != t.effect { return "unknown effect: ${t.effect}" }
     if INTERVALS[t.interval_index()] != t.interval { return "choose an interval of 6, 15 or 30 seconds" }
+    if !t.style.is_empty() && t.style_id() != t.style { return "unknown style: ${t.style}" }
     ""
 }
 

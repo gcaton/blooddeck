@@ -1,7 +1,16 @@
 namespace blooddeck.listener
 
-test "a view with a size asks for three bars a column" {
-    let size = blooddeck.plugins.with_number(blooddeck.plugins.with_number(std.json.object().finish(), "columns", 8), "rows", 4)
-    assert wanted(.Some(size)) == 24
-    assert wanted(.None) == 0 && wanted(.Some(std.json.object().finish())) == 0
+fn view(style: str) -> std.json.Value {
+    let v = std.json.object()
+    v.push("columns", std.json.Value.from_u64(8))
+    v.push("rows", std.json.Value.from_u64(4))
+    if !style.is_empty() { v.push("style", std.json.Value.Str { value: style.clone() }) }
+    v.finish()
+}
+
+test "a view with a size says what to send, in bars unless it names a style" {
+    let bars = Want { style: "bars", columns: 8, rows: 4 }
+    assert wanted(.Some(view("bars"))) == .Some(bars.clone()) && wanted(.Some(view(""))) == .Some(bars.clone())
+    assert wanted(.Some(view("other"))) != .Some(bars)
+    assert wanted(.None).is_none() && wanted(.Some(std.json.object().finish())).is_none()
 }

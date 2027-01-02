@@ -11,7 +11,6 @@ pub struct Visual {
     tip: str
 }
 
-/// Music is the only one so far, so the functions below go straight to its bars.
 pub fn all() -> Vec<Visual> {
     [Visual { effect: "music", helper: "visual:music", title: "Music animation", tip: "Moves with the sound this computer plays. Nothing is recorded or saved." }]
 }
@@ -30,15 +29,49 @@ pub fn for_helper(name: str) -> Option<Visual> {
     .None
 }
 
-/// How many numbers a frame has on this deck, or 0 if it can't show any.
-pub fn Visual.count(v: Visual, m: blooddeck.devices.Model) -> u64 { blooddeck.bars.count(m) }
+/// A way for Music to look.
+pub struct Style {
+    /// Its name in the config, and in the view its helper gets.
+    id: str
+    title: str
+    tip: str
+}
 
-/// Everything a key's picture depends on, so equal cells need no redraw. Empty if it keeps its usual look.
-pub fn Visual.cells(v: Visual, m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
-    blooddeck.bars.cells(m, key, values)
+/// The first is the default. To add one, also give it a size and a painter below, and its numbers in `shaping.blood`.
+pub const STYLES: [Style; 1] = [
+    Style { id: "bars", title: "Bars", tip: "Bars rise with the sound, from bass on the left to treble on the right." }
+]
+
+/// How many numbers a frame has on a deck with that many columns and rows, or 0 if it has no room.
+pub fn values_in(style: str, columns: u64, rows: u64) -> u64 {
+    if rows < 2 { return 0 }
+    match style {
+        _ => blooddeck.bars.count(columns)
+    }
+}
+
+/// How many numbers a frame has on this deck, or 0 if it can't show any.
+pub fn Visual.count(v: Visual, m: blooddeck.devices.Model, style: str) -> u64 { if m.pixels == 0 { 0 } else { values_in(style, m.columns, m.rows) } }
+
+/// What a style works out once for each key, such as how far its pixels are from the middle.
+pub fn Visual.tile(v: Visual, m: blooddeck.devices.Model, style: str, key: u64) -> blooddeck.themes.Tile {
+    match style {
+        _ => blooddeck.themes.Tile {}
+    }
+}
+
+/// Everything a key's picture depends on, so equal cells need no redraw. Empty if it keeps its usual look, as
+/// in the bottom row and without a frame for this deck.
+pub fn Visual.cells(v: Visual, m: blooddeck.devices.Model, style: str, tile: blooddeck.themes.Tile, key: u64, values: Vec<u64>) -> Vec<u64> {
+    if values.is_empty() || values.len() != v.count(m, style) || key / m.columns + 1 >= m.rows { return [] }
+    match style {
+        _ => blooddeck.bars.cells(m, key, values)
+    }
 }
 
 /// A key's RGBA picture, where `base` is its usual background. The cells must not be empty.
-pub fn Visual.pixels(v: Visual, m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
-    blooddeck.bars.pixels(m, cells, p, base)
+pub fn Visual.pixels(v: Visual, m: blooddeck.devices.Model, style: str, tile: blooddeck.themes.Tile, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    match style {
+        _ => blooddeck.bars.pixels(m, cells, p, base)
+    }
 }

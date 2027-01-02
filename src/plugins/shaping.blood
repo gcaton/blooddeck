@@ -1,0 +1,28 @@
+/// Turns sound into the numbers that each style of Music draws. Does no input or output.
+namespace blooddeck.shaping
+
+pub struct Shaper {
+    priv style: str
+    priv analyser: blooddeck.spectrum.Analyser
+}
+
+/// `rows` are all those of the deck, with the one that stays free.
+pub fn Shaper.new(style: str, columns: u64, rows: u64) -> Shaper {
+    Shaper { style: style.clone(), analyser: blooddeck.spectrum.Analyser.new(columns * blooddeck.bars.ACROSS) }
+}
+
+/// The frame for silence.
+pub fn rest(style: str, columns: u64, rows: u64) -> Vec<u64> { Vec.filled(blooddeck.visuals.values_in(style, columns, rows), 0u64) }
+
+/// Adds sound, as for `Analyser.push`.
+pub fn Shaper.push(mut s: Shaper, bytes: [u8]) { s.analyser.push(bytes) }
+
+/// No samples came: what is playing is silence.
+pub fn Shaper.hush(mut s: Shaper) { s.analyser.hush() }
+
+/// The frame after `ms` more milliseconds.
+pub fn Shaper.frame(mut s: Shaper, ms: u64) -> Vec<u64> {
+    match s.style {
+        _ => s.analyser.frame(ms)
+    }
+}

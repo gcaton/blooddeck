@@ -235,7 +235,7 @@ test "held and coloured keys stay still under the bars" {
     assert s.advance_live() && s.surface.lights[1].phase.is_some() && s.surface.lights[1].changed && !s.surface.lights[2].changed
     let .Some(v) = s.visual() else { fail NotFound {} }
     let nothing = Vec.filled(30, 0u64)
-    assert s.put_frame("visual:music", nothing) && s.advance_live() && s.surface.lights[2].cells == v.cells(s.model, 2, nothing)
+    assert s.put_frame("visual:music", nothing) && s.advance_live() && s.surface.lights[2].cells == v.cells(s.model, "bars", s.surface.lights[2].tile, 2, nothing)
     assert s.surface.lights[0].phase.is_none()
 }
 
@@ -255,7 +255,7 @@ test "a frame of nothing darkens the keys with bars once, until the frame is for
 
 test "a visual's helper is told the size of the deck, but only while its bars can be seen" {
     let s = musical()?
-    assert told(s.wanted_view("visual:music")) == "{\"columns\":5,\"rows\":3}" && s.wanted_view("visual:other").is_none()
+    assert told(s.wanted_view("visual:music")) == "{\"columns\":5,\"rows\":3,\"style\":\"bars\"}" && s.wanted_view("visual:other").is_none()
     assert s.view_for("visual:music", true).settings.is_some() && s.view_for("p", true).settings.is_none()
     s.power.mode = .Off
     assert told(s.wanted_view("visual:music")).is_empty()
@@ -266,7 +266,7 @@ test "a visual's helper is told the size of the deck, but only while its bars ca
     assert !told(s.wanted_view("visual:music")).is_empty()
     s.model = blooddeck.devices.by_product(0x006c) ?? blooddeck.devices.usual()
     s.prepare_surface(true)
-    assert told(s.wanted_view("visual:music")) == "{\"columns\":8,\"rows\":4}"
+    assert told(s.wanted_view("visual:music")) == "{\"columns\":8,\"rows\":4,\"style\":\"bars\"}"
     s.show_profile(1)
     assert told(s.wanted_view("visual:music")).is_empty()
     // The pedal has no screens, even if the window shows its keys.
@@ -275,6 +275,17 @@ test "a visual's helper is told the size of the deck, but only while its bars ca
     s.model = blooddeck.devices.by_product(0x0086) ?? blooddeck.devices.usual()
     s.prepare_surface(true)
     assert told(s.wanted_view("visual:music")).is_empty()
+}
+
+test "spelling out the default style changes nothing" {
+    let s = musical()?
+    s.held[2] = true
+    assert s.put_frame("visual:music", Vec.filled(30, 100u64)) && s.advance_live()
+    let next = s.config.clone()
+    next.set_theme(.Some("a"), .Some(blooddeck.themes.Theme { palette: "spectrum", effect: "music", edges: true, style: "bars" }))?
+    let before = told(s.wanted_view("visual:music"))
+    assert s.restyle(next) && s.held[2] && s.surface.values.len() == 30
+    assert told(s.wanted_view("visual:music")) == before
 }
 
 test "another deck model forgets the last frame and refuses one for the old size" {

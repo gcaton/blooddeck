@@ -1,5 +1,5 @@
 /// The helper behind the music animation. It hears what the computer plays through PipeWire's `pw-record`, and tells
-/// the app how high the bars are. The sound never leaves this process.
+/// the app what to draw. The sound never leaves this process.
 namespace blooddeck.listener
 
 const MS: u64 = 1000000
@@ -33,12 +33,22 @@ enum End {
     Lost
 }
 
+/// What a view asks for, with all rows of the deck.
+@derive(Eq, Show)
+struct Want {
+    style: str
+    columns: u64
+    rows: u64
+}
+
+fn Want.rest(w: Want) -> Vec<u64> { blooddeck.shaping.rest(w.style, w.columns, w.rows) }
+
 struct Listener {
     peer: blooddeck.plugins.Peer = blooddeck.plugins.Peer { fd: 0 }
     /// Can be read once we got a signal to stop.
     signals: i32
-    /// How many bars the app wants, or 0 to not listen.
-    bars: u64 = 0
+    /// What the app wants, or nothing to not listen.
+    want: Option<Want> = .None
     /// The frame the app has, or empty if it has none.
     sent: Vec<u64> = []
     problem: str = ""
@@ -47,11 +57,17 @@ struct Listener {
     quit: bool = false
 }
 
-/// How many bars a view asks for.
-fn wanted(settings: Option<std.json.Value>) -> u64 {
-    let .Some(s) = settings else { return 0 }
-    let .Some(columns) = s.get_view("columns") else { return 0 }
-    (columns.as_u64() ?? 0) * blooddeck.bars.ACROSS
+fn wanted(settings: Option<std.json.Value>) -> Option<Want> {
+    let .Some(s) = settings else { return .None }
+    let size = [0u64; 2]
+    let names = ["columns", "rows"]
+    for i in 0..2u64 {
+        let .Some(n) = s.get_view(names[i]) else { return .None }
+        size[i] = n.as_u64() ?? 0
+        if size[i] == 0 { return .None }
+    }
+    let style = blooddeck.measuring.text(s, "style")
+    .Some(Want { style: if style.is_empty() { "bars" } else { style }, columns: size[0], rows: size[1] })
 }
 
 /// Waits up to `ms` for the app to say something, or without end if that is negative.
@@ -67,7 +83,7 @@ fn Listener.input(mut l: Listener, deck: std.os.Fd, ms: i32) needs { std.sys.Net
     l.quit = false
     for m in messages {
         if m.event != "appear" { continue }
-        l.bars = wanted(m.settings)
+        l.want = wanted(m.settings)
         // The app may have forgotten its frame, so it needs one even if nothing changed.
         l.sent = []
     }
@@ -80,8 +96,8 @@ fn Listener.show(mut l: Listener, deck: std.os.Fd, move values: Vec<u64>, proble
     l.problem = problem.clone()
 }
 
-/// Sends frames until the app wants something else or `pw-record` ends. `old` leaves out `RAW`.
-fn Listener.listen(mut l: Listener, deck: std.os.Fd, old: bool) -> End needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+/// Sends the frames in `want` until the app wants something else or `pw-record` ends. `old` leaves out `RAW`.
+fn Listener.listen(mut l: Listener, deck: std.os.Fd, want: Want, old: bool) -> End needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let words: Vec<str> = ["pw-record"]
     if !old { words.push(RAW.clone()) }
     for a in ARGUMENTS { words.push(a.clone()) }
@@ -92,20 +108,19 @@ fn Listener.listen(mut l: Listener, deck: std.os.Fd, old: bool) -> End needs { s
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
     let child = std.sys.spawn_io(c, options) ?? return .Unheard
     defer std.sys.IoChild.abort(move child)
-    let bars = l.bars
-    let analyser = blooddeck.spectrum.Analyser.new(bars)
+    let shaper = blooddeck.shaping.Shaper.new(want.style, want.columns, want.rows)
     let started = std.sys.Clock.now()
     let heard = started
     let framed = started
     loop {
         l.input(deck, 0)?
-        if l.quit || l.bars != bars { return .Told }
+        if l.quit || l.want != .Some(want.clone()) { return .Told }
         let now = std.sys.Clock.now()
         if now - framed >= PACE {
-            if now - heard >= GAP { analyser.hush() }
+            if now - heard >= GAP { shaper.hush() }
             // An earlier problem is over once there is sound, or if it is only quiet and `pw-record` keeps running.
             let works = heard != started || now - started >= 1000 * MS
-            l.show(deck, analyser.frame((now - framed) / MS), if works { "" } else { l.problem.clone() })?
+            l.show(deck, shaper.frame((now - framed) / MS), if works { "" } else { l.problem.clone() })?
             framed = now
         }
         let chunk = std.bytes.Bytes.new()
@@ -118,7 +133,7 @@ fn Listener.listen(mut l: Listener, deck: std.os.Fd, old: bool) -> End needs { s
         if old && heard == started && chunk.view_of().starts_with(std.bytes.of_str(FILE)) { return .Unheard }
         l.old = old
         heard = std.sys.Clock.now()
-        analyser.push(chunk.view_of())
+        shaper.push(chunk.view_of())
     }
 }
 
@@ -127,15 +142,17 @@ fn Listener.run(mut l: Listener, deck: std.os.Fd, name: str) needs { std.sys.Net
     let retry: u64 = 0
     while !l.quit {
         let now = std.sys.Clock.now()
-        if l.bars == 0 {
+        let .Some(want) = l.want.clone() else {
             l.input(deck, -1)?
-        } else if now < retry {
-            l.show(deck, Vec.filled(l.bars * 2, 0u64), PROBLEM)?
+            continue
+        }
+        if now < retry {
+            l.show(deck, want.rest(), PROBLEM)?
             l.input(deck, ((retry - now) / MS + 1).to_i32())?
         } else {
             let old = l.old
-            let end = l.listen(deck, old)?
-            if end is .Unheard { end = l.listen(deck, !old)? }
+            let end = l.listen(deck, want, old)?
+            if end is .Unheard { end = l.listen(deck, want, !old)? }
             // Start over with `RAW`, which newer versions must have.
             if end is .Unheard { l.old = false }
             if !(end is .Told) { retry = std.sys.Clock.now() + RETRY }

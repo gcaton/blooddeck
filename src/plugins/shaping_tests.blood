@@ -1,0 +1,39 @@
+namespace blooddeck.shaping
+
+/// 50 ms of a tone, the `tick`th.
+fn tone(hz: f64, tick: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..2400u64 {
+        let turns = hz * (tick * 2400 + i).to_f64() / 48000.0
+        let bits = (std.f64.round(std.f64.sin(turns * std.f64.TAU) * 16000.0).to_i64() + 65536).to_u64() % 65536
+        out.push((bits % 256).to_u8())
+        out.push((bits / 256).to_u8())
+    }
+    out
+}
+
+test "every style sends as many values as it draws, on each deck" {
+    let .Some(v) = blooddeck.visuals.for_effect("music") else { fail NotFound {} }
+    for m in blooddeck.devices.all() {
+        for style in blooddeck.visuals.STYLES {
+            let n = v.count(m, style.id)
+            if n == 0 { continue }
+            assert rest(style.id, m.columns, m.rows).len() == n
+            let s = Shaper.new(style.id, m.columns, m.rows)
+            assert s.frame(50).len() == n
+        }
+    }
+}
+
+test "bars are the levels and peaks of three bands a column" {
+    let s = Shaper.new("bars", 5, 3)
+    let a = blooddeck.spectrum.Analyser.new(15)
+    for t in 0..5u64 {
+        s.push(tone(100.0, t))
+        a.push(tone(100.0, t))
+        assert s.frame(50) == a.frame(50)
+    }
+    s.hush()
+    a.hush()
+    assert s.frame(50) == a.frame(50) && rest("bars", 5, 3) == Vec.filled(30, 0u64)
+}
