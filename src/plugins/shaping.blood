@@ -1,0 +1,99 @@
+/// Turns sound into the numbers that each style of Music draws. Does no input or output.
+namespace blooddeck.shaping
+
+/// Milliseconds between two lines of the waterfall.
+const LINE: u64 = 100
+
+/// Frames between two lines that the scope shows, 100 ms.
+const APART: u64 = 2
+
+pub struct Shaper {
+    priv style: str
+    /// How many values a frame has.
+    priv count: u64
+    priv analyser: blooddeck.spectrum.Analyser
+    priv beats: blooddeck.beats.Beats = blooddeck.beats.Beats.new()
+    /// The waterfall so far, the loudest of each band since its last line, and the milliseconds since.
+    priv lines: Vec<u64> = []
+    priv loudest: Vec<u64> = []
+    priv past: u64 = 0
+    /// The last lines of the scope, the newest first.
+    priv waves: Vec<Vec<u64>> = []
+}
+
+/// `rows` are all those of the deck, with the one that stays free.
+pub fn Shaper.new(style: str, columns: u64, rows: u64) -> Shaper {
+    let bands = if style == "pads" { blooddeck.pads.count(columns, rows) } else { columns * blooddeck.bars.ACROSS }
+    Shaper { style: style.clone(), count: blooddeck.visuals.values_in(style, columns, rows), analyser: blooddeck.spectrum.Analyser.new(bands) }
+}
+
+/// The frame for silence.
+pub fn rest(style: str, columns: u64, rows: u64) -> Vec<u64> {
+    let out = Vec.filled(blooddeck.visuals.values_in(style, columns, rows), if style == "scope" { 50u64 } else { 0 })
+    // The lines rest in the middle, but nothing kicks.
+    out[0] = 0
+    out
+}
+
+/// Adds sound, as for `Analyser.push`.
+pub fn Shaper.push(mut s: Shaper, bytes: [u8]) { s.analyser.push(bytes) }
+
+/// No samples came: what is playing is silence.
+pub fn Shaper.hush(mut s: Shaper) { s.analyser.hush() }
+
+/// The frame after `ms` more milliseconds.
+pub fn Shaper.frame(mut s: Shaper, ms: u64) -> Vec<u64> {
+    match s.style {
+        // Levels without their peaks.
+        "pads" => s.analyser.frame(ms).slice(0, s.count)
+        "pulse" => s.beats.frame(s.analyser.bass(), ms)
+        "waterfall" => s.fall(ms)
+        "scope" => s.trace(ms)
+        _ => s.analyser.frame(ms)
+    }
+}
+
+/// The newest line of the scope and some before it, with the kick of the last beat.
+fn Shaper.trace(mut s: Shaper, ms: u64) -> Vec<u64> {
+    let points = (s.count - 1) / blooddeck.scope.LINES
+    let _ = s.beats.frame(s.analyser.bass(), ms)
+    let waves: Vec<Vec<u64>> = [s.analyser.wave(points, ms)]
+    for i in 0..(blooddeck.scope.LINES - 1) * APART {
+        waves.push(if i < s.waves.len() { s.waves[i].clone() } else { Vec.filled(points, 50u64) })
+    }
+    let out: Vec<u64> = [s.beats.kick()]
+    for line in 0..blooddeck.scope.LINES {
+        out.append_move(waves[line * APART].clone())
+    }
+    s.waves = move waves
+    out
+}
+
+/// Adds a line at the top when it is time, which pushes the last one out, and says how far it is to the next.
+fn Shaper.fall(mut s: Shaper, ms: u64) -> Vec<u64> {
+    let levels = s.analyser.frame(ms)
+    let bands = levels.len() / 2
+    if s.lines.is_empty() {
+        s.lines = Vec.filled(s.count - 1, 0u64)
+        s.loudest = Vec.filled(bands, 0u64)
+    }
+    for i in 0..bands {
+        s.loudest[i] = std.num.max(s.loudest[i], levels[i])
+    }
+    s.past += ms
+    if s.past >= LINE {
+        // After a stall the same line fills the time that was missed.
+        while s.past >= LINE {
+            s.past -= LINE
+            let lines = s.loudest.clone()
+            lines.append_move(s.lines.slice(0, s.lines.len() - bands))
+            s.lines = move lines
+        }
+        s.loudest = Vec.filled(bands, 0u64)
+    }
+    // Without anything to slide there is nothing new to say.
+    let still = !s.lines.any { level => level > 0 }
+    let out: Vec<u64> = [if still { 0 } else { s.past * 100 / LINE }]
+    out.append_move(s.lines.clone())
+    out
+}

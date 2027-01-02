@@ -1,0 +1,74 @@
+namespace blooddeck.mirror
+
+/// The levels and peaks for an MK.2, all at nothing.
+fn quiet() -> Vec<u64> { Vec.filled(30, 0u64) }
+
+/// A key's six segments the other way up.
+fn flipped(mask: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..6u64 {
+        if mask >> i & 1 == 1 { out |= 1 << (5 - i) }
+    }
+    out
+}
+
+fn hex(pixels: Vec<u8>, row: u64) -> str {
+    let at = (row * 72 + 12) * 4
+    "#${std.enc.hex_str([pixels[at], pixels[at + 1], pixels[at + 2]])}"
+}
+
+test "bars grow both ways from the middle of the picture" {
+    let m = blooddeck.devices.usual()
+    for key in 0..10u64 { assert cells(m, key, quiet()).slice(0, 3) == [0, 0, 0] }
+    let values = quiet()
+    values[0] = 50
+    assert cells(m, 0, values)[0] == 0b000111 && cells(m, 5, values)[0] == 0b111000
+    assert cells(m, 0, values)[1] == 0 && cells(m, 1, values)[0] == 0
+    values[0] = 100
+    assert cells(m, 0, values)[0] == 0b111111 && cells(m, 5, values)[0] == 0b111111
+}
+
+test "a peak marks one segment on each side" {
+    let m = blooddeck.devices.usual()
+    let values = quiet()
+    values[15] = 100
+    assert cells(m, 0, values)[0] == 0b100000 && cells(m, 5, values)[0] == 0b000001
+}
+
+test "the picture is the same upside down on each deck" {
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 { continue }
+        let values = [i * 37 % 101 for i in 0..m.columns * 6]
+        for key in 0..m.keys() - m.columns {
+            let opposite = (m.rows - 2 - key / m.columns) * m.columns + key % m.columns
+            for bar in 0..3u64 { assert cells(m, key, values)[bar] == flipped(cells(m, opposite, values)[bar]) }
+        }
+    }
+}
+
+test "colour runs from the trail in the middle to the crest at both ends" {
+    let m = blooddeck.devices.usual()
+    let p = blooddeck.themes.PALETTES[5]
+    let full = Vec.filled(30, 100u64)
+    let upper = pixels(m, cells(m, 0, full), p, (1, 2, 3))
+    let lower = pixels(m, cells(m, 5, full), p, (1, 2, 3))
+    assert hex(upper, 6) == p.crest && hex(upper, 66) == p.trail
+    assert hex(lower, 6) == p.trail && hex(lower, 66) == p.crest
+}
+
+test "a segment stands out from the key behind it on each palette" {
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 { continue }
+        let side = m.side().to_u64()
+        let full = Vec.filled(m.columns * 6, 100u64)
+        for p in blooddeck.themes.PALETTES {
+            for key in 0..m.keys() - m.columns {
+                let out = pixels(m, cells(m, key, full), p, blooddeck.render.shade(.Idle, p.background(m, key)))
+                for segment in 0..6u64 {
+                    let lit = blooddeck.bars.at(out, ((segment + 1) * side / 6 - 2) * side + side / 6)
+                    assert blooddeck.bars.contrast(lit, blooddeck.bars.at(out, 0)) >= 3.0
+                }
+            }
+        }
+    }
+}

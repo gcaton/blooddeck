@@ -7,6 +7,7 @@ that the app opens because BLOODDECK_DEVICE names it.
 What hotkeys and macros type goes to a file, since a virtual keyboard would type into the real desktop.
 """
 import collections
+import contextlib
 import ctypes as C
 import io
 import json
@@ -17,6 +18,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -131,6 +133,10 @@ class Deck:
         time.sleep(0.15)
         self.hold()
         time.sleep(0.25)
+
+    def picture(self, key):
+        """A key's picture, upright, for decks that take theirs upside down."""
+        return Image.open(io.BytesIO(self.images[key])).convert("RGB").rotate(180)
 
     def middle(self, key):
         """The colour in the middle of a key."""
@@ -598,3 +604,90 @@ class Session:
 
     def start(self, *args):
         return App(self, *args)
+
+
+class Helper:
+    """Joins the app's socket and says it is the music helper."""
+
+    def __init__(self, session):
+        path = session.folder / "run/test.sock"
+        self.socket = socket.socket(socket.AF_UNIX)
+        assert until(lambda: self.socket.connect_ex(str(path)) == 0), "the app has no socket"
+        self.socket.setblocking(False)
+        self.data = b""
+        self.views = []
+        self.closed = False
+        self.send(dict(event="hello", name="visual:music", contexts=True, parts=True))
+
+    def send(self, *messages):
+        self.socket.setblocking(True)
+        self.socket.sendall(b"".join(json.dumps(m).encode() + b"\n" for m in messages))
+        self.socket.setblocking(False)
+
+    def frame(self, *values, **more):
+        self.send(*(dict(event="set_frame", values=v, **more) for v in values))
+
+    def told(self):
+        """The settings of every view so far, None for a view without any."""
+        try:
+            while data := self.socket.recv(65536):
+                self.data += data
+            self.closed = True
+        except BlockingIOError:
+            pass
+        *lines, self.data = self.data.split(b"\n")
+        self.views += [m.get("settings") for m in map(json.loads, lines) if m["event"] == "appear"]
+        return self.views
+
+
+def replace_helper(s):
+    """Moves the app's socket to where only this test looks, so that the real helper can't connect."""
+    path = s.folder / "run/blooddeck.sock"
+    assert until(path.exists), "the app has no socket"
+    path.rename(path.with_name("test.sock"))
+    # It may have been quicker than us.
+    for pid in s.processes("--plugin visual:music"):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def settled(deck):
+    """Waits until no more pictures arrive and returns how often each key was drawn."""
+    while True:
+        before = deck.drawn.copy()
+        time.sleep(0.4)
+        if deck.drawn == before:
+            return before
+
+
+# A stand-in for pw-record that plays a tone of 100 Hz, unless there is a file `quiet` beside it.
+# With a file `beat` the tone is only there for the first 100 ms of every 500.
+RECORDER = r"""#!/usr/bin/python3
+import array, json, math, os, pathlib, sys, time
+tools = pathlib.Path(__file__).parent
+with open(tools / "started", "a") as f:
+    f.write(json.dumps([os.getpid(), sys.argv[1:], time.monotonic()]) + "\n")
+# VERSION
+sent, rest, start = 0, b"", time.monotonic()
+while True:
+    time.sleep(0.02)
+    if (tools / "quiet").exists():
+        sent, start = 0, time.monotonic()
+        continue
+    due = int((time.monotonic() - start) * 48000)
+    beat = (tools / "beat").exists()
+    tone = array.array("h", (0 if beat and i % 24000 >= 4800 else round(9000 * math.sin(2 * math.pi * 100 * i / 48000))
+                             for i in range(sent, due)))
+    sent, data = due, rest + tone.tobytes()
+    # Always stop halfway through a sample.
+    os.write(1, data[:-1])
+    rest = data[-1:]
+"""
+
+
+def install(tools, version=""):
+    """Replaces the recorder at once, as another one may be about to start."""
+    recorder = tools / "new"
+    recorder.write_text(RECORDER.replace("# VERSION", version))
+    recorder.chmod(0o755)
+    recorder.rename(tools / "pw-record")

@@ -1,0 +1,114 @@
+/// The sound wave as a glowing line across the rows above the bottom one, with the lines before it fading behind.
+namespace blooddeck.scope
+
+/// Points of a line on each key.
+pub const POINTS: u64 = 16
+/// The newest line and the older ones.
+pub const LINES: u64 = 4
+/// How bright each line glows, the newest first.
+const FADE: [f64; 4] = [0.6, 0.5, 0.3, 0.16]
+/// Stands for a point whose light is all on other keys, so that it can move without a new picture.
+const ELSEWHERE: u64 = 101
+
+/// How hard the last beat still kicks, from 0 to 100. Then each line, the newest first: heights from left to right,
+/// where 50 is the middle.
+pub fn count(columns: u64) -> u64 { 1 + columns * POINTS * LINES }
+
+/// How far the glow reaches from the middle of the line, in pixels, and how much further after the strongest beat.
+fn glow(side: u64, kick: f64) -> f64 { side.to_f64() / 6.0 * (1.0 + 0.6 * kick) }
+
+/// Half the thickness of the bright core.
+fn core(side: u64, kick: f64) -> f64 { std.f64.max(side.to_f64() / 40.0, 1.5) * (1.0 + 0.9 * kick) }
+
+/// A height in pixels from the top of a picture with that many rows of keys.
+fn drop(value: u64, side: u64, rows: u64) -> f64 { (100 - value).to_f64() * (side * rows - 1).to_f64() / 100.0 }
+
+/// The key's row, counted from 0 at the top, and the number of rows. Then the kick, or 0 if the newest line is
+/// elsewhere, and the points of every line, with one more on each side.
+pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
+    let side = m.side().to_u64()
+    let rows = m.rows - 1
+    let row = key / m.columns
+    let width = m.columns * POINTS
+    let first = key % m.columns * POINTS
+    let out: Vec<u64> = [row, rows, 0]
+    for line in 0..LINES {
+        let start = 1 + line * width
+        let points = [values[start + std.num.min(if first + i == 0 { 0 } else { first + i - 1 }, width - 1)] for i in 0..POINTS + 2]
+        let seen = false
+        for i in 0..POINTS + 2 {
+            let next = i <= POINTS && reaches(points[i], points[i + 1], row, side, rows)
+            out.push(if seen || next { points[i] } else { ELSEWHERE })
+            if next && line == 0 { out[2] = values[0] }
+            seen = next
+        }
+    }
+    out
+}
+
+/// Whether light from the line between two heights can reach a row of keys, even after the strongest beat.
+fn reaches(a: u64, b: u64, row: u64, side: u64, rows: u64) -> bool {
+    let most = glow(side, 1.0)
+    let top = drop(std.num.max(a, b), side, rows) - most
+    let foot = drop(std.num.min(a, b), side, rows) + most
+    foot >= (row * side).to_f64() && top <= ((row + 1) * side).to_f64()
+}
+
+/// The glow goes from the palette's trail in the middle of the whole picture to its crest at the top and foot. Only
+/// the newest line has a core, which is nearly white, and a kick.
+pub fn pixels(m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    let side = m.side().to_u64()
+    let out = blooddeck.bars.canvas(side, base)
+    let kick = cells[2].to_f64() / 100.0
+    let dark = blooddeck.bars.dark(base)
+    let back = blooddeck.colors.Rgb { r: dark.0, g: dark.1, b: dark.2 }
+    let white = blooddeck.colors.Rgb { r: 255, g: 255, b: 255 }
+    let top = (cells[0] * side).to_f64()
+    let half = (side * cells[1] - 1).to_f64() / 2.0
+    let colors = [p.climb(std.f64.min(std.f64.abs(top + y.to_f64() - half) / half, 1.0)) for y in 0..side]
+    let bright = Vec.filled(side, 0.0f64)
+    let whiter = Vec.filled(side, 0.0f64)
+    for x in 0..side {
+        for y in 0..side {
+            bright[y] = 0.0
+            whiter[y] = 0.0
+        }
+        // The first point of this key is half a step from its edge.
+        let step = side.to_f64() / POINTS.to_f64()
+        let at = (x.to_f64() + 0.5) / step + 0.5
+        let i = at.to_u64()
+        for line in 0..LINES {
+            let first = 3 + line * (POINTS + 2) + i
+            if cells[first] == ELSEWHERE || cells[first + 1] == ELSEWHERE { continue }
+            let (a, b) = (drop(cells[first], side, cells[1]), drop(cells[first + 1], side, cells[1]))
+            let slope = (b - a) / step
+            let middle = a + (b - a) * (at - i.to_f64()) - top
+            // Up and down from the line is further than straight away from it where it is steep.
+            let nearer = 1.0 / std.f64.sqrt(1.0 + slope * slope)
+            let force = if line == 0 { kick } else { 0.0 }
+            let (reach, thick) = (glow(side, force), core(side, force))
+            let most = std.f64.max(reach / nearer, std.f64.abs(slope))
+            let from = std.f64.clamp(middle - most, 0.0, side.to_f64()).to_u64()
+            let to = std.f64.clamp(middle + most + 1.0, 0.0, side.to_f64()).to_u64()
+            let strength = FADE[line] * (1.0 + 0.5 * force)
+            for y in from..to {
+                let d = std.f64.abs(y.to_f64() - middle) * nearer
+                let f = std.f64.max(1.0 - d / reach, 0.0)
+                bright[y] = std.f64.max(bright[y], std.f64.min(strength * f * f, 1.0))
+                if line > 0 { continue }
+                // The core ends softly, over one pixel.
+                whiter[y] = std.f64.clamp(thick + 0.5 - d, 0.0, 1.0)
+            }
+        }
+        for y in 0..side {
+            if bright[y] <= 0.0 && whiter[y] <= 0.0 { continue }
+            let c = blooddeck.themes.mix(back, colors[y], std.f64.max(bright[y], whiter[y]))
+            if whiter[y] > 0.0 { c = blooddeck.themes.mix(c, white, whiter[y] * (0.6 + 0.3 * kick)) }
+            let i = (y * side + x) * 4
+            out[i] = c.r
+            out[i + 1] = c.g
+            out[i + 2] = c.b
+        }
+    }
+    out
+}

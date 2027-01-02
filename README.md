@@ -72,7 +72,8 @@ Changes save automatically. By default, closing the window leaves blooddeck runn
 
 In **Library → Profile templates**, select **Music**, then **Add Music**. The
 [equaliser](docs/usage.md#music-animation) follows the default audio output using PipeWire's
-`pw-record` on the host. The bottom row holds the playback controls and **Back**.
+`pw-record` on the host. The bottom row holds the playback controls and **Back**. The equaliser is one
+of six [styles](docs/usage.md#music-styles), with others such as rings that spread on each beat and a glowing sound wave.
 
 ![Music profile on a 15-key deck with blue and purple equaliser bars above Previous, Pause, Next, Volume and Back](docs/images/music-eq.png)
 

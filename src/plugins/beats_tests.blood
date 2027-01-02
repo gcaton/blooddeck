@@ -1,0 +1,57 @@
+namespace blooddeck.beats
+
+/// How many rings start when each frame is this loud. A new ring has spread by 0.
+fn started(mut b: Beats, loudness: Vec<f64>) -> u64 {
+    let n: u64 = 0
+    for bass in loudness {
+        let values = b.frame(bass, 50)
+        for i in 0..4u64 {
+            if values[i * 2] == 0 && values[i * 2 + 1] > 0 { n += 1 }
+        }
+    }
+    n
+}
+
+test "each thump starts a ring" {
+    let b = Beats {}
+    assert started(mut b, [if i % 10 < 2 { -20.0 } else { -70.0 } for i in 0..100u64]) == 10
+}
+
+test "steady bass starts one ring, and silence and faint noise none" {
+    let b = Beats {}
+    assert started(mut b, Vec.filled(100, -20.0)) == 1
+    let silent = Beats {}
+    assert started(mut silent, Vec.filled(100, -100.0)) == 0
+    let faint = Beats {}
+    assert started(mut faint, [if i % 2 == 0 { -80.0 } else { -65.0 } for i in 0..100u64]) == 0
+}
+
+test "beats are at least 200 ms apart, with four rings at most" {
+    let b = Beats {}
+    let fast = [if i % 2 == 0 { -20.0 } else { -70.0 } for i in 0..60u64]
+    assert started(mut b, fast) == 15
+    assert b.frame(-70.0, 50).len() == 8
+}
+
+test "a ring spreads and fades for a second, then is gone" {
+    let b = Beats {}
+    let first = b.frame(-20.0, 50)
+    assert first[0] == 0 && first[1] == 100
+    for _ in 0..10u64 {
+        first = b.frame(-100.0, 50)
+    }
+    assert first.slice(0, 2) == [50, 50]
+    for _ in 0..10u64 {
+        first = b.frame(-100.0, 50)
+    }
+    assert first == Vec.filled(8, 0u64) && b.frame(-100.0, 50) == first
+}
+
+test "a stronger beat is brighter" {
+    let b = Beats {}
+    for _ in 0..40u64 {
+        let _ = b.frame(-40.0, 50)
+    }
+    let weak = b.frame(-35.0, 50)
+    assert weak[0] == 0 && weak[1] > 55 && weak[1] < 75
+}

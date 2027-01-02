@@ -1,0 +1,58 @@
+/// The last moments of sound, sliding down over the rows above the bottom one.
+namespace blooddeck.waterfall
+
+const ACROSS: u64 = blooddeck.bars.ACROSS
+/// Lines on the height of a key.
+const DOWN: u64 = 12
+/// Lines that are partly or wholly outside the picture, so that they can slide in and out.
+const SPARE: u64 = 3
+/// The lines that one key can show some of.
+const SEEN: u64 = DOWN + SPARE
+
+/// How far the lines are on their way to the next place, from 0 to 100. Then the lines, the newest first, each from
+/// bass to treble. All are 0 when nothing is left to slide.
+pub fn count(columns: u64, rows: u64) -> u64 { columns * ACROSS * ((rows - 1) * DOWN + SPARE) + 1 }
+
+/// How far the lines are and the part of them on this key, or a 0 if it is dark. It then needs no redraw.
+pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
+    let width = m.columns * ACROSS
+    let first = 1 + key / m.columns * DOWN * width + key % m.columns * ACROSS
+    let out: Vec<u64> = [values[0]]
+    let dark = true
+    for line in 0..SEEN {
+        for bar in 0..ACROSS {
+            let level = values[first + line * width + bar]
+            if level > 0 { dark = false }
+            out.push(level)
+        }
+    }
+    if dark { [0] } else { out }
+}
+
+/// Blends each line into the next, so that no steps show.
+pub fn pixels(m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    let side = m.side().to_u64()
+    let out = blooddeck.bars.canvas(side, base)
+    if cells.len() == 1 { return out }
+    let back = blooddeck.bars.dark(base)
+    for y in 0..side {
+        // The middle of line 0 is one and a half lines above the key at first, and half a line at the end.
+        let at = (y.to_f64() + 0.5) * DOWN.to_f64() / side.to_f64() + 1.5 - cells[0].to_f64() / 100.0
+        let line = at.to_u64()
+        let part = at - line.to_f64()
+        for bar in 0..ACROSS {
+            let level = cells[1 + line * ACROSS + bar].to_f64() * (1.0 - part) + cells[1 + (line + 1) * ACROSS + bar].to_f64() * part
+            let color = p.heat(back, level / 100.0)
+            let left = bar * side / ACROSS
+            let right = (bar + 1) * side / ACROSS
+            let gap = (right - left) / 8
+            for x in left + gap..right - gap {
+                let i = (y * side + x) * 4
+                out[i] = color.r
+                out[i + 1] = color.g
+                out[i + 2] = color.b
+            }
+        }
+    }
+    out
+}

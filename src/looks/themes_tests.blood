@@ -43,6 +43,13 @@ test "music is a known effect that no clock moves" {
     assert p.phase.is_none() && p.next == 0
 }
 
+test "a theme has the style of bars unless it names another, and only a known one" {
+    assert Theme {}.style_id() == "bars" && Theme { style: "bars" }.style_id() == "bars" && Theme {}.style_index() == 0
+    assert Theme {}.problem().is_empty() && Theme { style: "bars" }.problem().is_empty()
+    assert Theme { style: "spin" }.problem() == "unknown style: spin"
+    assert Theme { effect: "music", style: "spin" }.problem() == "unknown style: spin"
+}
+
 test "a sweep advances across pixels and a ripple starts in the middle" {
     let m = blooddeck.devices.usual()
     let first = pattern("sweep", m, 0)
@@ -60,4 +67,10 @@ test "a sweep advances across pixels and a ripple starts in the middle" {
     assert corner.first == pattern("ripple", m, 14).first
     let wave = pattern("wave", m, 0)
     assert wave.delay != first.delay && wave.delay != corner.delay
+}
+
+test "heat goes from dark through the trail to the crest" {
+    let p = PALETTES[5]
+    assert p.heat((1, 2, 3), 0.0) == blooddeck.colors.Rgb { r: 1, g: 2, b: 3 }
+    assert p.heat((1, 2, 3), 0.5) == rgb(p.trail) && p.heat((1, 2, 3), 1.0) == rgb(p.crest)
 }

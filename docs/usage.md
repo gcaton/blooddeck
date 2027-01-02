@@ -179,17 +179,29 @@ and **Still**.
 
 In **Library → Profile templates**, select **Music**, then **Add Music**. This creates a profile
 with the Spectrum palette and [playback controls](plugins.md#audio-and-playback) on the bottom row.
-To use the equaliser on an existing profile, click its active card and choose **Music** under
+To use the animation on an existing profile, click its active card and choose **Music** under
 **Animation**. The same option is available in **Settings → Deck theme**.
 
 ![The Music profile with Spectrum and Music selected in the profile editor](images/music-eq.png)
 
-The bars run from bass on the left to treble on the right. A single segment marks each bar's
-recent peak. Icons and labels appear over the bars. The `+` marks on empty keys appear only in
+### Music styles
+
+With **Music** chosen, pick a **Style** below it. Changing the style leaves the keys alone.
+
+| Style | What it shows |
+|---|---|
+| **Bars** | An equaliser with bass on the left and treble on the right. A single segment marks each bar's recent peak |
+| **Mirror** | The same bars, growing up and down from the middle |
+| **Pads** | Each key glows with its own range of notes, from the lowest at the bottom left to the highest at the top right |
+| **Pulse** | A ring spreads from the middle on each beat. It needs music with a clear beat in the bass |
+| **Scope** | The sound wave as a glowing line that leaves a fading trail and flares on each beat. It rests in the middle when it's silent |
+| **Waterfall** | The last few seconds of sound moving down, with bass on the left and treble on the right |
+
+Every style uses the palette's colours and every row except the bottom one. Icons and labels appear over it. The `+` marks on empty keys appear only in
 the window. A key with its own colour, or one being held, stays still. **Play now**, the interval
 and the choice for keys with their own colours don't apply.
 
-The [template](#profile-templates) reserves the last key for **Back**.
+The [template](#profile-templates) starts with Bars and reserves the last key for **Back**.
 
 | Deck | Bars | Rows of bars | Controls before Back |
 |---|---|---|---|
@@ -199,17 +211,20 @@ The [template](#profile-templates) reserves the last key for **Back**.
 | 32 keys, 8 × 4 | 24 | 3 | The same, then volume down and up |
 | + XL, 9 × 4 | 27 | 3 | The same as with 32 keys |
 
-The bars adapt to another size of deck, but the controls keep the key positions of the deck you added
-them on. After changing to another size, add the template again. The Pedal has no screens, so it shows
-no bars and isn't offered the template.
+**Mirror** has as many bars. Decks with one row above the controls show simpler pictures: **Pulse** moves
+out to both sides and **Waterfall** holds about a second of sound.
 
-The bars follow whatever plays through the default output, including when you change it. They need
+Every style adapts to another size of deck, but the controls keep the key positions of the deck you added
+them on. After changing to another size, add the template again. The Pedal has no screens, so it shows
+no animation and isn't offered the template.
+
+The animation follows whatever plays through the default output, including when you change it. It needs
 `pw-record` on the host, from `pipewire-utils` on Fedora or `pipewire-bin` on Debian and Ubuntu.
 From a checkout, use `just prereqs --plugins` or `just prereqs native --plugins` to install it.
-If it's missing or can't start, the bars stay flat. The theme form shows the error and the app
+If it's missing or can't start, the animation rests. The theme form shows the error and the app
 tries again every five seconds.
 
-blooddeck listens only while the current profile shows the bars, on the deck or in the open window. It
+blooddeck listens only while the current profile shows the animation, on the deck or in the open window. It
 stops on other profiles and while the keys are off on lock. The sound is never saved.
 
 ## Settings and the tray

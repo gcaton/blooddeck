@@ -163,7 +163,7 @@ test "the health of a visual's helper follows the frames that can be drawn" {
     s.peers = [blooddeck.plugins.Peer { fd: 8, name: v.helper.clone() }]
     s.health_now = 5
     assert s.health(s.runs[0]).connection == "Connected to blooddeck"
-    let nothing = Vec.filled(v.count(s.model), 0u64)
+    let nothing = Vec.filled(v.count(s.model, "bars"), 0u64)
     take_frame(mut s, 8, blooddeck.plugins.set_frame(nothing, "Can't listen"), 5)
     take_frame(mut s, 8, blooddeck.plugins.set_frame([0], ""), 5)
     assert s.health(s.runs[0]).update == "No successful update yet"

@@ -1,4 +1,4 @@
-/// Turns the sound that is playing into equaliser bars. It keeps only the last moment of sound, and does no input or output.
+/// Turns the sound that is playing into equaliser bars, the loudness of its bass or the line of its wave. It keeps only the last moment of sound, and does no input or output.
 namespace blooddeck.spectrum
 
 /// Samples a second.
@@ -27,6 +27,18 @@ priv const LAG: f64 = 0.3
 priv const FALL: f64 = 160.0
 priv const PEAK_FALL: f64 = 60.0
 priv const HOLD: f64 = 400.0
+/// How many times the power of the bass all sound together may have before nobody hears the bass: 30 dB.
+priv const DROWNED: f64 = 1000.0
+
+/// Samples in the line that `wave` draws, 20 ms, and how many before them it looks for a place to start.
+priv const SHOWN: u64 = 960
+priv const SOUGHT: u64 = 1200
+/// Samples after a possible start of the first line that must be highest, 2 ms.
+priv const CLIMB: u64 = 96
+/// A wave below this is flat, in dBFS.
+priv const STILL: f64 = -60.0
+/// How much of the line before is still in it after 50 ms.
+priv const BLEND: f64 = 0.5
 
 /// The FFT bins of one band, `to` not included.
 @derive(Copy)
@@ -53,6 +65,10 @@ pub struct Analyser {
     priv half: Option<u8> = .None
     /// The loudness of a full bar, in dBFS after the tilt.
     priv full: f64 = FLOOR
+    /// The loudness that fills the height of `wave`, in dBFS.
+    priv tall: f64 = STILL
+    /// The line it last gave, before scaling, or empty after silence.
+    priv line: Vec<f64> = []
     priv bars: Vec<Bar>
     priv bands: Vec<Band>
     /// Worked out once: the Hann window, the FFT's turns and where it wants each sample.
@@ -165,6 +181,86 @@ pub fn Analyser.frame(mut a: Analyser, ms: u64) -> Vec<u64> {
     }
     out
 }
+
+/// How loud the last moment was from 40 to 150 Hz, in dBFS and at least -100. Bass that the rest drowns out is
+/// -100 too: a high sound that starts at once has a trace of every frequency.
+pub fn Analyser.bass(mut a: Analyser) -> f64 {
+    a.transform()
+    let power: f64 = 0.0
+    for i in 40 * WINDOW / RATE + 1..150 * WINDOW / RATE + 1 {
+        power += a.re[i] * a.re[i] + a.im[i] * a.im[i]
+    }
+    let all: f64 = 0.0
+    for i in 1..WINDOW / 2 {
+        all += a.re[i] * a.re[i] + a.im[i] * a.im[i]
+    }
+    if power * DROWNED < all { return -100.0 }
+    10.0 * std.f64.log10(power + 1.0e-10)
+}
+
+/// The last moment of sound as a line of heights from 0 to 100, where 50 is silence. Of the places it could start, it
+/// takes the one that looks most like the line before, so that a steady note stands still. What still moves is blended.
+pub fn Analyser.wave(mut a: Analyser, points: u64, ms: u64) -> Vec<u64> {
+    let peak: f64 = 1.0e-10
+    // The sum of all samples before each, so that an average takes one step.
+    let sums: Vec<f64> = Vec.with_capacity(WINDOW + 1)
+    let sum: f64 = 0.0
+    sums.push(sum)
+    for i in 0..WINDOW {
+        sum += a.sample(i)
+        sums.push(sum)
+        if i >= WINDOW - SHOWN { peak = std.f64.max(peak, std.f64.abs(a.sample(i))) }
+    }
+    let loud = 20.0 * std.f64.log10(peak)
+    a.tall = std.f64.max(std.f64.max(a.tall - EASE * ms.to_f64() / 1000.0, STILL), loud)
+    if loud < STILL {
+        a.line = []
+        return Vec.filled(points, 50u64)
+    }
+    let newest = WINDOW - SHOWN
+    let fresh = a.line.len() != points
+    let (start, best) = (newest, -1.0e9f64)
+    for i in newest - SOUGHT..newest + 1 {
+        let likeness: f64 = 0.0
+        if fresh {
+            // The first line starts where the wave goes up through the middle.
+            if a.sample(i - 1) >= 0.0 || a.sample(i) < 0.0 { continue }
+            likeness = (sums[i + CLIMB] - sums[i]) / CLIMB.to_f64()
+        } else {
+            let (both, own) = (0.0f64, 1.0e-12f64)
+            for p in 0..points {
+                let h = average(sums, i, p, points)
+                both += h * a.line[p]
+                own += h * h
+            }
+            likeness = both / std.f64.sqrt(own)
+        }
+        if likeness > best {
+            best = likeness
+            start = i
+        }
+    }
+    let scale = 45.0 / std.f64.pow(10.0, a.tall / 20.0)
+    let kept = if fresh { 0.0 } else { std.f64.pow(BLEND, ms.to_f64() / 50.0) }
+    let line: Vec<f64> = Vec.with_capacity(points)
+    let out: Vec<u64> = Vec.with_capacity(points)
+    for p in 0..points {
+        let h = average(sums, start, p, points) * (1.0 - kept) + (if fresh { 0.0 } else { a.line[p] * kept })
+        line.push(h)
+        out.push(std.f64.round(std.f64.clamp(50.0 + h * scale, 0.0, 100.0)).to_u64())
+    }
+    a.line = move line
+    out
+}
+
+/// The average of the samples that point `p` of a line from `start` stands for.
+fn average(sums: [f64], start: u64, p: u64, points: u64) -> f64 {
+    let (from, to) = (start + p * SHOWN / points, start + (p + 1) * SHOWN / points)
+    (sums[to] - sums[from]) / (to - from).to_f64()
+}
+
+/// A sample, counted from the oldest.
+fn Analyser.sample(a: Analyser, i: u64) -> f64 { a.samples[(a.next + i) % WINDOW] }
 
 /// A bar on its way to the level it should have.
 fn moved(b: Bar, wanted: f64, risen: f64, past: f64) -> Bar {

@@ -67,7 +67,23 @@ fn draw_theme(s: blooddeck.state.State, mut v: ui.View<Msg>, width: f32, index: 
             }
         }
         if visual is .Some(shown) {
+            v.col("styles", group()) { mut v =>
+                draw_caption(mut v, "caption", "Style")
+                draw_rows(mut v, blooddeck.visuals.STYLES.len(), 3, 8.0) { mut v, i =>
+                    let kind = blooddeck.visuals.STYLES[i]
+                    let chosen = i == theme.style_index()
+                    let style = v.style(ui.Style { radius: 8.0, bg: .Some(tile()), hover_bg: .Some(lit()), border_w: if chosen { 3.0 } else { 0.0 }, border: .Some(white()) })
+                    v.col(kind.id, ui.Box { h: .Fixed(TALL), align: .Center, justify: .Center, style }) { mut v =>
+                        let next = theme.clone()
+                        next.style = if i == 0 { "" } else { kind.id.clone() }
+                        v.on_click(choose_theme(profile, next))
+                        v.describe_click_label("${kind.title} style")
+                        write(mut v, "title", kind.title, if chosen { blooddeck.fonts.STRONG } else { blooddeck.fonts.MEDIUM }, 16.0, ink())
+                    }
+                }
+            }
             v.col("visual", group()) { mut v =>
+                draw_tip(mut v, "style", blooddeck.visuals.STYLES[theme.style_index()].tip)
                 draw_tip(mut v, "tip", shown.tip)
                 for r in s.runs {
                     if r.name == shown.helper { draw_error(r.problem, mut v) }

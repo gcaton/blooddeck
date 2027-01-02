@@ -1,0 +1,212 @@
+namespace blooddeck.shaping
+
+/// 50 ms of a tone, the `tick`th.
+fn tone(hz: f64, tick: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..2400u64 {
+        let turns = hz * (tick * 2400 + i).to_f64() / 48000.0
+        let bits = (std.f64.round(std.f64.sin(turns * std.f64.TAU) * 16000.0).to_i64() + 65536).to_u64() % 65536
+        out.push((bits % 256).to_u8())
+        out.push((bits / 256).to_u8())
+    }
+    out
+}
+
+test "every style sends as many values as it draws, on each deck" {
+    let .Some(v) = blooddeck.visuals.for_effect("music") else { fail NotFound {} }
+    for m in blooddeck.devices.all() {
+        for style in blooddeck.visuals.STYLES {
+            let n = v.count(m, style.id)
+            if n == 0 { continue }
+            assert rest(style.id, m.columns, m.rows).len() == n
+            let s = Shaper.new(style.id, m.columns, m.rows)
+            assert s.frame(50).len() == n
+        }
+    }
+}
+
+test "bars are the levels and peaks of three bands a column" {
+    let s = Shaper.new("bars", 5, 3)
+    let a = blooddeck.spectrum.Analyser.new(15)
+    for t in 0..5u64 {
+        s.push(tone(100.0, t))
+        a.push(tone(100.0, t))
+        assert s.frame(50) == a.frame(50)
+    }
+    s.hush()
+    a.hush()
+    assert s.frame(50) == a.frame(50) && rest("bars", 5, 3) == Vec.filled(30, 0u64)
+}
+
+/// The last frame after listening to a tone for half a second.
+fn heard(style: str, hz: f64) -> Vec<u64> {
+    let s = Shaper.new(style, 5, 3)
+    let out: Vec<u64> = []
+    for t in 0..10u64 {
+        s.push(tone(hz, t))
+        out = s.frame(50)
+    }
+    out
+}
+
+fn highest(values: [u64]) -> u64 {
+    let best: u64 = 0
+    for i in 0..values.len() {
+        if values[i] > values[best] { best = i }
+    }
+    best
+}
+
+test "a pad has its own range of notes" {
+    assert highest(heard("pads", 100.0)) == 1 && highest(heard("pads", 8000.0)) == 8
+    let s = Shaper.new("pads", 5, 3)
+    s.hush()
+    assert s.frame(50) == Vec.filled(10, 0u64)
+}
+
+test "a late frame of another style never fits" {
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 { continue }
+        for a in blooddeck.visuals.STYLES {
+            for b in blooddeck.visuals.STYLES {
+                // Bars and mirror mean the same by their values.
+                if a.id == b.id || (a.id == "bars" && b.id == "mirror") || (a.id == "mirror" && b.id == "bars") { continue }
+                assert blooddeck.visuals.values_in(a.id, m.columns, m.rows) != blooddeck.visuals.values_in(b.id, m.columns, m.rows)
+            }
+        }
+    }
+}
+
+/// How many rings start in `ticks` frames of sound, after a second of it.
+fn rings(ticks: u64, hz: f64, on: |u64| -> bool) -> u64 {
+    let s = Shaper.new("pulse", 5, 3)
+    let n: u64 = 0
+    for t in 0..ticks + 20 {
+        if on(t) { s.push(tone(hz, t)) } else { s.push(Vec.filled(4800, 0u8)) }
+        let values = s.frame(50)
+        for i in 0..4u64 {
+            if t >= 20 && values[i * 2] == 0 && values[i * 2 + 1] > 0 { n += 1 }
+        }
+    }
+    n
+}
+
+test "a low thump makes a ring, but not a steady or a high tone" {
+    assert rings(100, 80.0) { t => t % 10 < 2 } == 10
+    assert rings(100, 80.0) { _ => true } == 0
+    assert rings(100, 2000.0) { t => t % 10 < 2 } == 0
+}
+
+test "a scope keeps its last lines, 100 ms apart" {
+    let s = Shaper.new("scope", 5, 3)
+    let frames: Vec<Vec<u64>> = []
+    for t in 0..12u64 {
+        s.push(tone(100.0 + t.to_f64() * 30.0, t))
+        frames.push(s.frame(50))
+    }
+    let now = frames[11].clone()
+    assert now.slice(1, 81) != now.slice(81, 161)
+    for line in 1..4u64 { assert now.slice(1 + line * 80, 81 + line * 80) == frames[11 - line * 2].slice(1, 81) }
+}
+
+test "a scope kicks on a beat, settles, and then rests" {
+    let s = Shaper.new("scope", 5, 3)
+    let kicks: Vec<u64> = []
+    for t in 0..40u64 {
+        if t >= 20 && t < 22 { s.push(tone(80.0, t)) } else { s.hush() }
+        kicks.push(s.frame(50)[0])
+    }
+    assert kicks[19] == 0 && kicks[20] + kicks[21] > 90 && kicks[24] < kicks[21] && kicks[27] == 0
+    assert s.frame(50) == rest("scope", 5, 3)
+}
+
+test "a scope rests in the middle, also when nothing can be heard" {
+    let still = Vec.filled(321, 50u64)
+    still[0] = 0
+    assert rest("scope", 5, 3) == still
+    let s = Shaper.new("scope", 5, 3)
+    assert s.frame(50) == rest("scope", 5, 3)
+}
+
+test "sound moves down a line every 100 ms until it is gone, and then nothing changes" {
+    let s = Shaper.new("waterfall", 5, 3)
+    let before = rest("waterfall", 5, 3)
+    for t in 0..80u64 {
+        if t < 4 { s.push(tone(100.0, t)) } else { s.hush() }
+        let now = s.frame(50)
+        if t % 2 == 1 {
+            assert now[0] == 0 && now.slice(16, now.len()) == before.slice(1, before.len() - 15)
+            if t == 3 { assert highest(now.slice(1, 16)) == 2 && now[3] > 90 }
+        } else {
+            assert now.slice(1, now.len()) == before.slice(1, before.len())
+            assert now[0] == (if highest(now.slice(1, now.len())) == 0 && now[1] == 0 { 0 } else { 50 })
+        }
+        before = move now
+    }
+    assert before == rest("waterfall", 5, 3) && s.frame(50) == before
+}
+
+test "a short sound between two lines still shows, and a stall leaves no gap" {
+    let s = Shaper.new("waterfall", 5, 3)
+    s.push(tone(1000.0, 0))
+    let _ = s.frame(30)
+    s.hush()
+    let now = s.frame(270)
+    let loudest = highest(now.slice(1, 16))
+    for line in 0..3u64 { assert now[1 + line * 15 + loudest] > 50 }
+}
+
+test "the longest frame fits in a message" {
+    let most = Vec.filled(blooddeck.visuals.values_in("waterfall", 9, 4), 100u64)
+    assert most.len() == 1054 && blooddeck.plugins.encode(blooddeck.plugins.set_frame(most, "")).len() < blooddeck.plugins.MAX_LINE
+}
+
+/// How bright each ring gets, after the first second of ten, for equal kicks of 60 Hz `apart` ms from each other
+/// over a steady 90 Hz tone.
+fn kicked(apart: u64, held: f64) -> Vec<u64> {
+    let s = Shaper.new("pulse", 5, 3)
+    let out: Vec<u64> = []
+    let going = [false; 4]
+    for t in 0..200u64 {
+        let sound: Vec<u8> = []
+        for i in 0..2400u64 {
+            let n = t * 2400 + i
+            let since = (n % (apart * 48)).to_f64() / 48000.0
+            let kick = std.f64.sin(since * 60.0 * std.f64.TAU) * std.f64.exp(0.0 - since / 0.06)
+            let tone = std.f64.sin((n % 48000).to_f64() / 48000.0 * 90.0 * std.f64.TAU) * held
+            let bits = (std.f64.round((kick + tone) * 12000.0).to_i64() + 65536).to_u64() % 65536
+            sound.push((bits % 256).to_u8())
+            sound.push((bits / 256).to_u8())
+        }
+        s.push(sound)
+        let values = s.frame(50)
+        for i in 0..4u64 {
+            let (spread, bright) = (values[i * 2], values[i * 2 + 1])
+            if t >= 20 && spread == 0 && bright > 0 {
+                out.push(bright)
+                going[i] = true
+            } else if going[i] && spread > 0 && spread < 100 {
+                // What it would be if it didn't fade.
+                let last = out.len() - 1
+                out[last] = std.num.max(out[last], bright * 100 / (100 - spread))
+                if spread >= 10 { going[i] = false }
+            }
+        }
+    }
+    out
+}
+
+test "equal kicks make rings that are equally bright, whatever their tempo" {
+    for apart in [500u64, 462, 430, 375] {
+        let rings = kicked(apart, 0.0)
+        assert rings.len() + 1 >= 9000 / apart && rings.len() <= 9000 / apart + 1
+        for bright in rings { assert bright >= 90 }
+    }
+}
+
+test "kicks over a strong held note still make rings" {
+    for apart in [500u64, 462, 430] {
+        let n = kicked(apart, 0.5).len()
+        assert n + 2 >= 9000 / apart && n <= 9000 / apart + 1
+    }
+}

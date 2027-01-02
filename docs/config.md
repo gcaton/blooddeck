@@ -93,6 +93,7 @@ on Classic and Still even if the deck theme changes.
 |---|---|---|
 | `palette` | `classic`, `aurora`, `sunset`, `ocean`, `forest`, `spectrum` | `classic` |
 | `effect` | `still`, `sweep`, `ripple`, `wave`, [`music`](usage.md#music-animation) | `still` |
+| `style` | How `music` looks: `bars`, `mirror`, `pads`, `pulse`, `scope` or `waterfall`. Versions before styles refuse a config with this field, so the app leaves it out for bars | `bars` |
 | `interval` | `6`, `15` or `30` seconds between starts. Not used by `music` | `15` |
 | `edges` | `true` lights the edges of keys with their own colours during an animation. Not used by `music` | `false` |
 

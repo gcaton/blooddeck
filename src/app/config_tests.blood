@@ -120,6 +120,15 @@ test "a typo in a deck or profile theme is explained" {
     assert reason(text.replace("wave", "typo")).contains("profile Work theme: unknown effect: typo")
     assert reason(text.replace("6", "0")).contains("interval")
     assert reason(text.replace("interval", "speed")) == "bad json"
+    assert reason(text.replace("\"interval\":6", "\"style\":\"spin\"")).contains("profile Work theme: unknown style: spin")
+}
+
+test "a theme with bars leaves its style out of the file" {
+    let c = parse("{\"theme\":{\"effect\":\"music\"},\"profiles\":[{\"name\":\"Work\",\"keys\":[]}]}")?
+    assert !format(c)?.contains("style")
+    // Also if someone wrote it there.
+    let written = parse("{\"theme\":{\"style\":\"bars\"},\"profiles\":[{\"name\":\"Work\",\"keys\":[],\"theme\":{\"style\":\"bars\"}}]}")?
+    assert !format(written)?.contains("style")
 }
 
 test "a plugin that comes with the app needs no program" {

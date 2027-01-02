@@ -1,0 +1,66 @@
+/// Rings that spread from the middle of the rows above the bottom one, as one picture.
+namespace blooddeck.rings
+
+/// How far from the middle the picture's corners are, in the steps that rings move by.
+const CORNER: u64 = 180
+/// Half the width of a ring, and how far out it is when it ends: past the corners by that much.
+const HALF: u64 = 40
+const END: u64 = CORNER + HALF
+
+/// Every ring's spread, and then its brightness.
+pub fn count() -> u64 { blooddeck.beats.RINGS * 2 }
+
+/// How far each pixel is from the middle. Worked out once for each key, since it takes a square root.
+pub fn tile(m: blooddeck.devices.Model, key: u64) -> blooddeck.themes.Tile {
+    let side = m.side().to_u64()
+    let t = blooddeck.themes.Tile { first: CORNER, last: 0, delay: Vec.filled(side * side, 0u8) }
+    let w = m.columns.to_f64() / 2.0
+    let h = (m.rows - 1).to_f64() / 2.0
+    let corner = std.f64.sqrt(w * w + h * h)
+    for row in 0..side {
+        let dy = blooddeck.themes.across(key / m.columns, row, side) - h
+        for col in 0..side {
+            let dx = blooddeck.themes.across(key % m.columns, col, side) - w
+            let d = (std.f64.sqrt(dx * dx + dy * dy) / corner * CORNER.to_f64()).to_u64()
+            t.delay[row * side + col] = d.to_u8()
+            t.first = std.num.min(t.first, d)
+            t.last = std.num.max(t.last, d)
+        }
+    }
+    t
+}
+
+/// 1, as the key is dark even without a ring, then the distance and brightness of each ring that touches it.
+pub fn cells(t: blooddeck.themes.Tile, values: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = [1]
+    for i in 0..blooddeck.beats.RINGS {
+        let at = values[i * 2] * END / 100
+        let bright = values[i * 2 + 1]
+        if bright == 0 || at + HALF <= t.first || at >= t.last + HALF { continue }
+        out.push(at)
+        out.push(bright)
+    }
+    out
+}
+
+/// Works out the colour of each distance once. Where rings meet, the brightest counts.
+pub fn pixels(t: blooddeck.themes.Tile, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    let back = blooddeck.bars.dark(base)
+    let table: Vec<blooddeck.colors.Rgb> = []
+    for d in 0..CORNER + 1 {
+        let light: f64 = 0.0
+        for i in 0..cells.len() / 2 {
+            let glow = blooddeck.themes.glow(d.to_f64(), cells[i * 2 + 1].to_f64(), HALF.to_f64())
+            light = std.f64.max(light, glow * cells[i * 2 + 2].to_f64() / 100.0)
+        }
+        table.push(p.heat(back, light))
+    }
+    let out = Vec.filled(t.delay.len() * 4, 255u8)
+    for i in 0..t.delay.len() {
+        let c = table[t.delay[i].to_u64()]
+        out[i * 4] = c.r
+        out[i * 4 + 1] = c.g
+        out[i * 4 + 2] = c.b
+    }
+    out
+}

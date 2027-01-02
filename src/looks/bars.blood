@@ -6,9 +6,7 @@ const ACROSS: u64 = 3
 const DOWN: u64 = 6
 
 /// Every bar's level, then every bar's peak.
-pub fn count(m: blooddeck.devices.Model) -> u64 {
-    if m.rows < 2 || m.pixels == 0 { 0 } else { m.columns * ACROSS * 2 }
-}
+pub fn count(columns: u64) -> u64 { columns * ACROSS * 2 }
 
 /// For each bar on the key, how many segments are lit and which one is its peak, counted
 /// from 1 at the foot, or 0 if that is on another key. Then the key's row, counted from 0
@@ -16,7 +14,7 @@ pub fn count(m: blooddeck.devices.Model) -> u64 {
 /// without a frame for this deck.
 pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
     let down = key / m.columns + 1
-    if values.is_empty() || values.len() != count(m) || down >= m.rows { return [] }
+    if values.is_empty() || values.len() != count(m.columns) || down >= m.rows { return [] }
     let rows = m.rows - 1
     let row = rows - down
     let below = row * DOWN
@@ -40,38 +38,50 @@ fn height(value: u64, rows: u64) -> u64 { (value * rows * DOWN + 50) / 100 }
 
 fn darken(part: u8) -> u8 { ((part.to_u32() + 2) / 4).to_u8() }
 
-/// The colour goes from the palette's trail at the foot of the whole picture to its crest at the top.
-/// Behind them the key's own `base` is mixed with three parts black, as some palettes have nearly the same colours in both.
-pub fn pixels(m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
-    let side = m.side().to_u64()
-    let back = (darken(base.0), darken(base.1), darken(base.2))
+/// An RGBA picture in the key's own `base` mixed with three parts black, as some palettes have nearly the same
+/// colours in the base and the bars.
+pub fn canvas(side: u64, base: (u8, u8, u8)) -> Vec<u8> { plain(side, dark(base)) }
+
+/// An RGBA picture in one colour.
+pub fn plain(side: u64, back: (u8, u8, u8)) -> Vec<u8> {
     let out = Vec.filled(side * side * 4, 255u8)
     for i in 0..side * side {
         out[i * 4] = back.0
         out[i * 4 + 1] = back.1
         out[i * 4 + 2] = back.2
     }
+    out
+}
+
+pub fn dark(base: (u8, u8, u8)) -> (u8, u8, u8) { (darken(base.0), darken(base.1), darken(base.2)) }
+
+/// Lights one segment of a bar, counted from 0 at the foot of the key. Leaves a gap above it and on both sides.
+pub fn fill(mut out: Vec<u8>, side: u64, bar: u64, segment: u64, color: blooddeck.colors.Rgb) {
+    let top = (DOWN - 1 - segment) * side / DOWN
+    let bottom = (DOWN - segment) * side / DOWN
+    let left = bar * side / ACROSS
+    let right = (bar + 1) * side / ACROSS
+    let gap = (right - left) / 8
+    for y in top + (bottom - top) / 4..bottom {
+        for x in left + gap..right - gap {
+            let at = (y * side + x) * 4
+            out[at] = color.r
+            out[at + 1] = color.g
+            out[at + 2] = color.b
+        }
+    }
+}
+
+/// The colour goes from the palette's trail at the foot of the whole picture to its crest at the top.
+pub fn pixels(m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    let side = m.side().to_u64()
+    let out = canvas(side, base)
     let row = cells[ACROSS * 2]
     let last = cells[ACROSS * 2 + 1] * DOWN - 1
     for segment in 0..DOWN {
         let color = p.climb((row * DOWN + segment).to_f64() / last.to_f64())
-        // Leave a gap above each segment and on both sides of each bar.
-        let top = (DOWN - 1 - segment) * side / DOWN
-        let bottom = (DOWN - segment) * side / DOWN
-        let first = top + (bottom - top) / 4
         for bar in 0..ACROSS {
-            if segment >= cells[bar * 2] && segment + 1 != cells[bar * 2 + 1] { continue }
-            let left = bar * side / ACROSS
-            let right = (bar + 1) * side / ACROSS
-            let gap = (right - left) / 8
-            for y in first..bottom {
-                for x in left + gap..right - gap {
-                    let at = (y * side + x) * 4
-                    out[at] = color.r
-                    out[at + 1] = color.g
-                    out[at + 2] = color.b
-                }
-            }
+            if segment < cells[bar * 2] || segment + 1 == cells[bar * 2 + 1] { fill(mut out, side, bar, segment, color) }
         }
     }
     out

@@ -10,6 +10,8 @@ pub struct Theme {
     interval: u64 = 15
     /// Let light pass along the edges of individually coloured keys.
     edges: bool = false
+    /// How Music looks: a style in `visuals.STYLES`. Left out of the file for bars, as versions before styles refuse it.
+    @std.Json(omit_empty: true) style: str = ""
 }
 
 /// Five stops across the deck, then the crest and trailing light of a wave.
@@ -54,10 +56,28 @@ pub fn Theme.interval_index(t: Theme) -> u64 {
     0
 }
 
+/// Its place in `visuals.STYLES`.
+pub fn Theme.style_index(t: Theme) -> u64 {
+    for i in 0..blooddeck.visuals.STYLES.len() {
+        if blooddeck.visuals.STYLES[i].id == t.style { return i }
+    }
+    0
+}
+
+pub fn Theme.style_id(t: Theme) -> str { blooddeck.visuals.STYLES[t.style_index()].id.clone() }
+
+/// The same theme with the default style.
+pub fn Theme.in_bars(t: Theme) -> Theme {
+    let out = t.clone()
+    out.style = ""
+    out
+}
+
 pub fn Theme.problem(t: Theme) -> str {
     if PALETTES[t.palette_index()].id != t.palette { return "unknown palette: ${t.palette}" }
     if EFFECTS[t.effect_index()].0 != t.effect { return "unknown effect: ${t.effect}" }
     if INTERVALS[t.interval_index()] != t.interval { return "choose an interval of 6, 15 or 30 seconds" }
+    if !t.style.is_empty() && t.style_id() != t.style { return "unknown style: ${t.style}" }
     ""
 }
 
@@ -85,6 +105,12 @@ pub fn Palette.background(p: Palette, m: blooddeck.devices.Model, key: u64) -> s
 
 /// From the trailing light at 0 to the crest at 1.
 pub fn Palette.climb(p: Palette, f: f64) -> blooddeck.colors.Rgb { mix(rgb(p.trail), rgb(p.crest), f) }
+
+/// From a key's darkened background at 0, through the trailing light, to the crest at 1.
+pub fn Palette.heat(p: Palette, dark: (u8, u8, u8), f: f64) -> blooddeck.colors.Rgb {
+    if f >= 0.5 { return p.climb(f * 2.0 - 1.0) }
+    mix(blooddeck.colors.Rgb { r: dark.0, g: dark.1, b: dark.2 }, rgb(p.trail), f * 2.0)
+}
 
 /// The resting part of each period needs no frame timer. Use elapsed
 /// monotonic time, so a slow deck skips frames instead of falling behind.
@@ -122,6 +148,9 @@ pub struct Tile {
     delay: Vec<u8> = []
 }
 
+/// Where a pixel of the `key`th key in a row or column is, in keys. Accounts for the gaps between the physical screens.
+pub fn across(key: u64, pixel: u64, side: u64) -> f64 { key.to_f64() + 0.054 + 0.892 * (pixel.to_f64() + 0.5) / side.to_f64() }
+
 pub fn pattern(effect: str, m: blooddeck.devices.Model, key: u64) -> Tile {
     let side = m.side().to_u64()
     let tile = Tile { delay: Vec.filled(side * side, 0u8) }
@@ -129,12 +158,11 @@ pub fn pattern(effect: str, m: blooddeck.devices.Model, key: u64) -> Tile {
     let h = m.rows.to_f64()
     let radius = std.f64.sqrt(w * w + h * h) / 2.0
     for col in 0..side {
-        // Account for the gaps between the physical screens.
-        let x = (key % m.columns).to_f64() + 0.054 + 0.892 * (col.to_f64() + 0.5) / side.to_f64()
+        let x = across(key % m.columns, col, side)
         let dx = x - w / 2.0
         let bend = if effect == "wave" { std.f64.sin_cos(2.0 * std.f64.PI * x / w).0 } else { 0.0 }
         for row in 0..side {
-            let y = (key / m.columns).to_f64() + 0.054 + 0.892 * (row.to_f64() + 0.5) / side.to_f64()
+            let y = across(key / m.columns, row, side)
             let dy = y - h / 2.0
             let at = match effect {
                 "ripple" => std.f64.sqrt(dx * dx + dy * dy) / radius

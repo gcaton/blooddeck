@@ -1,65 +1,15 @@
 """A profile filled by a visual. The test joins the socket in place of the helper, so no sound is involved."""
-import contextlib
 import io
-import json
-import os
-import signal
-import socket
 import subprocess
 import sys
 import time
 
 from PIL import Image
 
-from harness import MK2, Model, Session, Window, until
+from harness import MK2, Helper, Model, Session, Window, replace_helper, settled, until
 
 XL = Model("006c", 8, 4, 96, "modern")
 TRAIL, CREST = bytes.fromhex("315bea"), bytes.fromhex("bc81cf")  # the spectrum palette
-
-
-class Helper:
-    """Says it is the music helper."""
-
-    def __init__(self, session):
-        path = session.folder / "run/test.sock"
-        self.socket = socket.socket(socket.AF_UNIX)
-        assert until(lambda: self.socket.connect_ex(str(path)) == 0), "the app has no socket"
-        self.socket.setblocking(False)
-        self.data = b""
-        self.views = []
-        self.closed = False
-        self.send(dict(event="hello", name="visual:music", contexts=True, parts=True))
-
-    def send(self, *messages):
-        self.socket.setblocking(True)
-        self.socket.sendall(b"".join(json.dumps(m).encode() + b"\n" for m in messages))
-        self.socket.setblocking(False)
-
-    def frame(self, *values, **more):
-        self.send(*(dict(event="set_frame", values=v, **more) for v in values))
-
-    def told(self):
-        """The settings of every view so far, None for a view without any."""
-        try:
-            while data := self.socket.recv(65536):
-                self.data += data
-            self.closed = True
-        except BlockingIOError:
-            pass
-        *lines, self.data = self.data.split(b"\n")
-        self.views += [m.get("settings") for m in map(json.loads, lines) if m["event"] == "appear"]
-        return self.views
-
-
-def replace_helper(s):
-    """Moves the app's socket to where only this test looks, so that the real helper can't connect."""
-    path = s.folder / "run/blooddeck.sock"
-    assert until(path.exists), "the app has no socket"
-    path.rename(path.with_name("test.sock"))
-    # It may have been quicker than us.
-    for pid in s.processes("--plugin visual:music"):
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
 
 
 def segment(session, picture, key):
@@ -91,15 +41,6 @@ def config(last):
     ], plugins=[])
 
 
-def settled(deck):
-    """Waits until no more pictures arrive and returns how often each key was drawn."""
-    while True:
-        before = deck.drawn.copy()
-        time.sleep(0.4)
-        if deck.drawn == before:
-            return before
-
-
 def bars(s):
     s.save(config(14))
     deck = s.plug_in()
@@ -108,7 +49,7 @@ def bars(s):
     w = Window(s, app)
     assert until(lambda: len(deck.images) == 15)
     helper = Helper(s)
-    s.check("the helper is told the size of the deck", until(helper.told) == [dict(columns=5, rows=3)], helper.views)
+    s.check("the helper is told the size of the deck", until(helper.told) == [dict(columns=5, rows=3, style="bars")], helper.views)
     rest = settled(deck)
     plain = dict(deck.images)
     helper.frame([0] * 30)
@@ -133,7 +74,7 @@ def bars(s):
     helper.frame(*([i % 101] * 30 for i in range(199)), [100] * 30)
     settled(deck)
     s.check("after many frames the last one is on the deck", deck.images == pictures)
-    s.check("no view was sent in the meantime", helper.told() == [dict(columns=5, rows=3)], helper.views)
+    s.check("no view was sent in the meantime", helper.told() == [dict(columns=5, rows=3, style="bars")], helper.views)
 
     levels = [100, 88, 70, 92, 60, 48, 75, 55, 40, 58, 35, 22, 45, 18, 0]
     helper.frame(levels + [min(100, n + 9) for n in levels])
@@ -167,7 +108,7 @@ def bars(s):
     helper.frame([100] * 30)
     s.check("a late frame draws nothing", settled(deck) == still)
     deck.tap(14)
-    s.check("coming back asks for frames again", until(lambda: helper.told()[-1] == dict(columns=5, rows=3)), helper.views)
+    s.check("coming back asks for frames again", until(lambda: helper.told()[-1] == dict(columns=5, rows=3, style="bars")), helper.views)
     s.check("and starts without the old bars", settled(deck) and all(deck.images[k] == plain[k] for k in range(10)))
     helper.frame([100] * 30)
     s.check("until a frame arrives", until(lambda: all(segment(s, deck.images[k], k) for k in range(10))))
@@ -175,7 +116,7 @@ def bars(s):
     helper.socket.close()
     s.check("losing the helper clears the bars", until(lambda: all(deck.images[k] == plain[k] for k in range(10))))
     helper = Helper(s)
-    s.check("a new one is told what to do", until(helper.told) == [dict(columns=5, rows=3)], helper.views)
+    s.check("a new one is told what to do", until(helper.told) == [dict(columns=5, rows=3, style="bars")], helper.views)
     themed = s.load()
     themed["profiles"][0]["theme"]["effect"] = "still"
     s.save(themed)
@@ -228,10 +169,10 @@ def large(s):
     replace_helper(s)
     Window(s, app)
     helper = Helper(s)
-    s.check("without a deck the window's size counts", until(helper.told) == [dict(columns=5, rows=3)], helper.views)
+    s.check("without a deck the window's size counts", until(helper.told) == [dict(columns=5, rows=3, style="bars")], helper.views)
     helper.frame([100] * 30)
     deck = s.plug_in()
-    s.check("another deck brings a new size", until(lambda: helper.told()[-1] == dict(columns=8, rows=4)), helper.views)
+    s.check("another deck brings a new size", until(lambda: helper.told()[-1] == dict(columns=8, rows=4, style="bars")), helper.views)
     assert until(lambda: len(deck.images) == 32)
     rest = settled(deck)
     helper.frame([100] * 30)

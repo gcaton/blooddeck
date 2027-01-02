@@ -1,0 +1,51 @@
+/// The equaliser bars, growing up and down from the middle of the picture.
+namespace blooddeck.mirror
+
+const ACROSS: u64 = blooddeck.bars.ACROSS
+const DOWN: u64 = blooddeck.bars.DOWN
+
+/// For each bar on the key, its lit segments as bits, the lowest first. Then the key's row, counted from 0 at the
+/// lowest, and the number of rows. Takes the same values as the bars, for a key above the bottom row.
+pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
+    let rows = m.rows - 1
+    let row = rows - 1 - key / m.columns
+    let middle = rows * DOWN / 2
+    let out: Vec<u64> = []
+    for i in 0..ACROSS {
+        let bar = key % m.columns * ACROSS + i
+        let level = reach(values[bar], middle)
+        let peak = reach(values[m.columns * ACROSS + bar], middle)
+        let (mask, bit) = (0u64, 1u64)
+        for segment in row * DOWN..(row + 1) * DOWN {
+            let d = distance(segment, middle)
+            if d < level || d + 1 == peak { mask += bit }
+            bit *= 2
+        }
+        out.push(mask)
+    }
+    out.push(row)
+    out.push(rows)
+    out
+}
+
+/// A value from 0 to 100 in segments from the middle, rounded.
+fn reach(value: u64, middle: u64) -> u64 { (value * middle + 50) / 100 }
+
+/// How many segments lie between this one and the middle.
+fn distance(segment: u64, middle: u64) -> u64 { if segment >= middle { segment - middle } else { middle - 1 - segment } }
+
+/// The colour goes from the palette's trail in the middle to its crest at both ends.
+pub fn pixels(m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    let side = m.side().to_u64()
+    let out = blooddeck.bars.canvas(side, base)
+    let middle = cells[ACROSS + 1] * DOWN / 2
+    let bit: u64 = 1
+    for segment in 0..DOWN {
+        let color = p.climb(distance(cells[ACROSS] * DOWN + segment, middle).to_f64() / (middle - 1).to_f64())
+        for bar in 0..ACROSS {
+            if cells[bar] / bit % 2 == 1 { blooddeck.bars.fill(mut out, side, bar, segment, color) }
+        }
+        bit *= 2
+    }
+    out
+}
