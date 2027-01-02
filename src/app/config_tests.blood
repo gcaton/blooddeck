@@ -126,6 +126,9 @@ test "a typo in a deck or profile theme is explained" {
 test "a theme with bars leaves its style out of the file" {
     let c = parse("{\"theme\":{\"effect\":\"music\"},\"profiles\":[{\"name\":\"Work\",\"keys\":[]}]}")?
     assert !format(c)?.contains("style")
+    // Also if someone wrote it there.
+    let written = parse("{\"theme\":{\"style\":\"bars\"},\"profiles\":[{\"name\":\"Work\",\"keys\":[],\"theme\":{\"style\":\"bars\"}}]}")?
+    assert !format(written)?.contains("style")
 }
 
 test "a plugin that comes with the app needs no program" {

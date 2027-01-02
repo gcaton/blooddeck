@@ -141,6 +141,11 @@ fn check_names(kind: str, names: Vec<str>) fails { Invalid } {
 /// Reads and checks config text.
 pub fn parse(text: str) -> Config fails { std.json.Bad, Invalid } {
     let c = std.json.decode<Config>(text)?
+    // The default style is left out when saving, as versions before styles refuse it.
+    if c.theme is .Some(t) && t.style == "bars" { c.theme = .Some(t.in_bars()) }
+    for p in mut c.profiles {
+        if p.theme is .Some(t) && t.style == "bars" { p.theme = .Some(t.in_bars()) }
+    }
     if c.profiles.is_empty() { fail Invalid { reason: "there are no profiles" } }
     check_names("profile", [p.name.clone() for p in c.profiles])?
     check_names("plugin", [p.name.clone() for p in c.plugins])?

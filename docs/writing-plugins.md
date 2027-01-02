@@ -387,9 +387,9 @@ size, drops late frames, limits drawing time and draws icons and labels on top.
 
 Music has several styles, which share its helper and the notice in the import preview. To add one:
 
-1. Add it to `STYLES` in `src/looks/visuals.blood`. The theme form then offers it and the config accepts it.
+1. Add it to `STYLES` in `src/looks/visuals.blood` and raise the array's length. The theme form then offers it and the config accepts it.
 2. Give it a painter in `src/looks/` and choose it by name in `values_in`, `Visual.cells` and `Visual.pixels`. They are never
-   asked about the bottom row. `bars.canvas`, `bars.fill` and `Palette.heat` do the common parts.
+   asked about the bottom row. If it needs something worked out once for each key, as `pulse` does, add it to `Visual.tile`. `bars.canvas`, `bars.fill` and `Palette.heat` do the common parts.
 3. Turn sound into its numbers in `Shaper.frame` in `src/plugins/shaping.blood`. If silence isn't all zeros, say so in `rest`.
 
 | Style | Values, with `C` columns and `R` rows above the bottom one | Count |

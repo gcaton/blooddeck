@@ -132,3 +132,53 @@ test "the longest frame fits in a message" {
     let most = Vec.filled(blooddeck.visuals.values_in("waterfall", 9, 4), 100u64)
     assert most.len() == 486 && blooddeck.plugins.encode(blooddeck.plugins.set_frame(most, "")).len() < blooddeck.plugins.MAX_LINE
 }
+
+/// How bright each ring gets, after the first second of ten, for equal kicks of 60 Hz `apart` ms from each other
+/// over a steady 90 Hz tone.
+fn kicked(apart: u64, held: f64) -> Vec<u64> {
+    let s = Shaper.new("pulse", 5, 3)
+    let out: Vec<u64> = []
+    let going = [false; 4]
+    for t in 0..200u64 {
+        let sound: Vec<u8> = []
+        for i in 0..2400u64 {
+            let n = t * 2400 + i
+            let since = (n % (apart * 48)).to_f64() / 48000.0
+            let kick = std.f64.sin(since * 60.0 * std.f64.TAU) * std.f64.exp(0.0 - since / 0.06)
+            let tone = std.f64.sin((n % 48000).to_f64() / 48000.0 * 90.0 * std.f64.TAU) * held
+            let bits = (std.f64.round((kick + tone) * 12000.0).to_i64() + 65536).to_u64() % 65536
+            sound.push((bits % 256).to_u8())
+            sound.push((bits / 256).to_u8())
+        }
+        s.push(sound)
+        let values = s.frame(50)
+        for i in 0..4u64 {
+            let (spread, bright) = (values[i * 2], values[i * 2 + 1])
+            if t >= 20 && spread == 0 && bright > 0 {
+                out.push(bright)
+                going[i] = true
+            } else if going[i] && spread > 0 && spread < 100 {
+                // What it would be if it didn't fade.
+                let last = out.len() - 1
+                out[last] = std.num.max(out[last], bright * 100 / (100 - spread))
+                if spread >= 10 { going[i] = false }
+            }
+        }
+    }
+    out
+}
+
+test "equal kicks make rings that are equally bright, whatever their tempo" {
+    for apart in [500u64, 462, 430, 375] {
+        let rings = kicked(apart, 0.0)
+        assert rings.len() + 1 >= 9000 / apart && rings.len() <= 9000 / apart + 1
+        for bright in rings { assert bright >= 90 }
+    }
+}
+
+test "kicks over a strong held note still make rings" {
+    for apart in [500u64, 462, 430] {
+        let n = kicked(apart, 0.5).len()
+        assert n + 2 >= 9000 / apart && n <= 9000 / apart + 1
+    }
+}

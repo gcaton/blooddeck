@@ -7,15 +7,17 @@ const LIFE: u64 = 1000
 
 /// What makes a beat, in dB and milliseconds: louder than `FAINT`, risen by `RISE` since the frame before, over the
 /// average of the last `MEMORY` by `OVER`, and `APART` after the last one. Without the average a wobble in steady bass
-/// would count, and without the rise every frame of a long note.
+/// would count, and without the rise every frame of a long note. Both are low, as a kick over a strong bass note adds little.
 const FAINT: f64 = -60.0
-const RISE: f64 = 2.0
-const OVER: f64 = 4.0
+const RISE: f64 = 1.0
+const OVER: f64 = 1.5
 const MEMORY: u64 = 1000
 const APART: u64 = 200
 /// The brightness of the weakest beat, and how far over the average the brightest is.
 const WEAKEST: f64 = 60.0
 const STRONG: f64 = 16.0
+/// How long a ring can still get brighter. The frame that finds a beat may have heard only its start.
+const SETTLE: u64 = 100
 /// The loudness before there was any sound.
 const SILENT: f64 = -100.0
 
@@ -35,6 +37,8 @@ pub struct Beats {
     priv recent: Vec<Moment> = []
     priv before: f64 = SILENT
     priv since: u64 = APART
+    /// The ring of the last beat.
+    priv latest: u64 = 0
     priv rings: Vec<Ring> = Vec.filled(RINGS, Ring {})
 }
 
@@ -52,9 +56,11 @@ pub fn Beats.frame(mut b: Beats, bass: f64, ms: u64) -> Vec<u64> {
         for i in 0..RINGS {
             if b.rings[i].age > b.rings[oldest].age { oldest = i }
         }
-        let strength = (std.f64.min(over, STRONG) - OVER) / (STRONG - OVER)
-        b.rings[oldest] = Ring { age: 0, bright: WEAKEST + (100.0 - WEAKEST) * strength }
+        b.rings[oldest] = Ring { age: 0, bright: brightness(over) }
+        b.latest = oldest
         b.since = 0
+    } else if b.since <= SETTLE && over >= OVER {
+        b.rings[b.latest].bright = std.f64.max(b.rings[b.latest].bright, brightness(over))
     }
     b.before = bass
     b.recent.push(Moment { bass, ms })
@@ -67,6 +73,9 @@ pub fn Beats.frame(mut b: Beats, bass: f64, ms: u64) -> Vec<u64> {
     }
     out
 }
+
+/// For a beat that is this many dB over the average, at least `OVER`.
+fn brightness(over: f64) -> f64 { WEAKEST + (100.0 - WEAKEST) * (std.f64.min(over, STRONG) - OVER) / (STRONG - OVER) }
 
 /// The average of the last second, which was silent before the first frame. Forgets what is older.
 fn Beats.average(mut b: Beats) -> f64 {

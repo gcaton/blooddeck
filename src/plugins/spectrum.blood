@@ -1,4 +1,4 @@
-/// Turns the sound that is playing into equaliser bars. It keeps only the last moment of sound, and does no input or output.
+/// Turns the sound that is playing into equaliser bars, the loudness of its bass or the line of its wave. It keeps only the last moment of sound, and does no input or output.
 namespace blooddeck.spectrum
 
 /// Samples a second.
