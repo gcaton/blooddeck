@@ -136,7 +136,7 @@ lint:
 [positional-arguments]
 test *ARGS:
     {{blood}} test "$@"
-    @if [ "$#" -eq 0 ]; then python3 -B packaging/test_prereqs.py; fi
+    @if [ "$#" -eq 0 ]; then python3 -B packaging/test_prereqs.py && python3 -B packaging/test_release.py; fi
 
 # Test with a pretend deck, e.g. `just e2e plugins`
 [group('checks')]

@@ -80,3 +80,5 @@ C functions beyond what `std` declares must also be named in `ffi` in `package.b
 Each test is a separate process and all run at once, so they can't share files or ports.
 
 **The version** is in `package.blood`, `src/app/about.blood` and the metainfo file in `packaging/`; `just e2e about` compares them.
+Don't change it: the Flatpak workflow sets it in the release tag only, see [`packaging/README.md`](packaging/README.md#a-new-version).
+It picks the version from commit types, so the type in a pull request's title matters.

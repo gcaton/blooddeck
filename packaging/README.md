@@ -193,24 +193,39 @@ to accept the maintainer invitation.
 
 ## A new version
 
-Change it in `package.blood`, `src/app/about.blood` and the metainfo file. Set the actual release
-date, write release notes and update the screenshot URLs to the release tag. Refresh the
+On GitHub, choose **Actions → Flatpak → Run workflow** on `main`. The
+[workflow](../.github/workflows/flatpak.yml) works out the version from the commits since the last
+release tag, builds both Flatpaks with it, then tags and publishes the release. If a build fails,
+nothing is tagged.
+
+| Biggest change since the last release | 0.1.0 becomes | 1.2.3 becomes |
+|---|---|---|
+| Breaking: `feat!:`, `fix!:` or a `BREAKING CHANGE:` line | 0.2.0 | 2.0.0 |
+| `feat:` | 0.2.0 | 1.3.0 |
+| `fix:`, `perf:` or a subject without a known type | 0.1.1 | 1.2.4 |
+| Only `build:`, `chore:`, `ci:`, `docs:`, `refactor:`, `style:` or `test:` | No release | No release |
+
+Pull requests are squashed, so the type in the pull request's title is the one that counts. To choose the version
+yourself, for example `1.0.0`, enter it when you start the run. The first release uses the version in
+`package.blood`.
+
+[`release.py`](release.py) writes the version into `package.blood`, `src/app/about.blood` and the
+metainfo file, along with the date, the screenshot links and a list of changes. That commit is only on the
+tag, as the branch rules keep the workflow from pushing to `main`. So `main` keeps an old version, and
+programs built from it show that one. Don't change the version by hand.
+
+Before a release, refresh the
 [window captures](https://docs.flathub.org/docs/for-app-authors/metainfo-guidelines/quality-guidelines#screenshots)
-when the interface changes. `just e2e about` checks the versions, captions and local screenshot paths.
+if the interface changed. `just e2e about` checks the versions, captions and local screenshot paths.
 
-To try the [Flatpak workflow](../.github/workflows/flatpak.yml) before a release, choose
-**Actions → Flatpak → Run workflow** on GitHub. Each runner builds the checked-out manifest,
-installs its bundle, checks for the window program and wgpu-native, and compares the installed
-licence files with the checkout. Download the two
-`.flatpak` files from the run's **Artifacts**. Manual runs never publish a release.
+The GitHub release has generated notes, `blooddeck-x86_64.flatpak`, `blooddeck-aarch64.flatpak` and
+`SHA256SUMS`. The notes link to the installation instructions, source archive, build instructions
+and credits for that tag. If a run fails after making the tag, choose **Re-run failed jobs** on it. A new run
+would look for changes since that tag.
 
-To publish, push a new tag matching `v` and the version in `package.blood`, for example
-`v0.1.0`. Once both builds pass, the workflow creates a GitHub release with generated notes,
-`blooddeck-x86_64.flatpak`, `blooddeck-aarch64.flatpak` and `SHA256SUMS`. The notes link to the
-installation instructions, source archive, build instructions and credits for that tag.
-If the release already exists, the workflow adds the links to its notes if missing and attaches
-the files without replacing existing assets. The release job uses GitHub's
-built-in token. Downloads require repository access while the repository is private.
+To try the workflow without publishing, run it on another branch and download the two `.flatpak` files
+from the run's **Artifacts**. Each runner builds the manifest, installs its bundle, checks for the window
+program and wgpu-native, and compares the installed licence files with the checkout.
 
 See the [installation instructions](../README.md#flatpak). To check a single download, put
 `SHA256SUMS` beside it and run `sha256sum --check --ignore-missing SHA256SUMS` in that folder.
