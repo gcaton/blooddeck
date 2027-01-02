@@ -106,3 +106,19 @@ test "a profile switch stops one helper and informs the other" {
         close_all(s, ends)
     }
 }
+
+test "a switch between two styles sends one view and forgets the frame" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let (s, ends) = two_visuals()?
+        s.config.profiles[1].theme = .Some(blooddeck.themes.Theme { effect: "music", style: "mirror" })
+        sync_visuals(mut s)
+        let _ = heard(ends[0])
+        assert s.put_frame(MUSIC, Vec.filled(30, 50u64))
+        finish_turn(mut s, .Some(1))
+        for _ in 0..3u64 {
+            sync_visuals(mut s)
+        }
+        assert heard(ends[0]) == ["show"] && s.surface.values.is_empty()
+        close_all(s, ends)
+    }
+}

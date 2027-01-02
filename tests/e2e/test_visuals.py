@@ -1,65 +1,15 @@
 """A profile filled by a visual. The test joins the socket in place of the helper, so no sound is involved."""
-import contextlib
 import io
-import json
-import os
-import signal
-import socket
 import subprocess
 import sys
 import time
 
 from PIL import Image
 
-from harness import MK2, Model, Session, Window, until
+from harness import MK2, Helper, Model, Session, Window, replace_helper, settled, until
 
 XL = Model("006c", 8, 4, 96, "modern")
 TRAIL, CREST = bytes.fromhex("315bea"), bytes.fromhex("bc81cf")  # the spectrum palette
-
-
-class Helper:
-    """Says it is the music helper."""
-
-    def __init__(self, session):
-        path = session.folder / "run/test.sock"
-        self.socket = socket.socket(socket.AF_UNIX)
-        assert until(lambda: self.socket.connect_ex(str(path)) == 0), "the app has no socket"
-        self.socket.setblocking(False)
-        self.data = b""
-        self.views = []
-        self.closed = False
-        self.send(dict(event="hello", name="visual:music", contexts=True, parts=True))
-
-    def send(self, *messages):
-        self.socket.setblocking(True)
-        self.socket.sendall(b"".join(json.dumps(m).encode() + b"\n" for m in messages))
-        self.socket.setblocking(False)
-
-    def frame(self, *values, **more):
-        self.send(*(dict(event="set_frame", values=v, **more) for v in values))
-
-    def told(self):
-        """The settings of every view so far, None for a view without any."""
-        try:
-            while data := self.socket.recv(65536):
-                self.data += data
-            self.closed = True
-        except BlockingIOError:
-            pass
-        *lines, self.data = self.data.split(b"\n")
-        self.views += [m.get("settings") for m in map(json.loads, lines) if m["event"] == "appear"]
-        return self.views
-
-
-def replace_helper(s):
-    """Moves the app's socket to where only this test looks, so that the real helper can't connect."""
-    path = s.folder / "run/blooddeck.sock"
-    assert until(path.exists), "the app has no socket"
-    path.rename(path.with_name("test.sock"))
-    # It may have been quicker than us.
-    for pid in s.processes("--plugin visual:music"):
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
 
 
 def segment(session, picture, key):
@@ -89,15 +39,6 @@ def config(last):
             dict(key=1, label="Over"), dict(key=last, label="Still", profile="Still")]),
         dict(name="Still", theme=dict(palette="aurora", effect="still"), keys=[dict(key=last, label="Music", profile="Music")]),
     ], plugins=[])
-
-
-def settled(deck):
-    """Waits until no more pictures arrive and returns how often each key was drawn."""
-    while True:
-        before = deck.drawn.copy()
-        time.sleep(0.4)
-        if deck.drawn == before:
-            return before
 
 
 def bars(s):

@@ -4,32 +4,14 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 
 from PIL import Image
 
-from harness import Screen, Session, Window, until
+from harness import Screen, Session, Window, install, until
 
 TRAIL = bytes.fromhex("315bea")  # the spectrum palette, at the foot of the bars
-RECORDER = r"""#!/usr/bin/python3
-import array, json, math, os, pathlib, sys, time
-tools = pathlib.Path(__file__).parent
-with open(tools / "started", "a") as f:
-    f.write(json.dumps([os.getpid(), sys.argv[1:], time.monotonic()]) + "\n")
-# VERSION
-sent, rest, start = 0, b"", time.monotonic()
-while True:
-    time.sleep(0.02)
-    if (tools / "quiet").exists():
-        sent, start = 0, time.monotonic()
-        continue
-    due = int((time.monotonic() - start) * 48000)
-    tone = array.array("h", (round(9000 * math.sin(2 * math.pi * 100 * i / 48000)) for i in range(sent, due)))
-    sent, data = due, rest + tone.tobytes()
-    # Always stop halfway through a sample.
-    os.write(1, data[:-1])
-    rest = data[-1:]
-"""
 ARGUMENTS = ["-a", "--rate", "48000", "--channels", "1", "--format", "s16", "--latency", "20ms", "-P",
              '{ stream.capture.sink = true, node.passive = true, node.name = "blooddeck-visual" }', "-"]
 
@@ -44,14 +26,6 @@ def lit(deck, key):
 
 def flat(deck):
     return not any(lit(deck, k) for k in range(5, 10))
-
-
-def install(tools, version=""):
-    """Replaces the recorder at once, as another one may be about to start."""
-    recorder = tools / "new"
-    recorder.write_text(RECORDER.replace("# VERSION", version))
-    recorder.chmod(0o755)
-    recorder.rename(tools / "pw-record")
 
 
 def started(tools):
@@ -80,7 +54,8 @@ def start(s, path):
     return deck, app, w
 
 
-with Session() as s:
+def follows(s):
+    """From the first tone to quitting."""
     tools = s.folder / "tools"
     tools.mkdir()
     quiet = tools / "quiet"
@@ -146,7 +121,9 @@ with Session() as s:
     w.close()
     s.check("quitting ends everything", app.exit_code() == 0 and until(lambda: not recorders() and not helper()))
 
-with Session() as s:
+
+def missing(s):
+    """No recorder at first."""
     tools = s.folder / "tools"
     tools.mkdir()
     deck, app, w = start(s, tools)
@@ -159,7 +136,9 @@ with Session() as s:
     install(tools)
     s.check("installing it is enough", until(lambda: lit(deck, 5), 7) and until(lambda: not problem()))
 
-with Session() as s:
+
+def versions(s):
+    """Recorders that fail, and older and newer ones."""
     tools = s.folder / "tools"
     tools.mkdir()
     install(tools, "sys.exit(1)")
@@ -192,3 +171,11 @@ with Session() as s:
     assert until(lambda: len(started(tools)) > calls, 7)
     s.check("after an update it uses the option", until(lambda: lit(deck, 5)) and
             [call[1] for call in started(tools)[calls:]] == [ARGUMENTS[1:], ARGUMENTS], started(tools)[calls:])
+
+
+TESTS = dict(follows=follows, missing=missing, versions=versions)
+if len(sys.argv) == 1:
+    running = [subprocess.Popen([sys.executable, __file__, name]) for name in TESTS]
+    sys.exit(max(p.wait() for p in running))
+with Session() as s:
+    TESTS[sys.argv[1]](s)

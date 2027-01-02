@@ -288,6 +288,17 @@ test "spelling out the default style changes nothing" {
     assert told(s.wanted_view("visual:music")) == before
 }
 
+test "another style forgets the frame but not a held key or a repeating one" {
+    let s = musical()?
+    s.held[2] = true
+    assert s.put_frame("visual:music", Vec.filled(30, 100u64)) && s.advance_live()
+    let bindings = s.bindings.len()
+    let next = s.config.clone()
+    next.set_theme(.Some("a"), .Some(blooddeck.themes.Theme { palette: "spectrum", effect: "music", edges: true, style: "mirror" }))?
+    assert s.restyle(next) && s.held[2] && s.bindings.len() == bindings && s.surface.values.is_empty()
+    assert told(s.wanted_view("visual:music")) == "{\"columns\":5,\"rows\":3,\"style\":\"mirror\"}"
+}
+
 test "another deck model forgets the last frame and refuses one for the old size" {
     let s = musical()?
     assert s.put_frame("visual:music", Vec.filled(30, 100u64)) && s.advance_live()

@@ -1,0 +1,107 @@
+"""Choosing how the music animation looks. The sound is a stand-in's tone of 100 Hz."""
+import subprocess
+import sys
+
+from harness import Session, Window, install, until
+
+THEME = "side/form/theme/"
+STYLES = THEME + "styles/"
+UNDO = "deck/top/undo-cell/undo"
+TRAIL, CREST = bytes.fromhex("315bea"), bytes.fromhex("bc81cf")  # the spectrum palette
+
+
+def config(*styles):
+    """A profile for each style, each with a key to the next, and a still one last."""
+    names = [style.title() for style in styles] + ["Still"]
+    profiles = []
+    for i, name in enumerate(names):
+        theme = dict(palette="spectrum", effect="still")
+        if i < len(styles):
+            theme["effect"] = "music"
+            if styles[i] != "bars":
+                theme["style"] = styles[i]
+        profiles.append(dict(name=name, theme=theme, keys=[dict(key=14, label="Next", profile=names[(i + 1) % len(names)])]))
+    return dict(profiles=profiles, plugins=[])
+
+
+def start(s, *styles):
+    """Starts the app with a recorder that plays the tone. Returns the folder that controls it too."""
+    tools = s.folder / "tools"
+    tools.mkdir()
+    install(tools)
+    s.env["PATH"] = f"{tools}:{s.env['PATH']}"
+    s.save(config(*styles))
+    deck, app = s.plug_in(), s.start()
+    w = Window(s, app)
+    assert until(lambda: len(deck.images) == 15)
+    return deck, app, w, tools
+
+
+def segment(deck, key, bar, row, color):
+    """Whether a segment has a colour. Rows are counted from the top of the key."""
+    pixel = deck.picture(key).getpixel((72 * (2 * bar + 1) // 6, 12 * row + 7))
+    return max(abs(a - b) for a, b in zip(pixel, color)) < 30
+
+
+def dark(deck):
+    """Whether nothing is lit on the keys above the bottom row."""
+    return all(max(high for _, high in deck.picture(k).getextrema()) < 90 for k in range(10))
+
+
+# The third bar on keys 0 and 5 holds 100 Hz. It is the loudest there is, so it is full.
+def bars(deck):
+    return segment(deck, 5, 2, 5, TRAIL) and segment(deck, 0, 2, 0, CREST)
+
+
+def mirror(deck):
+    return segment(deck, 0, 2, 5, TRAIL) and segment(deck, 5, 2, 0, TRAIL) and segment(deck, 5, 2, 5, CREST)
+
+
+def style(s, profile=0):
+    return s.load()["profiles"][profile]["theme"].get("style")
+
+
+def choose(s):
+    deck, app, w, tools = start(s, "bars", "mirror")
+    s.check("bars show at first", until(lambda: bars(deck)))
+    w.click_on("deck/strip/profile0")
+    s.check("the form offers the styles", until(lambda: w.place(STYLES + "row0/bars")) and w.place(STYLES + "row0/mirror"))
+    w.shot("styles.png")
+    w.click_on(STYLES + "row0/mirror")
+    s.check("a style is saved", until(lambda: style(s) == "mirror"))
+    (tools / "quiet").touch()
+    s.check("it goes dark in silence", until(lambda: dark(deck)))
+    (tools / "quiet").unlink()
+    s.check("and lights both ways from the middle", until(lambda: mirror(deck)))
+    w.shot("mirror.png")
+    w.click_on(UNDO)
+    s.check("undo brings the bars back", until(lambda: style(s) is None) and until(lambda: bars(deck)))
+    w.click_on("deck/strip/profile0")
+    w.click_on(STYLES + "row0/mirror")
+    assert until(lambda: style(s) == "mirror")
+    w.click_on(STYLES + "row0/bars")
+    s.check("bars leave nothing in the file", until(lambda: style(s) is None))
+    w.click_on(THEME + "effect/segments/pick1")
+    s.check("other animations have no styles", until(lambda: not w.place(STYLES + "row0/bars")))
+    s.check("the app is well", app.alive())
+
+
+def switch(s):
+    deck, app, w, tools = start(s, "mirror", "bars")
+    recorders = lambda: s.processes("pw-record")
+    s.check("one profile has its style", until(lambda: mirror(deck)))
+    deck.tap(14)
+    s.check("another has its own", until(lambda: bars(deck)) and recorders())
+    deck.tap(14)
+    s.check("a still one ends the recording", until(lambda: not recorders()))
+    deck.tap(14)
+    s.check("and the first goes on in its style", until(lambda: mirror(deck)))
+    s.check("the app is well", app.alive())
+
+
+TESTS = dict(choose=choose, switch=switch)
+if len(sys.argv) == 1:
+    running = [subprocess.Popen([sys.executable, __file__, name]) for name in TESTS]
+    sys.exit(max(p.wait() for p in running))
+with Session() as s:
+    TESTS[sys.argv[1]](s)
