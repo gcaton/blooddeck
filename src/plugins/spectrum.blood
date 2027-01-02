@@ -30,6 +30,14 @@ priv const HOLD: f64 = 400.0
 /// How many times the power of the bass all sound together may have before nobody hears the bass: 30 dB.
 priv const DROWNED: f64 = 1000.0
 
+/// Samples in the line that `wave` draws, 20 ms, and how many before them it looks for a place to start.
+priv const SHOWN: u64 = 960
+priv const SOUGHT: u64 = 1200
+/// Samples after a possible start that must climb highest, 2 ms.
+priv const CLIMB: u64 = 96
+/// A wave below this is flat, in dBFS.
+priv const STILL: f64 = -60.0
+
 /// The FFT bins of one band, `to` not included.
 @derive(Copy)
 priv struct Band {
@@ -55,6 +63,8 @@ pub struct Analyser {
     priv half: Option<u8> = .None
     /// The loudness of a full bar, in dBFS after the tilt.
     priv full: f64 = FLOOR
+    /// The loudness that fills the height of `wave`, in dBFS.
+    priv tall: f64 = STILL
     priv bars: Vec<Bar>
     priv bands: Vec<Band>
     /// Worked out once: the Hann window, the FFT's turns and where it wants each sample.
@@ -183,6 +193,44 @@ pub fn Analyser.bass(mut a: Analyser) -> f64 {
     if power * DROWNED < all { return -100.0 }
     10.0 * std.f64.log10(power + 1.0e-10)
 }
+
+/// The last moment of sound as a line of heights from 0 to 100, where 50 is silence. It starts where the wave goes
+/// up through the middle, before its highest climb, so that a steady note stands still.
+pub fn Analyser.wave(mut a: Analyser, points: u64, ms: u64) -> Vec<u64> {
+    let newest = WINDOW - SHOWN
+    let (start, best) = (newest, -1.0f64)
+    for i in newest - SOUGHT..newest + 1 {
+        if a.sample(i - 1) >= 0.0 || a.sample(i) < 0.0 { continue }
+        let climb: f64 = 0.0
+        for j in i..i + CLIMB {
+            climb = std.f64.max(climb, a.sample(j))
+        }
+        if climb >= best {
+            best = climb
+            start = i
+        }
+    }
+    let peak: f64 = 1.0e-10
+    for i in start..start + SHOWN {
+        peak = std.f64.max(peak, std.f64.abs(a.sample(i)))
+    }
+    let loud = 20.0 * std.f64.log10(peak)
+    a.tall = std.f64.max(std.f64.max(a.tall - EASE * ms.to_f64() / 1000.0, STILL), loud)
+    if loud < STILL { return Vec.filled(points, 50u64) }
+    let scale = 45.0 / std.f64.pow(10.0, a.tall / 20.0)
+    let out: Vec<u64> = Vec.with_capacity(points)
+    for i in 0..points {
+        let (from, to, sum) = (start + i * SHOWN / points, start + (i + 1) * SHOWN / points, 0.0f64)
+        for j in from..to {
+            sum += a.sample(j)
+        }
+        out.push(std.f64.round(50.0 + sum / (to - from).to_f64() * scale).to_u64())
+    }
+    out
+}
+
+/// A sample, counted from the oldest.
+fn Analyser.sample(a: Analyser, i: u64) -> f64 { a.samples[(a.next + i) % WINDOW] }
 
 /// A bar on its way to the level it should have.
 fn moved(b: Bar, wanted: f64, risen: f64, past: f64) -> Bar {

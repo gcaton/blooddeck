@@ -25,11 +25,11 @@ def config(*styles):
     return dict(profiles=profiles, plugins=[])
 
 
-def start(s, *styles):
+def start(s, *styles, failing=False):
     """Starts the app with a recorder that plays the tone. Returns the folder that controls it too."""
     tools = s.folder / "tools"
     tools.mkdir()
-    install(tools)
+    install(tools, "sys.exit(1)" if failing else "")
     s.env["PATH"] = f"{tools}:{s.env['PATH']}"
     s.save(config(*styles))
     deck, app = s.plug_in(), s.start()
@@ -64,6 +64,21 @@ def mirror(deck):
 def pads(deck):
     """Key 6 has the notes around 100 Hz, and key 4 the highest."""
     return near(deck.picture(6).getpixel((3, 3)), CREST) and not near(deck.picture(4).getpixel((3, 3)), CREST)
+
+
+def bright(deck, key):
+    return max(high for _, high in deck.picture(key).getextrema()) > 150
+
+
+def scope(deck):
+    """The tone swings twice from left to right, through both rows."""
+    return all(bright(deck, k) or bright(deck, k + 5) for k in range(5)) and bright(deck, 1) and bright(deck, 6) and not resting(deck)
+
+
+def resting(deck):
+    """A still line between the two rows."""
+    return all(near(deck.picture(k).getpixel((36, 71)), TRAIL) and not near(deck.picture(k).getpixel((36, 60)), TRAIL)
+               and near(deck.picture(k + 5).getpixel((36, 0)), TRAIL) for k in range(5))
 
 
 def style(s, profile=0):
@@ -151,11 +166,11 @@ def pulse(s):
     steady = settled(deck)
     s.check("a steady tone has no beats", dark(deck) and bool(s.processes("pw-record")), steady)
     (tools / "beat").touch()
-    bright = lambda key: until(lambda: max(high for _, high in deck.picture(key).getextrema()) > 150)
+    lit = lambda key: until(lambda: bright(deck, key))
     faded = lambda key: until(lambda: max(high for _, high in deck.picture(key).getextrema()) < 110)
-    s.check("a beat lights the middle and fades, again and again", all(bright(7) and faded(7) for _ in range(3)))
+    s.check("a beat lights the middle and fades, again and again", all(lit(7) and faded(7) for _ in range(3)))
     s.check("its ring reaches the corners", until(lambda: all(deck.drawn[k] > steady[k] + 2 for k in range(10))))
-    bright(7)
+    lit(7)
     w.shot("pulse.png")
     (tools / "quiet").touch()
     s.check("the last ring runs out", until(lambda: dark(deck), 2))
@@ -166,9 +181,17 @@ def pulse(s):
     s.check("the app is well", app.alive())
 
 
-SOUNDS = dict(pads=pads)
-RESTS = dict()
-TESTS = dict(choose=choose, switch=switch, late=late, pulse=pulse, sounds=sounds)
+def unheard(s):
+    """Nothing can record."""
+    deck, app, w, tools = start(s, "scope", failing=True)
+    s.check("a scope that can't listen rests in the middle", until(lambda: resting(deck)))
+    w.click_on("deck/strip/profile0")
+    s.check("and the form says why", until(lambda: w.place(THEME + "visual/error")))
+
+
+SOUNDS = dict(pads=pads, scope=scope)
+RESTS = dict(scope=resting)
+TESTS = dict(choose=choose, switch=switch, late=late, pulse=pulse, sounds=sounds, unheard=unheard)
 if len(sys.argv) == 1:
     running = [subprocess.Popen([sys.executable, __file__, name]) for name in TESTS]
     sys.exit(max(p.wait() for p in running))

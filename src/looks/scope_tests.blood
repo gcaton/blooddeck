@@ -1,0 +1,72 @@
+namespace blooddeck.scope
+
+const BASE: (u8, u8, u8) = (4, 8, 12)
+
+/// Whether each pixel row of the picture is lit at column `x` of the keys in column `column`.
+fn lit(m: blooddeck.devices.Model, values: Vec<u64>, column: u64, x: u64) -> Vec<bool> {
+    let side = m.side().to_u64()
+    let out: Vec<bool> = []
+    for row in 0..m.rows - 1 {
+        let picture = pixels(m, cells(m, row * m.columns + column, values), blooddeck.themes.PALETTES[5], BASE)
+        for y in 0..side {
+            let c = blooddeck.bars.at(picture, y * side + x)
+            out.push(c.r != 1 || c.g != 2 || c.b != 3)
+        }
+    }
+    out
+}
+
+test "silence is an unbroken line in the middle of each deck" {
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 { continue }
+        let side = m.side().to_u64()
+        for column in 0..m.columns {
+            for x in [0u64, side / 2, side - 1] {
+                let column_lit = lit(m, Vec.filled(m.columns * 16, 50u64), column, x)
+                let n: u64 = 0
+                for y in 0..column_lit.len() {
+                    if !column_lit[y] { continue }
+                    n += 1
+                    let middle = column_lit.len() / 2
+                    assert y + side / 9 > middle && y < middle + side / 9
+                }
+                assert n >= 3
+            }
+        }
+    }
+}
+
+test "a key that the line doesn't cross stays as it is" {
+    let m = blooddeck.devices.usual()
+    for key in 5..10u64 { assert cells(m, key, Vec.filled(80, 100u64)) == cells(m, key, Vec.filled(80, 99u64)) }
+    for key in 0..5u64 { assert cells(m, key, Vec.filled(80, 100u64)) != cells(m, key, Vec.filled(80, 90u64)) }
+}
+
+test "a jump from foot to top leaves no gap, within a key and between two" {
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 { continue }
+        let side = m.side().to_u64()
+        for at in [8u64, 16] {
+            let values = [if i < at { 0 } else { 100 } for i in 0..m.columns * 16]
+            let rows = Vec.filled(side * (m.rows - 1), false)
+            for column in 0..2u64 {
+                for x in 0..side {
+                    let column_lit = lit(m, values, column, x)
+                    for y in 0..rows.len() {
+                        if column_lit[y] { rows[y] = true }
+                    }
+                }
+            }
+            assert !rows.contains(false)
+        }
+    }
+}
+
+test "the line has the trail in the middle and the crest at the top" {
+    let m = blooddeck.devices.usual()
+    let p = blooddeck.themes.PALETTES[5]
+    let top = blooddeck.bars.at(pixels(m, cells(m, 2, Vec.filled(80, 100u64)), p, BASE), 36)
+    assert "#${std.enc.hex_str([top.r, top.g, top.b])}" == p.crest
+    let middle = blooddeck.bars.at(pixels(m, cells(m, 2, Vec.filled(80, 50u64)), p, BASE), 71 * 72 + 36)
+    assert middle.b > 225 && middle.r < 60
+}

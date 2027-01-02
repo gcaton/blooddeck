@@ -3,6 +3,8 @@ namespace blooddeck.shaping
 
 pub struct Shaper {
     priv style: str
+    /// How many values a frame has.
+    priv count: u64
     priv analyser: blooddeck.spectrum.Analyser
     priv beats: blooddeck.beats.Beats = blooddeck.beats.Beats.new()
 }
@@ -10,11 +12,11 @@ pub struct Shaper {
 /// `rows` are all those of the deck, with the one that stays free.
 pub fn Shaper.new(style: str, columns: u64, rows: u64) -> Shaper {
     let bands = if style == "pads" { blooddeck.pads.count(columns, rows) } else { columns * blooddeck.bars.ACROSS }
-    Shaper { style: style.clone(), analyser: blooddeck.spectrum.Analyser.new(bands) }
+    Shaper { style: style.clone(), count: blooddeck.visuals.values_in(style, columns, rows), analyser: blooddeck.spectrum.Analyser.new(bands) }
 }
 
 /// The frame for silence.
-pub fn rest(style: str, columns: u64, rows: u64) -> Vec<u64> { Vec.filled(blooddeck.visuals.values_in(style, columns, rows), 0u64) }
+pub fn rest(style: str, columns: u64, rows: u64) -> Vec<u64> { Vec.filled(blooddeck.visuals.values_in(style, columns, rows), if style == "scope" { 50u64 } else { 0 }) }
 
 /// Adds sound, as for `Analyser.push`.
 pub fn Shaper.push(mut s: Shaper, bytes: [u8]) { s.analyser.push(bytes) }
@@ -26,8 +28,9 @@ pub fn Shaper.hush(mut s: Shaper) { s.analyser.hush() }
 pub fn Shaper.frame(mut s: Shaper, ms: u64) -> Vec<u64> {
     match s.style {
         // Levels without their peaks.
-        "pads" => s.analyser.frame(ms).slice(0, s.analyser.bars.len())
+        "pads" => s.analyser.frame(ms).slice(0, s.count)
         "pulse" => s.beats.frame(s.analyser.bass(), ms)
+        "scope" => s.analyser.wave(s.count, ms)
         _ => s.analyser.frame(ms)
     }
 }

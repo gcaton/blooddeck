@@ -1,0 +1,74 @@
+/// The sound wave as one line across the rows above the bottom one.
+namespace blooddeck.scope
+
+/// Points of the line on each key.
+const POINTS: u64 = 16
+/// Stands for a point whose lines are both on other keys, so that they can move without a new picture.
+const ELSEWHERE: u64 = 101
+
+/// Heights from left to right, where 50 is the middle.
+pub fn count(columns: u64) -> u64 { columns * POINTS }
+
+/// How thick the line is, in pixels.
+fn thickness(side: u64) -> f64 { std.num.max(side / 18, 3).to_f64() }
+
+/// A height in pixels from the top of a picture with that many rows of keys.
+fn drop(value: u64, side: u64, rows: u64) -> f64 { (100 - value).to_f64() * (side * rows - 1).to_f64() / 100.0 }
+
+/// The key's row, counted from 0 at the top, and the number of rows. Then its points, with one more on each side.
+pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
+    let side = m.side().to_u64()
+    let rows = m.rows - 1
+    let row = key / m.columns
+    let first = key % m.columns * POINTS
+    let points = [values[std.num.min(if first + i == 0 { 0 } else { first + i - 1 }, values.len() - 1)] for i in 0..POINTS + 2]
+    let out: Vec<u64> = [row, rows]
+    let seen = false
+    for i in 0..POINTS + 2 {
+        let next = i <= POINTS && crosses(points[i], points[i + 1], row, side, rows)
+        out.push(if seen || next { points[i] } else { ELSEWHERE })
+        seen = next
+    }
+    out
+}
+
+/// Whether the line between two heights touches a row of keys.
+fn crosses(a: u64, b: u64, row: u64, side: u64, rows: u64) -> bool {
+    let reach = thickness(side)
+    let top = drop(std.num.max(a, b), side, rows) - reach
+    let foot = drop(std.num.min(a, b), side, rows) + reach
+    foot >= (row * side).to_f64() && top <= ((row + 1) * side).to_f64()
+}
+
+/// The colour goes from the palette's trail in the middle of the whole picture to its crest at the top and foot.
+pub fn pixels(m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    let side = m.side().to_u64()
+    let out = blooddeck.bars.canvas(side, base)
+    let top = (cells[0] * side).to_f64()
+    let half = (side * cells[1] - 1).to_f64() / 2.0
+    let colors = [p.climb(std.f64.min(std.f64.abs(top + y.to_f64() - half) / half, 1.0)) for y in 0..side]
+    let reach = thickness(side) / 2.0
+    for x in 0..side {
+        // From one edge of the pixel to the other, so that the next one goes on where this ends.
+        let (high, low) = (1.0e9f64, -1.0e9f64)
+        for edge in [x, x + 1] {
+            // The first point of this key is half a step from its edge.
+            let at = edge.to_f64() * POINTS.to_f64() / side.to_f64() + 0.5
+            let i = std.num.min(at.to_u64(), POINTS)
+            if cells[2 + i] == ELSEWHERE || cells[3 + i] == ELSEWHERE { continue }
+            let (a, b) = (drop(cells[2 + i], side, cells[1]), drop(cells[3 + i], side, cells[1]))
+            let y = a + (b - a) * (at - i.to_f64()) - top
+            high = std.f64.min(high, y)
+            low = std.f64.max(low, y)
+        }
+        let from = std.f64.clamp(std.f64.round(high - reach), 0.0, side.to_f64()).to_u64()
+        let to = std.f64.clamp(std.f64.round(low + reach), 0.0, side.to_f64()).to_u64()
+        for y in from..std.num.max(from, to) {
+            let i = (y * side + x) * 4
+            out[i] = colors[y].r
+            out[i + 1] = colors[y].g
+            out[i + 2] = colors[y].b
+        }
+    }
+    out
+}

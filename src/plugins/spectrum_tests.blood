@@ -232,3 +232,48 @@ test "a fading sound never makes a bar jump up" {
     }
     assert flat(before)
 }
+
+/// How far two lines are apart where they differ most.
+fn apart(a: Vec<u64>, b: Vec<u64>) -> u64 {
+    let most: u64 = 0
+    for i in 0..a.len() {
+        most = std.num.max(most, if a[i] > b[i] { a[i] - b[i] } else { b[i] - a[i] })
+    }
+    most
+}
+
+test "the wave of a steady tone stands still, and follows its loudness" {
+    let a = Analyser.new(15)
+    for t in 0..4u64 {
+        a.push(tone(440.0, 0.5, t))
+        let _ = a.wave(80, 50)
+    }
+    let first = a.wave(80, 0)
+    assert first[highest(first)] >= 90
+    for t in 4..24u64 {
+        a.push(tone(440.0, 0.5, t))
+        assert apart(a.wave(80, 50), first) <= 3
+    }
+    let quiet: Vec<u64> = []
+    for t in 24..224u64 {
+        a.push(tone(440.0, 0.05, t))
+        quiet = a.wave(80, 50)
+    }
+    assert quiet[highest(quiet)] >= 85
+}
+
+test "the wave is flat in silence and faint noise, and after a tone" {
+    for points in [48u64, 64, 80, 128, 144] {
+        let flat_line = Vec.filled(points, 50u64)
+        let a = Analyser.new(15)
+        assert a.wave(points, 50) == flat_line
+        for sound in pink(10, 0.0005) {
+            a.push(sound)
+            assert a.wave(points, 50) == flat_line
+        }
+        a.push(tone(440.0, 0.5, 0))
+        assert a.wave(points, 50) != flat_line
+        a.hush()
+        assert a.wave(points, 50) == flat_line
+    }
+}
