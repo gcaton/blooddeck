@@ -1,0 +1,41 @@
+namespace blooddeck.waterfall
+
+fn only(i: u64) -> Vec<u64> {
+    let values = Vec.filled(180, 0u64)
+    values[i] = 100
+    values
+}
+
+test "the newest line is at the top, from left to right" {
+    let m = blooddeck.devices.usual()
+    let places: Vec<(u64, u64, u64)> = [(0, 0, 0), (4, 1, 1), (15, 0, 3), (90, 5, 0), (179, 9, 17)]
+    for place in places {
+        for key in 0..10u64 {
+            let want = Vec.filled(18, 0u64)
+            if key == place.1 { want[place.2] = 10 }
+            assert cells(m, key, only(place.0)) == want
+        }
+    }
+}
+
+test "a segment is drawn where its cell says, in a colour for its loudness" {
+    let m = blooddeck.devices.usual()
+    let p = blooddeck.themes.PALETTES[5]
+    let cells = Vec.filled(18, 0u64)
+    cells[0] = 10
+    cells[17] = 5
+    let out = pixels(m, cells, p, (4, 8, 12))
+    let high = blooddeck.bars.at(out, 7 * 72 + 12)
+    let low = blooddeck.bars.at(out, 67 * 72 + 60)
+    assert "#${std.enc.hex_str([high.r, high.g, high.b])}" == p.crest && "#${std.enc.hex_str([low.r, low.g, low.b])}" == p.trail
+    let unlit: Vec<u64> = [7 * 72 + 36, 19 * 72 + 12, 67 * 72 + 36]
+    for at in unlit { assert blooddeck.bars.at(out, at) == blooddeck.colors.Rgb { r: 1, g: 2, b: 3 } }
+}
+
+test "every deck has six lines a key" {
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 { continue }
+        let values = Vec.filled(count(m.columns, m.rows), 100u64)
+        for key in 0..m.keys() - m.columns { assert cells(m, key, values) == Vec.filled(18, 10u64) }
+    }
+}

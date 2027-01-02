@@ -1,12 +1,19 @@
 /// Turns sound into the numbers that each style of Music draws. Does no input or output.
 namespace blooddeck.shaping
 
+/// Milliseconds between two lines of the waterfall.
+const LINE: u64 = 200
+
 pub struct Shaper {
     priv style: str
     /// How many values a frame has.
     priv count: u64
     priv analyser: blooddeck.spectrum.Analyser
     priv beats: blooddeck.beats.Beats = blooddeck.beats.Beats.new()
+    /// The waterfall so far, the loudest of each band since its last line, and the milliseconds since.
+    priv lines: Vec<u64> = []
+    priv loudest: Vec<u64> = []
+    priv past: u64 = 0
 }
 
 /// `rows` are all those of the deck, with the one that stays free.
@@ -30,7 +37,29 @@ pub fn Shaper.frame(mut s: Shaper, ms: u64) -> Vec<u64> {
         // Levels without their peaks.
         "pads" => s.analyser.frame(ms).slice(0, s.count)
         "pulse" => s.beats.frame(s.analyser.bass(), ms)
+        "waterfall" => s.fall(ms)
         "scope" => s.analyser.wave(s.count, ms)
         _ => s.analyser.frame(ms)
     }
+}
+
+/// Adds a line at the top when it is time, which pushes the last one out.
+fn Shaper.fall(mut s: Shaper, ms: u64) -> Vec<u64> {
+    let levels = s.analyser.frame(ms)
+    let bands = levels.len() / 2
+    if s.lines.is_empty() {
+        s.lines = Vec.filled(s.count, 0u64)
+        s.loudest = Vec.filled(bands, 0u64)
+    }
+    for i in 0..bands {
+        s.loudest[i] = std.num.max(s.loudest[i], levels[i])
+    }
+    s.past += ms
+    if s.past >= LINE {
+        s.past %= LINE
+        let lines = std.mem.replace(mut s.loudest, Vec.filled(bands, 0u64))
+        lines.append_move(s.lines.slice(0, s.count - bands))
+        s.lines = move lines
+    }
+    s.lines.clone()
 }

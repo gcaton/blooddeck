@@ -102,3 +102,33 @@ test "a scope rests in the middle, also when nothing can be heard" {
     let s = Shaper.new("scope", 5, 3)
     assert s.frame(50) == rest("scope", 5, 3)
 }
+
+test "sound moves down a line every 200 ms until it is gone" {
+    let s = Shaper.new("waterfall", 5, 3)
+    let before = Vec.filled(180, 0u64)
+    for t in 0..80u64 {
+        if t < 4 { s.push(tone(100.0, t)) } else { s.hush() }
+        let now = s.frame(50)
+        if t % 4 == 3 {
+            assert now.slice(15, 180) == before.slice(0, 165)
+            if t == 3 { assert highest(now) == 2 && now[2] > 90 }
+        } else { assert now == before }
+        before = move now
+    }
+    assert before == rest("waterfall", 5, 3)
+}
+
+test "a short sound between two lines still shows" {
+    let s = Shaper.new("waterfall", 5, 3)
+    let now: Vec<u64> = []
+    for t in 0..4u64 {
+        if t == 1 { s.push(tone(1000.0, t)) } else { s.hush() }
+        now = s.frame(50)
+    }
+    assert now[highest(now)] > 50
+}
+
+test "the longest frame fits in a message" {
+    let most = Vec.filled(blooddeck.visuals.values_in("waterfall", 9, 4), 100u64)
+    assert most.len() == 486 && blooddeck.plugins.encode(blooddeck.plugins.set_frame(most, "")).len() < blooddeck.plugins.MAX_LINE
+}

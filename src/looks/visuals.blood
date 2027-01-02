@@ -38,12 +38,13 @@ pub struct Style {
 }
 
 /// The first is the default. To add one, also give it a size and a painter below, and its numbers in `shaping.blood`.
-pub const STYLES: [Style; 5] = [
+pub const STYLES: [Style; 6] = [
     Style { id: "bars", title: "Bars", tip: "Bars rise with the sound, from bass on the left to treble on the right." }
     Style { id: "mirror", title: "Mirror", tip: "Bars grow up and down from the middle." }
     Style { id: "pads", title: "Pads", tip: "Each key glows with its own range of notes." }
     Style { id: "pulse", title: "Pulse", tip: "Rings spread from the middle on each beat." }
     Style { id: "scope", title: "Scope", tip: "Draws the sound wave as a line." }
+    Style { id: "waterfall", title: "Waterfall", tip: "Shows the last moments of sound moving down, from bass on the left to treble on the right." }
 ]
 
 /// How many numbers a frame has on a deck with that many columns and rows, or 0 if it has no room.
@@ -53,6 +54,7 @@ pub fn values_in(style: str, columns: u64, rows: u64) -> u64 {
         "pads" => blooddeck.pads.count(columns, rows)
         "pulse" => blooddeck.rings.count()
         "scope" => blooddeck.scope.count(columns)
+        "waterfall" => blooddeck.waterfall.count(columns, rows)
         _ => blooddeck.bars.count(columns)
     }
 }
@@ -74,6 +76,7 @@ pub fn Visual.cells(v: Visual, m: blooddeck.devices.Model, style: str, tile: blo
         "pads" => blooddeck.pads.cells(m, key, values)
         "pulse" => blooddeck.rings.cells(tile, values)
         "scope" => blooddeck.scope.cells(m, key, values)
+        "waterfall" => blooddeck.waterfall.cells(m, key, values)
         _ => blooddeck.bars.cells(m, key, values)
     }
 }
@@ -85,6 +88,7 @@ pub fn Visual.pixels(v: Visual, m: blooddeck.devices.Model, style: str, tile: bl
         "pads" => blooddeck.pads.pixels(m, cells, p, base)
         "pulse" => blooddeck.rings.pixels(tile, cells, p, base)
         "scope" => blooddeck.scope.pixels(m, cells, p, base)
+        "waterfall" => blooddeck.waterfall.pixels(m, cells, p, base)
         _ => blooddeck.bars.pixels(m, cells, p, base)
     }
 }

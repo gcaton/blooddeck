@@ -81,6 +81,11 @@ def resting(deck):
                and near(deck.picture(k + 5).getpixel((36, 0)), TRAIL) for k in range(5))
 
 
+def waterfall(deck):
+    """The tone has come all the way down in the third column."""
+    return segment(deck, 0, 2, 0, CREST) and segment(deck, 5, 2, 5, CREST) and not segment(deck, 4, 2, 0, CREST)
+
+
 def style(s, profile=0):
     return s.load()["profiles"][profile]["theme"].get("style")
 
@@ -148,6 +153,8 @@ def sounds(s):
     """Every other style with real sound, one profile after the other."""
     deck, app, w, tools = start(s, *SOUNDS)
     for name, shows in SOUNDS.items():
+        if name == "waterfall":
+            s.check("the waterfall starts at the top", until(lambda: segment(deck, 0, 2, 0, CREST)) and not segment(deck, 5, 2, 5, CREST))
         s.check(f"{name} follows the sound", until(lambda: shows(deck)))
         w.shot(f"{name}.png")
         (tools / "quiet").touch()
@@ -189,7 +196,7 @@ def unheard(s):
     s.check("and the form says why", until(lambda: w.place(THEME + "visual/error")))
 
 
-SOUNDS = dict(pads=pads, scope=scope)
+SOUNDS = dict(pads=pads, scope=scope, waterfall=waterfall)
 RESTS = dict(scope=resting)
 TESTS = dict(choose=choose, switch=switch, late=late, pulse=pulse, sounds=sounds, unheard=unheard)
 if len(sys.argv) == 1:

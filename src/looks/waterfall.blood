@@ -1,0 +1,27 @@
+/// The last moments of sound, moving down over the rows above the bottom one.
+namespace blooddeck.waterfall
+
+const ACROSS: u64 = blooddeck.bars.ACROSS
+const DOWN: u64 = blooddeck.bars.DOWN
+const STEPS: u64 = 10
+
+/// The newest line first, each from bass to treble.
+pub fn count(columns: u64, rows: u64) -> u64 { columns * ACROSS * (rows - 1) * DOWN }
+
+/// How bright each segment of the key is, in few enough steps that a small change draws nothing.
+pub fn cells(m: blooddeck.devices.Model, key: u64, values: Vec<u64>) -> Vec<u64> {
+    let first = key % m.columns * ACROSS
+    let top = key / m.columns * DOWN
+    [(values[(top + i / ACROSS) * m.columns * ACROSS + first + i % ACROSS] * STEPS + 50) / 100 for i in 0..ACROSS * DOWN]
+}
+
+pub fn pixels(m: blooddeck.devices.Model, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
+    let side = m.side().to_u64()
+    let out = blooddeck.bars.canvas(side, base)
+    for i in 0..cells.len() {
+        if cells[i] == 0 { continue }
+        let color = p.heat(blooddeck.bars.dark(base), cells[i].to_f64() / STEPS.to_f64())
+        blooddeck.bars.fill(mut out, side, i % ACROSS, DOWN - 1 - i / ACROSS, color)
+    }
+    out
+}
