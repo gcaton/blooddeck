@@ -68,3 +68,9 @@ test "a sweep advances across pixels and a ripple starts in the middle" {
     let wave = pattern("wave", m, 0)
     assert wave.delay != first.delay && wave.delay != corner.delay
 }
+
+test "heat goes from dark through the trail to the crest" {
+    let p = PALETTES[5]
+    assert p.heat((1, 2, 3), 0.0) == blooddeck.colors.Rgb { r: 1, g: 2, b: 3 }
+    assert p.heat((1, 2, 3), 0.5) == rgb(p.trail) && p.heat((1, 2, 3), 1.0) == rgb(p.crest)
+}

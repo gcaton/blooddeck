@@ -8,7 +8,8 @@ pub struct Shaper {
 
 /// `rows` are all those of the deck, with the one that stays free.
 pub fn Shaper.new(style: str, columns: u64, rows: u64) -> Shaper {
-    Shaper { style: style.clone(), analyser: blooddeck.spectrum.Analyser.new(columns * blooddeck.bars.ACROSS) }
+    let bands = if style == "pads" { blooddeck.pads.count(columns, rows) } else { columns * blooddeck.bars.ACROSS }
+    Shaper { style: style.clone(), analyser: blooddeck.spectrum.Analyser.new(bands) }
 }
 
 /// The frame for silence.
@@ -23,6 +24,8 @@ pub fn Shaper.hush(mut s: Shaper) { s.analyser.hush() }
 /// The frame after `ms` more milliseconds.
 pub fn Shaper.frame(mut s: Shaper, ms: u64) -> Vec<u64> {
     match s.style {
+        // Levels without their peaks.
+        "pads" => s.analyser.frame(ms).slice(0, s.analyser.bars.len())
         _ => s.analyser.frame(ms)
     }
 }

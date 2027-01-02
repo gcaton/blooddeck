@@ -1,0 +1,38 @@
+namespace blooddeck.pads
+
+fn only(i: u64) -> Vec<u64> {
+    let values = Vec.filled(10, 0u64)
+    values[i] = 100
+    values
+}
+
+fn first(pixels: Vec<u8>) -> (u8, u8, u8) { (pixels[0], pixels[1], pixels[2]) }
+
+test "the lowest notes are at the bottom left, then to the right and up" {
+    let m = blooddeck.devices.usual()
+    let pairs: Vec<(u64, u64)> = [(0, 5), (4, 9), (5, 0), (9, 4)]
+    for pair in pairs {
+        for key in 0..10u64 { assert cells(m, key, only(pair.0)) == [if key == pair.1 { 12 } else { 0 }] }
+    }
+}
+
+test "a small change of loudness draws nothing" {
+    let m = blooddeck.devices.usual()
+    assert cells(m, 5, Vec.filled(10, 50u64)) == cells(m, 5, Vec.filled(10, 51u64))
+}
+
+test "the whole key goes from dark through the trail to the crest" {
+    let p = blooddeck.themes.PALETTES[5]
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 { continue }
+        let side = m.side().to_u64()
+        let pictures = [pixels(m, [step], p, (200, 100, 40)) for step in [0u64, 6, 12]]
+        assert first(pictures[0]) == (50, 25, 10) && first(pictures[1]) == (0x31, 0x5b, 0xea) && first(pictures[2]) == (0xbc, 0x81, 0xcf)
+        for picture in pictures {
+            assert picture.len() == side * side * 4
+            for i in 0..side * side {
+                assert picture[i * 4] == picture[0] && picture[i * 4 + 1] == picture[1] && picture[i * 4 + 2] == picture[2] && picture[i * 4 + 3] == 255
+            }
+        }
+    }
+}

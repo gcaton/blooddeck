@@ -1,8 +1,9 @@
 """Choosing how the music animation looks. The sound is a stand-in's tone of 100 Hz."""
 import subprocess
 import sys
+import time
 
-from harness import Session, Window, install, until
+from harness import Helper, Session, Window, install, replace_helper, settled, until
 
 THEME = "side/form/theme/"
 STYLES = THEME + "styles/"
@@ -37,10 +38,13 @@ def start(s, *styles):
     return deck, app, w, tools
 
 
+def near(pixel, color):
+    return max(abs(a - b) for a, b in zip(pixel, color)) < 30
+
+
 def segment(deck, key, bar, row, color):
     """Whether a segment has a colour. Rows are counted from the top of the key."""
-    pixel = deck.picture(key).getpixel((72 * (2 * bar + 1) // 6, 12 * row + 7))
-    return max(abs(a - b) for a, b in zip(pixel, color)) < 30
+    return near(deck.picture(key).getpixel((72 * (2 * bar + 1) // 6, 12 * row + 7)), color)
 
 
 def dark(deck):
@@ -55,6 +59,11 @@ def bars(deck):
 
 def mirror(deck):
     return segment(deck, 0, 2, 5, TRAIL) and segment(deck, 5, 2, 0, TRAIL) and segment(deck, 5, 2, 5, CREST)
+
+
+def pads(deck):
+    """Key 6 has the notes around 100 Hz, and key 4 the highest."""
+    return near(deck.picture(6).getpixel((3, 3)), CREST) and not near(deck.picture(4).getpixel((3, 3)), CREST)
 
 
 def style(s, profile=0):
@@ -99,7 +108,46 @@ def switch(s):
     s.check("the app is well", app.alive())
 
 
-TESTS = dict(choose=choose, switch=switch)
+def late(s):
+    """With a pretend helper, which goes on in the style before."""
+    s.save(config("bars"))
+    deck = s.plug_in()
+    s.start()
+    replace_helper(s)
+    assert until(lambda: len(deck.images) == 15)
+    helper = Helper(s)
+    assert until(helper.told)
+    helper.frame([100] * 30)
+    assert until(lambda: segment(deck, 5, 0, 5, TRAIL))
+    s.save(config("pads"))
+    s.check("the helper is told the new style", until(lambda: helper.told()[-1]["style"] == "pads"), helper.views)
+    rest = settled(deck)
+    s.check("its old frame is gone", not segment(deck, 5, 0, 5, TRAIL))
+    helper.frame([100] * 30)
+    s.check("and a late one draws nothing", settled(deck) == rest)
+    helper.frame([100] * 10)
+    s.check("until one fits", until(lambda: near(deck.picture(0).getpixel((3, 3)), CREST)))
+
+
+def sounds(s):
+    """Every other style with real sound, one profile after the other."""
+    deck, app, w, tools = start(s, *SOUNDS)
+    for name, shows in SOUNDS.items():
+        s.check(f"{name} follows the sound", until(lambda: shows(deck)))
+        w.shot(f"{name}.png")
+        (tools / "quiet").touch()
+        s.check(f"{name} rests in silence", until(lambda: RESTS.get(name, dark)(deck)))
+        before = settled(deck)
+        time.sleep(0.5)
+        s.check(f"{name} then draws nothing", deck.drawn == before, deck.drawn - before)
+        (tools / "quiet").unlink()
+        deck.tap(14)
+    s.check("the app is well", app.alive())
+
+
+SOUNDS = dict(pads=pads)
+RESTS = dict()
+TESTS = dict(choose=choose, switch=switch, late=late, sounds=sounds)
 if len(sys.argv) == 1:
     running = [subprocess.Popen([sys.executable, __file__, name]) for name in TESTS]
     sys.exit(max(p.wait() for p in running))

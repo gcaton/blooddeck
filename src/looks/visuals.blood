@@ -38,15 +38,17 @@ pub struct Style {
 }
 
 /// The first is the default. To add one, also give it a size and a painter below, and its numbers in `shaping.blood`.
-pub const STYLES: [Style; 2] = [
+pub const STYLES: [Style; 3] = [
     Style { id: "bars", title: "Bars", tip: "Bars rise with the sound, from bass on the left to treble on the right." }
     Style { id: "mirror", title: "Mirror", tip: "Bars grow up and down from the middle." }
+    Style { id: "pads", title: "Pads", tip: "Each key glows with its own range of notes." }
 ]
 
 /// How many numbers a frame has on a deck with that many columns and rows, or 0 if it has no room.
 pub fn values_in(style: str, columns: u64, rows: u64) -> u64 {
     if rows < 2 { return 0 }
     match style {
+        "pads" => blooddeck.pads.count(columns, rows)
         _ => blooddeck.bars.count(columns)
     }
 }
@@ -67,6 +69,7 @@ pub fn Visual.cells(v: Visual, m: blooddeck.devices.Model, style: str, tile: blo
     if values.is_empty() || values.len() != v.count(m, style) || key / m.columns + 1 >= m.rows { return [] }
     match style {
         "mirror" => blooddeck.mirror.cells(m, key, values)
+        "pads" => blooddeck.pads.cells(m, key, values)
         _ => blooddeck.bars.cells(m, key, values)
     }
 }
@@ -75,6 +78,7 @@ pub fn Visual.cells(v: Visual, m: blooddeck.devices.Model, style: str, tile: blo
 pub fn Visual.pixels(v: Visual, m: blooddeck.devices.Model, style: str, tile: blooddeck.themes.Tile, cells: Vec<u64>, p: blooddeck.themes.Palette, base: (u8, u8, u8)) -> Vec<u8> {
     match style {
         "mirror" => blooddeck.mirror.pixels(m, cells, p, base)
+        "pads" => blooddeck.pads.pixels(m, cells, p, base)
         _ => blooddeck.bars.pixels(m, cells, p, base)
     }
 }

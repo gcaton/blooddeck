@@ -99,6 +99,12 @@ pub fn Palette.background(p: Palette, m: blooddeck.devices.Model, key: u64) -> s
 /// From the trailing light at 0 to the crest at 1.
 pub fn Palette.climb(p: Palette, f: f64) -> blooddeck.colors.Rgb { mix(rgb(p.trail), rgb(p.crest), f) }
 
+/// From a key's darkened background at 0, through the trailing light, to the crest at 1.
+pub fn Palette.heat(p: Palette, dark: (u8, u8, u8), f: f64) -> blooddeck.colors.Rgb {
+    if f >= 0.5 { return p.climb(f * 2.0 - 1.0) }
+    mix(blooddeck.colors.Rgb { r: dark.0, g: dark.1, b: dark.2 }, rgb(p.trail), f * 2.0)
+}
+
 /// The resting part of each period needs no frame timer. Use elapsed
 /// monotonic time, so a slow deck skips frames instead of falling behind.
 const FRAME_MS: u64 = 80

@@ -37,3 +37,42 @@ test "bars are the levels and peaks of three bands a column" {
     a.hush()
     assert s.frame(50) == a.frame(50) && rest("bars", 5, 3) == Vec.filled(30, 0u64)
 }
+
+/// The last frame after listening to a tone for half a second.
+fn heard(style: str, hz: f64) -> Vec<u64> {
+    let s = Shaper.new(style, 5, 3)
+    let out: Vec<u64> = []
+    for t in 0..10u64 {
+        s.push(tone(hz, t))
+        out = s.frame(50)
+    }
+    out
+}
+
+fn highest(values: [u64]) -> u64 {
+    let best: u64 = 0
+    for i in 0..values.len() {
+        if values[i] > values[best] { best = i }
+    }
+    best
+}
+
+test "a pad has its own range of notes" {
+    assert highest(heard("pads", 100.0)) == 1 && highest(heard("pads", 8000.0)) == 8
+    let s = Shaper.new("pads", 5, 3)
+    s.hush()
+    assert s.frame(50) == Vec.filled(10, 0u64)
+}
+
+test "a late frame of another style never fits" {
+    for m in blooddeck.devices.all() {
+        if m.rows < 2 || m.pixels == 0 { continue }
+        for a in blooddeck.visuals.STYLES {
+            for b in blooddeck.visuals.STYLES {
+                // Bars and mirror mean the same by their values.
+                if a.id == b.id || (a.id == "bars" && b.id == "mirror") || (a.id == "mirror" && b.id == "bars") { continue }
+                assert blooddeck.visuals.values_in(a.id, m.columns, m.rows) != blooddeck.visuals.values_in(b.id, m.columns, m.rows)
+            }
+        }
+    }
+}

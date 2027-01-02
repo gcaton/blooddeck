@@ -40,8 +40,10 @@ fn darken(part: u8) -> u8 { ((part.to_u32() + 2) / 4).to_u8() }
 
 /// An RGBA picture in the key's own `base` mixed with three parts black, as some palettes have nearly the same
 /// colours in the base and the bars.
-pub fn canvas(side: u64, base: (u8, u8, u8)) -> Vec<u8> {
-    let back = dark(base)
+pub fn canvas(side: u64, base: (u8, u8, u8)) -> Vec<u8> { plain(side, dark(base)) }
+
+/// An RGBA picture in one colour.
+pub fn plain(side: u64, back: (u8, u8, u8)) -> Vec<u8> {
     let out = Vec.filled(side * side * 4, 255u8)
     for i in 0..side * side {
         out[i * 4] = back.0
