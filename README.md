@@ -22,7 +22,7 @@ get everything ready for a meeting with one press.
 - Run several actions in order with a [multi-action key](#multi-action-keys).
 - Switch [profiles](#profiles) for work, calls and games, or [move your deck to another PC](#move-a-deck-to-another-pc).
 - Choose a [theme](#key-colours-and-themes) for each profile, animate the grid or give a key different colours for each state.
-- Turn a profile into an [equaliser](#music-animation) that moves with the sound your computer plays.
+- Fill a profile with an [equaliser, rings or waves](#music-animation) that move with the sound your computer plays.
 
 blooddeck is a native app written in [Blood](https://blood-lang.org/). It comes with its own plugins
 and you can [write more](#writing-one). Plugins made for Elgato's software aren't compatible.
@@ -269,15 +269,25 @@ and **Still**.
 
 ### Music animation
 
-Choose **Music** under **Animation**, for the deck theme or one profile's, to turn the keys into an
-equaliser. Bass is on the left and treble on the right, in the palette's colours, and a single
-segment marks each bar's recent peak. The bars span every row except the bottom one, over a darker
+Choose **Music** under **Animation**, for the deck theme or one profile's, to make the keys move with
+the sound your computer plays. Then pick a **Style**:
+
+| Style | What it shows |
+|---|---|
+| **Bars** | An equaliser with bass on the left and treble on the right. A single segment marks each bar's recent peak |
+| **Mirror** | The same bars, growing up and down from the middle |
+| **Pads** | Each key glows with its own range of notes, from the lowest at the bottom left to the highest at the top right |
+| **Pulse** | A ring spreads from the middle on each beat. It needs music with a clear beat in the bass |
+| **Scope** | The sound wave as a line, which rests in the middle when it is silent |
+| **Waterfall** | The last few seconds of sound moving down, with bass on the left and treble on the right |
+
+Every style uses the palette's colours and every row except the bottom one, over a darker
 shade of each key's background. Icons and labels are drawn on top. A key with its own colour, or one
 being held, stays still. **Play now**, the interval and the choice for keys with their own colours
 don't apply.
 
-The **Music** [profile template](#profiles) sets this up with the Spectrum palette and puts controls in
-the bottom row, with **Back** last.
+The **Music** [profile template](#profiles) sets this up with Bars and the Spectrum palette and puts controls in
+the bottom row, with **Back** last. Changing the style leaves the keys alone.
 
 | Deck | Bars | Rows of bars | Controls before Back |
 |---|---|---|---|
@@ -287,15 +297,18 @@ the bottom row, with **Back** last.
 | 32 keys, 8 × 4 | 24 | 3 | The same, then volume down and up |
 | + XL, 9 × 4 | 27 | 3 | The same as with 32 keys |
 
-The bars adapt to another size of deck, but the controls keep the key positions of the deck you added
+**Mirror** has as many bars. Decks with one row above the controls show simpler pictures: **Pulse** moves out to
+both sides and **Waterfall** holds about a second of sound.
+
+Every style adapts to another size of deck, but the controls keep the key positions of the deck you added
 them on. After changing to another size, add the template again. The Pedal has no screens, so it shows
-no bars and isn't offered the template.
+no animation and isn't offered the template.
 
-The bars follow whatever plays through the default output, including when you change it. They need
+The animation follows whatever plays through the default output, including when you change it. It needs
 `pw-record` on the host, from `pipewire-utils` on Fedora or `pipewire-bin` on Debian and Ubuntu.
-`just prereqs --plugins` installs it. If it is missing or can't start, the bars stay flat, the theme form says so and the app tries again every five seconds.
+`just prereqs --plugins` installs it. If it is missing or can't start, the animation rests, the theme form says so and the app tries again every five seconds.
 
-blooddeck listens only while the current profile shows the bars, on the deck or in the open window. It
+blooddeck listens only while the current profile shows the animation, on the deck or in the open window. It
 stops on other profiles and while the keys are off on lock. The sound is never saved.
 
 ### Move a deck to another PC
@@ -996,6 +1009,7 @@ on Classic and Still even if the deck theme changes.
 |---|---|---|
 | `palette` | `classic`, `aurora`, `sunset`, `ocean`, `forest`, `spectrum` | `classic` |
 | `effect` | `still`, `sweep`, `ripple`, `wave`, [`music`](#music-animation) | `still` |
+| `style` | How `music` looks: `bars`, `mirror`, `pads`, `pulse`, `scope` or `waterfall`. Versions before styles refuse a config with this field, so the app leaves it out for bars | `bars` |
 | `interval` | `6`, `15` or `30` seconds between starts. Not used by `music` | `15` |
 | `edges` | `true` lights the edges of keys with their own colours during an animation. Not used by `music` | `false` |
 

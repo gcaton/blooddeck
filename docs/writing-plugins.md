@@ -250,10 +250,10 @@ The host runs surface animations itself. A plugin doesn't need a frame timer or 
   The fields of `Reading` are in `src/looks/meters.blood`.
 - `set_frame` carries the numbers a [full-profile visual](#adding-a-full-profile-visual) draws, for example
   `{"event":"set_frame","values":[40,75,10,52,80,31]}`. Each is a whole number from 0 to 100 whose meaning is up
-  to the visual. The app ignores a frame with the wrong count for the deck, or from anything but the current visual's
+  to the visual. The app ignores a frame with the wrong count for the deck and style, or from anything but the current visual's
   helper. An optional `problem` appears in the theme form until a frame comes without one.
-  The helper has no keys. Its `appear` has the deck's size in `settings`, such as `{"columns":5,"rows":3}`, while its
-  frames can be seen, and no `settings` when it should stop. The app may send the same view again, and then
+  The helper has no keys. Its `appear` has the deck's size and the theme's `style` in `settings`, such as
+  `{"columns":5,"rows":3,"style":"bars"}`, while its frames can be seen, and no `settings` when it should stop. The app may send the same view again, and then
   keeps the last frame. It forgets it when `settings` change or go away, and when the helper disconnects. The helper can't
   tell which happened, so after every `appear` with `settings`, send one full frame even if nothing changed. After that, send only changes.
 - Multi-action keys use `invoke` and `complete` internally. A step can refer to a hidden key.
@@ -363,10 +363,11 @@ size, drops late frames, limits drawing time and draws icons and labels on top.
 
 1. **`src/looks/visuals.blood`**: add a `Visual` to `all`. `effect` is its ID in the theme, `helper` its process name,
    which must start with `visual:`, `title` names the helper and `tip` is shown in the theme form.
-2. **Draw it** in a file of its own, like `src/looks/bars.blood`. `Visual.count`, `Visual.cells` and `Visual.pixels` in
-   `visuals.blood` go straight to the bars today, so make each choose by `v.effect`. Work the layout out from the
-   model's `columns`, `rows` and `pixels`, never from fixed key numbers.
+2. **Draw it** in a file of its own, like `src/looks/bars.blood`. `Visual.count`, `Visual.tile`, `Visual.cells` and
+   `Visual.pixels` in `visuals.blood` choose only by the style of Music today, so make each look at `v.effect` first. Work the
+   layout out from the model's `columns`, `rows` and `pixels`, never from fixed key numbers.
    - `count` is how many values a frame has on that deck, or 0 if it can't show any. The helper then never gets `settings`.
+   - `tile` is what takes long to work out and never changes for a key, such as how far each pixel is from the middle. Most need none.
    - `cells` is everything one key's picture depends on. The key is redrawn only when this or its background changes.
      Return an empty list for a key that keeps its usual look, and for every key when `values` is empty.
    - `pixels` turns those cells into RGBA, `side()` pixels square. `base` is the key's usual background.
@@ -381,6 +382,27 @@ size, drops late frames, limits drawing time and draws icons and labels on top.
    - If the source fails, send a `problem` and try again after a pause. Exiting makes the app restart the helper.
 4. **`EFFECTS` in `src/looks/themes.blood`**: add the same ID and a title, and raise the array's length. The theme form
    then offers it, with `tip` in place of the interval, edges and **Play now**.
+
+### Adding a style to Music
+
+Music has several styles, which share its helper and the notice in the import preview. To add one:
+
+1. Add it to `STYLES` in `src/looks/visuals.blood`. The theme form then offers it and the config accepts it.
+2. Give it a painter in `src/looks/` and choose it by name in `values_in`, `Visual.cells` and `Visual.pixels`. They are never
+   asked about the bottom row. `bars.canvas`, `bars.fill` and `Palette.heat` do the common parts.
+3. Turn sound into its numbers in `Shaper.frame` in `src/plugins/shaping.blood`. If silence isn't all zeros, say so in `rest`.
+
+| Style | Values, with `C` columns and `R` rows above the bottom one | Count |
+|---|---|---|
+| `bars`, `mirror` | Every bar's level, then every bar's peak | C × 6 |
+| `pads` | The level of each key, from the lowest notes at the bottom left, to the right and then up | C × R |
+| `pulse` | How far each of four rings has spread and how bright it is, one ring after the other | 8 |
+| `scope` | Heights of the line from left to right, where 50 is the middle | C × 16 |
+| `waterfall` | The level of every segment, from the newest line down, each from left to right | C × R × 18 |
+
+A frame for one style must not fit another that gives its values a different meaning. `shaping_tests.blood` checks that for every deck.
+
+### Finishing a visual
 
 If it uses anything private, say so in the import preview, as `Review.listens` in `src/app/import_review.blood` does
 for Music. For a template, set `theme` in `src/app/templates.blood`, and `bottom: true` to put its controls in the
