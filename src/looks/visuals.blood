@@ -43,7 +43,7 @@ pub const STYLES: [Style; 6] = [
     Style { id: "mirror", title: "Mirror", tip: "Bars grow up and down from the middle." }
     Style { id: "pads", title: "Pads", tip: "Each key glows with its own range of notes." }
     Style { id: "pulse", title: "Pulse", tip: "Rings spread from the middle on each beat." }
-    Style { id: "scope", title: "Scope", tip: "Draws the sound wave as a line." }
+    Style { id: "scope", title: "Scope", tip: "Draws the sound wave as a glowing line that flares on each beat." }
     Style { id: "waterfall", title: "Waterfall", tip: "Shows the last moments of sound moving down, from bass on the left to treble on the right." }
 ]
 

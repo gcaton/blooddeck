@@ -18,6 +18,8 @@ const WEAKEST: f64 = 60.0
 const STRONG: f64 = 16.0
 /// How long a ring can still get brighter. The frame that finds a beat may have heard only its start.
 const SETTLE: u64 = 100
+/// How long a beat kicks.
+const KICK: u64 = 300
 /// The loudness before there was any sound.
 const SILENT: f64 = -100.0
 
@@ -72,6 +74,14 @@ pub fn Beats.frame(mut b: Beats, bass: f64, ms: u64) -> Vec<u64> {
         out.push(if gone { 0 } else { std.f64.round(r.bright * (1.0 - f)).to_u64() })
     }
     out
+}
+
+/// How hard the last beat still kicks, from 0 to 100: at once, and then less and less.
+pub fn Beats.kick(b: Beats) -> u64 {
+    let r = b.rings[b.latest]
+    if r.age >= KICK { return 0 }
+    let left = 1.0 - r.age.to_f64() / KICK.to_f64()
+    std.f64.round(r.bright * left * left).to_u64()
 }
 
 /// For a beat that is this many dB over the average, at least `OVER`.

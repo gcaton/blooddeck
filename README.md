@@ -278,7 +278,7 @@ the sound your computer plays. Then pick a **Style**:
 | **Mirror** | The same bars, growing up and down from the middle |
 | **Pads** | Each key glows with its own range of notes, from the lowest at the bottom left to the highest at the top right |
 | **Pulse** | A ring spreads from the middle on each beat. It needs music with a clear beat in the bass |
-| **Scope** | The sound wave as a line, which rests in the middle when it is silent |
+| **Scope** | The sound wave as a glowing line that leaves a fading trail and flares on each beat. It rests in the middle when it is silent |
 | **Waterfall** | The last few seconds of sound moving down, with bass on the left and treble on the right |
 
 Every style uses the palette's colours and every row except the bottom one, over a darker

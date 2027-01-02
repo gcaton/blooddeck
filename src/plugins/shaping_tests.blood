@@ -97,8 +97,33 @@ test "a low thump makes a ring, but not a steady or a high tone" {
     assert rings(100, 2000.0) { t => t % 10 < 2 } == 0
 }
 
+test "a scope keeps its last lines, 100 ms apart" {
+    let s = Shaper.new("scope", 5, 3)
+    let frames: Vec<Vec<u64>> = []
+    for t in 0..12u64 {
+        s.push(tone(100.0 + t.to_f64() * 30.0, t))
+        frames.push(s.frame(50))
+    }
+    let now = frames[11].clone()
+    assert now.slice(1, 81) != now.slice(81, 161)
+    for line in 1..4u64 { assert now.slice(1 + line * 80, 81 + line * 80) == frames[11 - line * 2].slice(1, 81) }
+}
+
+test "a scope kicks on a beat, settles, and then rests" {
+    let s = Shaper.new("scope", 5, 3)
+    let kicks: Vec<u64> = []
+    for t in 0..40u64 {
+        if t >= 20 && t < 22 { s.push(tone(80.0, t)) } else { s.hush() }
+        kicks.push(s.frame(50)[0])
+    }
+    assert kicks[19] == 0 && kicks[20] + kicks[21] > 90 && kicks[24] < kicks[21] && kicks[27] == 0
+    assert s.frame(50) == rest("scope", 5, 3)
+}
+
 test "a scope rests in the middle, also when nothing can be heard" {
-    assert rest("scope", 5, 3) == Vec.filled(80, 50u64)
+    let still = Vec.filled(321, 50u64)
+    still[0] = 0
+    assert rest("scope", 5, 3) == still
     let s = Shaper.new("scope", 5, 3)
     assert s.frame(50) == rest("scope", 5, 3)
 }

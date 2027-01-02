@@ -4,6 +4,9 @@ namespace blooddeck.shaping
 /// Milliseconds between two lines of the waterfall.
 const LINE: u64 = 100
 
+/// Frames between two lines that the scope shows, 100 ms.
+const APART: u64 = 2
+
 pub struct Shaper {
     priv style: str
     /// How many values a frame has.
@@ -14,6 +17,8 @@ pub struct Shaper {
     priv lines: Vec<u64> = []
     priv loudest: Vec<u64> = []
     priv past: u64 = 0
+    /// The last lines of the scope, the newest first.
+    priv waves: Vec<Vec<u64>> = []
 }
 
 /// `rows` are all those of the deck, with the one that stays free.
@@ -23,7 +28,12 @@ pub fn Shaper.new(style: str, columns: u64, rows: u64) -> Shaper {
 }
 
 /// The frame for silence.
-pub fn rest(style: str, columns: u64, rows: u64) -> Vec<u64> { Vec.filled(blooddeck.visuals.values_in(style, columns, rows), if style == "scope" { 50u64 } else { 0 }) }
+pub fn rest(style: str, columns: u64, rows: u64) -> Vec<u64> {
+    let out = Vec.filled(blooddeck.visuals.values_in(style, columns, rows), if style == "scope" { 50u64 } else { 0 })
+    // The lines rest in the middle, but nothing kicks.
+    out[0] = 0
+    out
+}
 
 /// Adds sound, as for `Analyser.push`.
 pub fn Shaper.push(mut s: Shaper, bytes: [u8]) { s.analyser.push(bytes) }
@@ -38,9 +48,25 @@ pub fn Shaper.frame(mut s: Shaper, ms: u64) -> Vec<u64> {
         "pads" => s.analyser.frame(ms).slice(0, s.count)
         "pulse" => s.beats.frame(s.analyser.bass(), ms)
         "waterfall" => s.fall(ms)
-        "scope" => s.analyser.wave(s.count, ms)
+        "scope" => s.trace(ms)
         _ => s.analyser.frame(ms)
     }
+}
+
+/// The newest line of the scope and some before it, with the kick of the last beat.
+fn Shaper.trace(mut s: Shaper, ms: u64) -> Vec<u64> {
+    let points = (s.count - 1) / blooddeck.scope.LINES
+    let _ = s.beats.frame(s.analyser.bass(), ms)
+    let waves: Vec<Vec<u64>> = [s.analyser.wave(points, ms)]
+    for i in 0..(blooddeck.scope.LINES - 1) * APART {
+        waves.push(if i < s.waves.len() { s.waves[i].clone() } else { Vec.filled(points, 50u64) })
+    }
+    let out: Vec<u64> = [s.beats.kick()]
+    for line in 0..blooddeck.scope.LINES {
+        out.append_move(waves[line * APART].clone())
+    }
+    s.waves = move waves
+    out
 }
 
 /// Adds a line at the top when it is time, which pushes the last one out, and says how far it is to the next.

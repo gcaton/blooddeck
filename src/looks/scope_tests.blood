@@ -2,44 +2,80 @@ namespace blooddeck.scope
 
 const BASE: (u8, u8, u8) = (4, 8, 12)
 
-/// Whether each pixel row of the picture is lit at column `x` of the keys in column `column`.
-fn lit(m: blooddeck.devices.Model, values: Vec<u64>, column: u64, x: u64) -> Vec<bool> {
+/// A frame for that many columns, with the newest line and the older ones each at one height.
+fn level(columns: u64, kick: u64, now: u64, older: u64) -> Vec<u64> {
+    let out: Vec<u64> = [kick]
+    for line in 0..LINES {
+        for _ in 0..columns * POINTS { out.push(if line == 0 { now } else { older }) }
+    }
+    out
+}
+
+/// How much light each pixel row of the picture has at column `x` of the keys in column `column`.
+fn light(m: blooddeck.devices.Model, values: Vec<u64>, column: u64, x: u64) -> Vec<u64> {
     let side = m.side().to_u64()
-    let out: Vec<bool> = []
+    let out: Vec<u64> = []
     for row in 0..m.rows - 1 {
         let picture = pixels(m, cells(m, row * m.columns + column, values), blooddeck.themes.PALETTES[5], BASE)
         for y in 0..side {
             let c = blooddeck.bars.at(picture, y * side + x)
-            out.push(c.r != 1 || c.g != 2 || c.b != 3)
+            out.push(c.r.to_u64() + c.g.to_u64() + c.b.to_u64())
         }
     }
     out
 }
 
-test "silence is an unbroken line in the middle of each deck" {
+fn sum(values: Vec<u64>) -> u64 {
+    let all: u64 = 0
+    for v in values { all += v }
+    all
+}
+
+test "silence is an unbroken glowing line in the middle of each deck" {
     for m in blooddeck.devices.all() {
         if m.rows < 2 || m.pixels == 0 { continue }
         let side = m.side().to_u64()
         for column in 0..m.columns {
             for x in [0u64, side / 2, side - 1] {
-                let column_lit = lit(m, Vec.filled(m.columns * 16, 50u64), column, x)
-                let n: u64 = 0
-                for y in 0..column_lit.len() {
-                    if !column_lit[y] { continue }
-                    n += 1
-                    let middle = column_lit.len() / 2
-                    assert y + side / 9 > middle && y < middle + side / 9
-                }
-                assert n >= 3
+                let lit = light(m, level(m.columns, 0, 50, 50), column, x)
+                let middle = lit.len() / 2
+                // A nearly white core, a dimmer halo beside it, and dark further out.
+                assert lit[middle] > 500 && lit[middle + side / 12] < 400 && lit[middle + side / 12] > 30
+                assert lit[middle + side / 3] == 6 && lit[middle - side / 3] == 6
             }
         }
     }
 }
 
-test "a key that the line doesn't cross stays as it is" {
+test "older lines stay behind, dimmer with age" {
     let m = blooddeck.devices.usual()
-    for key in 5..10u64 { assert cells(m, key, Vec.filled(80, 100u64)) == cells(m, key, Vec.filled(80, 99u64)) }
-    for key in 0..5u64 { assert cells(m, key, Vec.filled(80, 100u64)) != cells(m, key, Vec.filled(80, 90u64)) }
+    let values = level(5, 0, 90, 50)
+    // Each line at a height of its own.
+    for i in 0..80u64 {
+        values[1 + 80 + i] = 70
+        values[1 + 160 + i] = 45
+        values[1 + 240 + i] = 20
+    }
+    let lit = light(m, values, 2, 36)
+    let at = [lit[(100 - h) * 143 / 100] for h in [90u64, 70, 45, 20]]
+    assert at[0] > at[1] && at[1] > at[2] && at[2] > at[3] && at[3] > 20
+}
+
+test "a kick makes the line brighter and its glow wider" {
+    let m = blooddeck.devices.usual()
+    let calm = sum(light(m, level(5, 0, 50, 50), 2, 36))
+    let half = sum(light(m, level(5, 50, 50, 50), 2, 36))
+    let full = sum(light(m, level(5, 100, 50, 50), 2, 36))
+    assert half > calm * 11 / 10 && full > half * 11 / 10
+}
+
+test "a key that no light reaches stays as it is" {
+    let m = blooddeck.devices.usual()
+    for key in 5..10u64 {
+        assert cells(m, key, level(5, 0, 100, 100)) == cells(m, key, level(5, 100, 99, 98))
+        assert pixels(m, cells(m, key, level(5, 100, 100, 100)), blooddeck.themes.PALETTES[5], BASE) == blooddeck.bars.canvas(72, BASE)
+    }
+    for key in 0..5u64 { assert cells(m, key, level(5, 0, 100, 100)) != cells(m, key, level(5, 0, 90, 100)) }
 }
 
 test "a jump from foot to top leaves no gap, within a key and between two" {
@@ -47,26 +83,16 @@ test "a jump from foot to top leaves no gap, within a key and between two" {
         if m.rows < 2 || m.pixels == 0 { continue }
         let side = m.side().to_u64()
         for at in [8u64, 16] {
-            let values = [if i < at { 0 } else { 100 } for i in 0..m.columns * 16]
-            let rows = Vec.filled(side * (m.rows - 1), false)
+            let values = level(m.columns, 0, 100, 50)
+            for i in 0..at { values[1 + i] = 0 }
+            let most = Vec.filled(side * (m.rows - 1), 0u64)
             for column in 0..2u64 {
                 for x in 0..side {
-                    let column_lit = lit(m, values, column, x)
-                    for y in 0..rows.len() {
-                        if column_lit[y] { rows[y] = true }
-                    }
+                    let lit = light(m, values, column, x)
+                    for y in 0..most.len() { most[y] = std.num.max(most[y], lit[y]) }
                 }
             }
-            assert !rows.contains(false)
+            for l in most { assert l > 450 }
         }
     }
-}
-
-test "the line has the trail in the middle and the crest at the top" {
-    let m = blooddeck.devices.usual()
-    let p = blooddeck.themes.PALETTES[5]
-    let top = blooddeck.bars.at(pixels(m, cells(m, 2, Vec.filled(80, 100u64)), p, BASE), 36)
-    assert "#${std.enc.hex_str([top.r, top.g, top.b])}" == p.crest
-    let middle = blooddeck.bars.at(pixels(m, cells(m, 2, Vec.filled(80, 50u64)), p, BASE), 71 * 72 + 36)
-    assert middle.b > 225 && middle.r < 60
 }

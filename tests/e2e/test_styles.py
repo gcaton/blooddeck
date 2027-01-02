@@ -77,8 +77,8 @@ def scope(deck):
 
 def resting(deck):
     """A still line between the two rows."""
-    return all(near(deck.picture(k).getpixel((36, 71)), TRAIL) and not near(deck.picture(k).getpixel((36, 60)), TRAIL)
-               and near(deck.picture(k + 5).getpixel((36, 0)), TRAIL) for k in range(5))
+    return all(min(deck.picture(k).getpixel((36, 71))) > 120 and max(deck.picture(k).getpixel((36, 45))) < 90
+               and min(deck.picture(k + 5).getpixel((36, 0))) > 120 for k in range(5))
 
 
 def waterfall(deck):
