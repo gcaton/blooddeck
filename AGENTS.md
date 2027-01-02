@@ -1,7 +1,9 @@
 # Working on blooddeck
 
-`README.md` covers features, config, limits and the folder layout; `docs/writing-plugins.md` covers the plugin
-messages and how to add a bundled plugin. Keep both up to date with the code. This file has what they leave out.
+[`README.md`](README.md) covers setup and links to the [user guides](README.md#documentation).
+[`CONTRIBUTING.md`](CONTRIBUTING.md#layout) describes the folder layout. [`docs/writing-plugins.md`](docs/writing-plugins.md)
+covers plugin messages and how to add a bundled plugin. Keep these docs up to date with the code.
+This file has what they leave out.
 
 `~/repos/OpenDeck` is a reference for behaviour only. Never change or commit anything there.
 

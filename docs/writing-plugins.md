@@ -1,8 +1,8 @@
 # Writing a plugin
 
 A plugin is a program that the app starts and talks to over a Unix socket, in JSON, one object per line.
-Any language will do. `examples/dice.py` is a complete one: a die that rolls when you press its key.
-`examples/counter.blood` is one in Blood.
+You can write it in any language. [The Python example](../examples/dice.py) rolls a die when you
+press its key. There's also a [counter written in Blood](../examples/counter.blood).
 
 ## Your own, step by step
 
@@ -37,7 +37,7 @@ Any language will do. `examples/dice.py` is a complete one: a die that rolls whe
            send(event="set_label", key=message["key"], label="6")
    ```
 
-4. **List it in [your build's config.json](../README.md#config)** and give it a key. `run` is the program and
+4. **List it in [your build's config.json](config.md)** and give it a key. `run` is the program and
    its arguments, without a shell. Custom plugins run on the host even with the Flatpak, so use host paths.
    The app picks this up within about a second.
 
@@ -349,7 +349,7 @@ that don't fit. An external replacement for a required plugin blocks that templa
      `invoke` and reports success or failure. Keep slow work in the plugin process.
 4. **Tests**: unit tests beside the file, as `NAME_tests.blood`. The present ones already check that every plugin in the
    catalog has an icon. In `tests/e2e/`, `test_gauges.py` runs plugins in the real app with a pretend deck.
-5. Add it to the table in `README.md`. If it needs another host tool, add the check and package
+5. Add it to the [plugin catalogue](plugins.md#plugin-catalogue). If it needs another host tool, add the check and package
    names to the plugin section of `packaging/prereqs.py` so `just prereqs --plugins` can install it.
    Credit any data providers where their data appears. Include required notices for data, code
    and artwork in [Credits and licences](../THIRD-PARTY-NOTICES.md) and [`LICENSES/`](../LICENSES/).
