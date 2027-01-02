@@ -145,9 +145,30 @@ def sounds(s):
     s.check("the app is well", app.alive())
 
 
+def pulse(s):
+    deck, app, w, tools = start(s, "pulse")
+    time.sleep(1.5)
+    steady = settled(deck)
+    s.check("a steady tone has no beats", dark(deck) and bool(s.processes("pw-record")), steady)
+    (tools / "beat").touch()
+    bright = lambda key: until(lambda: max(high for _, high in deck.picture(key).getextrema()) > 150)
+    faded = lambda key: until(lambda: max(high for _, high in deck.picture(key).getextrema()) < 110)
+    s.check("a beat lights the middle and fades, again and again", all(bright(7) and faded(7) for _ in range(3)))
+    s.check("its ring reaches the corners", until(lambda: all(deck.drawn[k] > steady[k] + 2 for k in range(10))))
+    bright(7)
+    w.shot("pulse.png")
+    (tools / "quiet").touch()
+    s.check("the last ring runs out", until(lambda: dark(deck), 2))
+    time.sleep(1)
+    before = deck.drawn.copy()
+    time.sleep(0.5)
+    s.check("and then nothing is drawn", dark(deck) and deck.drawn == before, deck.drawn - before)
+    s.check("the app is well", app.alive())
+
+
 SOUNDS = dict(pads=pads)
 RESTS = dict()
-TESTS = dict(choose=choose, switch=switch, late=late, sounds=sounds)
+TESTS = dict(choose=choose, switch=switch, late=late, pulse=pulse, sounds=sounds)
 if len(sys.argv) == 1:
     running = [subprocess.Popen([sys.executable, __file__, name]) for name in TESTS]
     sys.exit(max(p.wait() for p in running))

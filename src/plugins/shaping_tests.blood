@@ -76,3 +76,23 @@ test "a late frame of another style never fits" {
         }
     }
 }
+
+/// How many rings start in `ticks` frames of sound, after a second of it.
+fn rings(ticks: u64, hz: f64, on: |u64| -> bool) -> u64 {
+    let s = Shaper.new("pulse", 5, 3)
+    let n: u64 = 0
+    for t in 0..ticks + 20 {
+        if on(t) { s.push(tone(hz, t)) } else { s.push(Vec.filled(4800, 0u8)) }
+        let values = s.frame(50)
+        for i in 0..4u64 {
+            if t >= 20 && values[i * 2] == 0 && values[i * 2 + 1] > 0 { n += 1 }
+        }
+    }
+    n
+}
+
+test "a low thump makes a ring, but not a steady or a high tone" {
+    assert rings(100, 80.0) { t => t % 10 < 2 } == 10
+    assert rings(100, 80.0) { _ => true } == 0
+    assert rings(100, 2000.0) { t => t % 10 < 2 } == 0
+}

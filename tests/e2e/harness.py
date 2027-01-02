@@ -661,6 +661,7 @@ def settled(deck):
 
 
 # A stand-in for pw-record that plays a tone of 100 Hz, unless there is a file `quiet` beside it.
+# With a file `beat` the tone is only there for the first 100 ms of every 500.
 RECORDER = r"""#!/usr/bin/python3
 import array, json, math, os, pathlib, sys, time
 tools = pathlib.Path(__file__).parent
@@ -674,7 +675,9 @@ while True:
         sent, start = 0, time.monotonic()
         continue
     due = int((time.monotonic() - start) * 48000)
-    tone = array.array("h", (round(9000 * math.sin(2 * math.pi * 100 * i / 48000)) for i in range(sent, due)))
+    beat = (tools / "beat").exists()
+    tone = array.array("h", (0 if beat and i % 24000 >= 4800 else round(9000 * math.sin(2 * math.pi * 100 * i / 48000))
+                             for i in range(sent, due)))
     sent, data = due, rest + tone.tobytes()
     # Always stop halfway through a sample.
     os.write(1, data[:-1])

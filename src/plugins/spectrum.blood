@@ -27,6 +27,8 @@ priv const LAG: f64 = 0.3
 priv const FALL: f64 = 160.0
 priv const PEAK_FALL: f64 = 60.0
 priv const HOLD: f64 = 400.0
+/// How many times the power of the bass all sound together may have before nobody hears the bass: 30 dB.
+priv const DROWNED: f64 = 1000.0
 
 /// The FFT bins of one band, `to` not included.
 @derive(Copy)
@@ -164,6 +166,22 @@ pub fn Analyser.frame(mut a: Analyser, ms: u64) -> Vec<u64> {
         out.push(std.f64.round(b.peak).to_u64())
     }
     out
+}
+
+/// How loud the last moment was from 40 to 150 Hz, in dBFS and at least -100. Bass that the rest drowns out is
+/// -100 too: a high sound that starts at once has a trace of every frequency.
+pub fn Analyser.bass(mut a: Analyser) -> f64 {
+    a.transform()
+    let power: f64 = 0.0
+    for i in 40 * WINDOW / RATE + 1..150 * WINDOW / RATE + 1 {
+        power += a.re[i] * a.re[i] + a.im[i] * a.im[i]
+    }
+    let all: f64 = 0.0
+    for i in 1..WINDOW / 2 {
+        all += a.re[i] * a.re[i] + a.im[i] * a.im[i]
+    }
+    if power * DROWNED < all { return -100.0 }
+    10.0 * std.f64.log10(power + 1.0e-10)
 }
 
 /// A bar on its way to the level it should have.

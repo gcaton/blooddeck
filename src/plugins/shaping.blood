@@ -4,6 +4,7 @@ namespace blooddeck.shaping
 pub struct Shaper {
     priv style: str
     priv analyser: blooddeck.spectrum.Analyser
+    priv beats: blooddeck.beats.Beats = blooddeck.beats.Beats.new()
 }
 
 /// `rows` are all those of the deck, with the one that stays free.
@@ -26,6 +27,7 @@ pub fn Shaper.frame(mut s: Shaper, ms: u64) -> Vec<u64> {
     match s.style {
         // Levels without their peaks.
         "pads" => s.analyser.frame(ms).slice(0, s.analyser.bars.len())
+        "pulse" => s.beats.frame(s.analyser.bass(), ms)
         _ => s.analyser.frame(ms)
     }
 }

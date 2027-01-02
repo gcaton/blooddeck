@@ -38,10 +38,11 @@ pub struct Style {
 }
 
 /// The first is the default. To add one, also give it a size and a painter below, and its numbers in `shaping.blood`.
-pub const STYLES: [Style; 3] = [
+pub const STYLES: [Style; 4] = [
     Style { id: "bars", title: "Bars", tip: "Bars rise with the sound, from bass on the left to treble on the right." }
     Style { id: "mirror", title: "Mirror", tip: "Bars grow up and down from the middle." }
     Style { id: "pads", title: "Pads", tip: "Each key glows with its own range of notes." }
+    Style { id: "pulse", title: "Pulse", tip: "Rings spread from the middle on each beat." }
 ]
 
 /// How many numbers a frame has on a deck with that many columns and rows, or 0 if it has no room.
@@ -49,6 +50,7 @@ pub fn values_in(style: str, columns: u64, rows: u64) -> u64 {
     if rows < 2 { return 0 }
     match style {
         "pads" => blooddeck.pads.count(columns, rows)
+        "pulse" => blooddeck.rings.count()
         _ => blooddeck.bars.count(columns)
     }
 }
@@ -58,9 +60,7 @@ pub fn Visual.count(v: Visual, m: blooddeck.devices.Model, style: str) -> u64 { 
 
 /// What a style works out once for each key, such as how far its pixels are from the middle.
 pub fn Visual.tile(v: Visual, m: blooddeck.devices.Model, style: str, key: u64) -> blooddeck.themes.Tile {
-    match style {
-        _ => blooddeck.themes.Tile {}
-    }
+    if style == "pulse" && key / m.columns + 1 < m.rows { blooddeck.rings.tile(m, key) } else { blooddeck.themes.Tile {} }
 }
 
 /// Everything a key's picture depends on, so equal cells need no redraw. Empty if it keeps its usual look, as
@@ -70,6 +70,7 @@ pub fn Visual.cells(v: Visual, m: blooddeck.devices.Model, style: str, tile: blo
     match style {
         "mirror" => blooddeck.mirror.cells(m, key, values)
         "pads" => blooddeck.pads.cells(m, key, values)
+        "pulse" => blooddeck.rings.cells(tile, values)
         _ => blooddeck.bars.cells(m, key, values)
     }
 }
@@ -79,6 +80,7 @@ pub fn Visual.pixels(v: Visual, m: blooddeck.devices.Model, style: str, tile: bl
     match style {
         "mirror" => blooddeck.mirror.pixels(m, cells, p, base)
         "pads" => blooddeck.pads.pixels(m, cells, p, base)
+        "pulse" => blooddeck.rings.pixels(tile, cells, p, base)
         _ => blooddeck.bars.pixels(m, cells, p, base)
     }
 }
