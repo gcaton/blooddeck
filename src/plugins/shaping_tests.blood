@@ -103,34 +103,37 @@ test "a scope rests in the middle, also when nothing can be heard" {
     assert s.frame(50) == rest("scope", 5, 3)
 }
 
-test "sound moves down a line every 200 ms until it is gone" {
+test "sound moves down a line every 100 ms until it is gone, and then nothing changes" {
     let s = Shaper.new("waterfall", 5, 3)
-    let before = Vec.filled(180, 0u64)
+    let before = rest("waterfall", 5, 3)
     for t in 0..80u64 {
         if t < 4 { s.push(tone(100.0, t)) } else { s.hush() }
         let now = s.frame(50)
-        if t % 4 == 3 {
-            assert now.slice(15, 180) == before.slice(0, 165)
-            if t == 3 { assert highest(now) == 2 && now[2] > 90 }
-        } else { assert now == before }
+        if t % 2 == 1 {
+            assert now[0] == 0 && now.slice(16, now.len()) == before.slice(1, before.len() - 15)
+            if t == 3 { assert highest(now.slice(1, 16)) == 2 && now[3] > 90 }
+        } else {
+            assert now.slice(1, now.len()) == before.slice(1, before.len())
+            assert now[0] == (if highest(now.slice(1, now.len())) == 0 && now[1] == 0 { 0 } else { 50 })
+        }
         before = move now
     }
-    assert before == rest("waterfall", 5, 3)
+    assert before == rest("waterfall", 5, 3) && s.frame(50) == before
 }
 
-test "a short sound between two lines still shows" {
+test "a short sound between two lines still shows, and a stall leaves no gap" {
     let s = Shaper.new("waterfall", 5, 3)
-    let now: Vec<u64> = []
-    for t in 0..4u64 {
-        if t == 1 { s.push(tone(1000.0, t)) } else { s.hush() }
-        now = s.frame(50)
-    }
-    assert now[highest(now)] > 50
+    s.push(tone(1000.0, 0))
+    let _ = s.frame(30)
+    s.hush()
+    let now = s.frame(270)
+    let loudest = highest(now.slice(1, 16))
+    for line in 0..3u64 { assert now[1 + line * 15 + loudest] > 50 }
 }
 
 test "the longest frame fits in a message" {
     let most = Vec.filled(blooddeck.visuals.values_in("waterfall", 9, 4), 100u64)
-    assert most.len() == 486 && blooddeck.plugins.encode(blooddeck.plugins.set_frame(most, "")).len() < blooddeck.plugins.MAX_LINE
+    assert most.len() == 1054 && blooddeck.plugins.encode(blooddeck.plugins.set_frame(most, "")).len() < blooddeck.plugins.MAX_LINE
 }
 
 /// How bright each ring gets, after the first second of ten, for equal kicks of 60 Hz `apart` ms from each other

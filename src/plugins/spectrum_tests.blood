@@ -277,3 +277,36 @@ test "the wave is flat in silence and faint noise, and after a tone" {
         assert a.wave(points, 50) == flat_line
     }
 }
+
+/// 50 ms of a chord whose notes never line up the same way twice, the `tick`th.
+fn chord(tick: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let notes = [110.0f64, 138.59, 164.81, 392.0]
+    for i in 0..TICK {
+        let sum: f64 = 0.0
+        for hz in notes {
+            sum += std.f64.sin(hz * (tick * TICK + i).to_f64() / RATE.to_f64() * std.f64.TAU)
+        }
+        put(mut out, std.f64.round(sum * 3000.0).to_i64())
+    }
+    out
+}
+
+test "the wave of a chord moves calmly, and keeps its height" {
+    let a = Analyser.new(15)
+    let (before, moved, tall) = (Vec.filled(80, 50u64), 0u64, 0u64)
+    for t in 0..60u64 {
+        a.push(chord(t))
+        let now = a.wave(80, 50)
+        if t >= 20 {
+            for i in 0..80u64 {
+                moved += if now[i] > before[i] { now[i] - before[i] } else { before[i] - now[i] }
+            }
+            tall += now[highest(now)]
+        }
+        before = move now
+    }
+    // The average point moves by less than 6 of 100 a frame.
+    assert moved / 3200 < 6
+    assert tall / 40 > 70
+}

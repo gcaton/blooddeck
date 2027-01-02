@@ -33,10 +33,12 @@ priv const DROWNED: f64 = 1000.0
 /// Samples in the line that `wave` draws, 20 ms, and how many before them it looks for a place to start.
 priv const SHOWN: u64 = 960
 priv const SOUGHT: u64 = 1200
-/// Samples after a possible start that must climb highest, 2 ms.
+/// Samples after a possible start of the first line that must be highest, 2 ms.
 priv const CLIMB: u64 = 96
 /// A wave below this is flat, in dBFS.
 priv const STILL: f64 = -60.0
+/// How much of the line before is still in it after 50 ms.
+priv const BLEND: f64 = 0.5
 
 /// The FFT bins of one band, `to` not included.
 @derive(Copy)
@@ -65,6 +67,8 @@ pub struct Analyser {
     priv full: f64 = FLOOR
     /// The loudness that fills the height of `wave`, in dBFS.
     priv tall: f64 = STILL
+    /// The line it last gave, before scaling, or empty after silence.
+    priv line: Vec<f64> = []
     priv bars: Vec<Bar>
     priv bands: Vec<Band>
     /// Worked out once: the Hann window, the FFT's turns and where it wants each sample.
@@ -194,39 +198,65 @@ pub fn Analyser.bass(mut a: Analyser) -> f64 {
     10.0 * std.f64.log10(power + 1.0e-10)
 }
 
-/// The last moment of sound as a line of heights from 0 to 100, where 50 is silence. It starts where the wave goes
-/// up through the middle, before its highest climb, so that a steady note stands still.
+/// The last moment of sound as a line of heights from 0 to 100, where 50 is silence. Of the places it could start, it
+/// takes the one that looks most like the line before, so that a steady note stands still. What still moves is blended.
 pub fn Analyser.wave(mut a: Analyser, points: u64, ms: u64) -> Vec<u64> {
-    let newest = WINDOW - SHOWN
-    let (start, best) = (newest, -1.0f64)
-    for i in newest - SOUGHT..newest + 1 {
-        if a.sample(i - 1) >= 0.0 || a.sample(i) < 0.0 { continue }
-        let climb: f64 = 0.0
-        for j in i..i + CLIMB {
-            climb = std.f64.max(climb, a.sample(j))
-        }
-        if climb >= best {
-            best = climb
-            start = i
-        }
-    }
     let peak: f64 = 1.0e-10
-    for i in start..start + SHOWN {
-        peak = std.f64.max(peak, std.f64.abs(a.sample(i)))
+    // The sum of all samples before each, so that an average takes one step.
+    let sums: Vec<f64> = Vec.with_capacity(WINDOW + 1)
+    let sum: f64 = 0.0
+    sums.push(sum)
+    for i in 0..WINDOW {
+        sum += a.sample(i)
+        sums.push(sum)
+        if i >= WINDOW - SHOWN { peak = std.f64.max(peak, std.f64.abs(a.sample(i))) }
     }
     let loud = 20.0 * std.f64.log10(peak)
     a.tall = std.f64.max(std.f64.max(a.tall - EASE * ms.to_f64() / 1000.0, STILL), loud)
-    if loud < STILL { return Vec.filled(points, 50u64) }
-    let scale = 45.0 / std.f64.pow(10.0, a.tall / 20.0)
-    let out: Vec<u64> = Vec.with_capacity(points)
-    for i in 0..points {
-        let (from, to, sum) = (start + i * SHOWN / points, start + (i + 1) * SHOWN / points, 0.0f64)
-        for j in from..to {
-            sum += a.sample(j)
-        }
-        out.push(std.f64.round(50.0 + sum / (to - from).to_f64() * scale).to_u64())
+    if loud < STILL {
+        a.line = []
+        return Vec.filled(points, 50u64)
     }
+    let newest = WINDOW - SHOWN
+    let fresh = a.line.len() != points
+    let (start, best) = (newest, -1.0e9f64)
+    for i in newest - SOUGHT..newest + 1 {
+        let likeness: f64 = 0.0
+        if fresh {
+            // The first line starts where the wave goes up through the middle.
+            if a.sample(i - 1) >= 0.0 || a.sample(i) < 0.0 { continue }
+            likeness = (sums[i + CLIMB] - sums[i]) / CLIMB.to_f64()
+        } else {
+            let (both, own) = (0.0f64, 1.0e-12f64)
+            for p in 0..points {
+                let h = average(sums, i, p, points)
+                both += h * a.line[p]
+                own += h * h
+            }
+            likeness = both / std.f64.sqrt(own)
+        }
+        if likeness > best {
+            best = likeness
+            start = i
+        }
+    }
+    let scale = 45.0 / std.f64.pow(10.0, a.tall / 20.0)
+    let kept = if fresh { 0.0 } else { std.f64.pow(BLEND, ms.to_f64() / 50.0) }
+    let line: Vec<f64> = Vec.with_capacity(points)
+    let out: Vec<u64> = Vec.with_capacity(points)
+    for p in 0..points {
+        let h = average(sums, start, p, points) * (1.0 - kept) + (if fresh { 0.0 } else { a.line[p] * kept })
+        line.push(h)
+        out.push(std.f64.round(std.f64.clamp(50.0 + h * scale, 0.0, 100.0)).to_u64())
+    }
+    a.line = move line
     out
+}
+
+/// The average of the samples that point `p` of a line from `start` stands for.
+fn average(sums: [f64], start: u64, p: u64, points: u64) -> f64 {
+    let (from, to) = (start + p * SHOWN / points, start + (p + 1) * SHOWN / points)
+    (sums[to] - sums[from]) / (to - from).to_f64()
 }
 
 /// A sample, counted from the oldest.

@@ -398,7 +398,7 @@ Music has several styles, which share its helper and the notice in the import pr
 | `pads` | The level of each key, from the lowest notes at the bottom left, to the right and then up | C × R |
 | `pulse` | How far each of four rings has spread and how bright it is, one ring after the other | 8 |
 | `scope` | Heights of the line from left to right, where 50 is the middle | C × 16 |
-| `waterfall` | The level of every segment, from the newest line down, each from left to right | C × R × 18 |
+| `waterfall` | How far the lines have slid to their next place, then the level of every band in each line, from the newest line down. Three lines more than fit, to slide in and out | C × 3 × (R × 12 + 3) + 1 |
 
 A frame for one style must not fit another that gives its values a different meaning. `shaping_tests.blood` checks that for every deck.
 

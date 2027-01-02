@@ -1,41 +1,79 @@
 namespace blooddeck.waterfall
 
-fn only(i: u64) -> Vec<u64> {
-    let values = Vec.filled(180, 0u64)
-    values[i] = 100
+const BASE: (u8, u8, u8) = (4, 8, 12)
+
+/// A frame for an MK.2 with one band of one line at full, `phase` percent on its way to the next.
+fn only(line: u64, band: u64, phase: u64) -> Vec<u64> {
+    let values = Vec.filled(count(5, 3), 0u64)
+    values[0] = phase
+    values[1 + line * 15 + band] = 100
     values
 }
 
-test "the newest line is at the top, from left to right" {
+/// Where a band is brightest, in pixels from the top of the picture.
+fn peak(values: Vec<u64>, band: u64) -> u64 {
     let m = blooddeck.devices.usual()
-    let places: Vec<(u64, u64, u64)> = [(0, 0, 0), (4, 1, 1), (15, 0, 3), (90, 5, 0), (179, 9, 17)]
-    for place in places {
-        for key in 0..10u64 {
-            let want = Vec.filled(18, 0u64)
-            if key == place.1 { want[place.2] = 10 }
-            assert cells(m, key, only(place.0)) == want
+    let (best, at) = (0u8, 0u64)
+    for row in 0..2u64 {
+        let out = pixels(m, cells(m, row * 5 + band / 3, values), blooddeck.themes.PALETTES[5], BASE)
+        for y in 0..72u64 {
+            let c = blooddeck.bars.at(out, y * 72 + band % 3 * 24 + 12)
+            if c.r > best {
+                best = c.r
+                at = row * 72 + y
+            }
+        }
+    }
+    at
+}
+
+test "a line slides down evenly, also from one key to the next" {
+    let before = peak(only(3, 4, 0), 4)
+    for line in 3..20u64 {
+        for phase in [0u64, 25, 50, 75] {
+            if line == 3 && phase == 0 { continue }
+            let now = peak(only(line, 4, phase), 4)
+            assert now >= before + 1 && now <= before + 2
+            before = now
         }
     }
 }
 
-test "a segment is drawn where its cell says, in a colour for its loudness" {
+test "a picture at the end of a line is the same as at the start of the next" {
     let m = blooddeck.devices.usual()
     let p = blooddeck.themes.PALETTES[5]
-    let cells = Vec.filled(18, 0u64)
-    cells[0] = 10
-    cells[17] = 5
-    let out = pixels(m, cells, p, (4, 8, 12))
-    let high = blooddeck.bars.at(out, 7 * 72 + 12)
-    let low = blooddeck.bars.at(out, 67 * 72 + 60)
-    assert "#${std.enc.hex_str([high.r, high.g, high.b])}" == p.crest && "#${std.enc.hex_str([low.r, low.g, low.b])}" == p.trail
-    let unlit: Vec<u64> = [7 * 72 + 36, 19 * 72 + 12, 67 * 72 + 36]
-    for at in unlit { assert blooddeck.bars.at(out, at) == blooddeck.colors.Rgb { r: 1, g: 2, b: 3 } }
+    let now = [i * 37 % 101 for i in 0..count(5, 3)]
+    now[0] = 100
+    let next = Vec.filled(count(5, 3), 60u64)
+    next[0] = 0
+    for i in 16..next.len() { next[i] = now[i - 15] }
+    for key in 0..10u64 { assert pixels(m, cells(m, key, now), p, BASE) == pixels(m, cells(m, key, next), p, BASE) }
 }
 
-test "every deck has six lines a key" {
+test "a dark key isn't drawn again while others move" {
+    let m = blooddeck.devices.usual()
+    for key in 0..10u64 {
+        let same = cells(m, key, only(4, 0, 10)) == cells(m, key, only(4, 0, 60))
+        assert same == (key != 0)
+    }
+    assert pixels(m, cells(m, 9, only(4, 0, 10)), blooddeck.themes.PALETTES[5], BASE) == blooddeck.bars.canvas(72, BASE)
+}
+
+test "full sound is the crest on every key of each deck" {
+    let p = blooddeck.themes.PALETTES[5]
     for m in blooddeck.devices.all() {
         if m.rows < 2 || m.pixels == 0 { continue }
-        let values = Vec.filled(count(m.columns, m.rows), 100u64)
-        for key in 0..m.keys() - m.columns { assert cells(m, key, values) == Vec.filled(18, 10u64) }
+        for phase in [0u64, 50, 100] {
+            let values = Vec.filled(count(m.columns, m.rows), 100u64)
+            values[0] = phase
+            for key in 0..m.keys() - m.columns {
+                let out = pixels(m, cells(m, key, values), p, BASE)
+                let side = m.side().to_u64()
+                for y in [0u64, side / 2, side - 1] {
+                    let c = blooddeck.bars.at(out, y * side + side / 2)
+                    assert "#${std.enc.hex_str([c.r, c.g, c.b])}" == p.crest
+                }
+            }
+        }
     }
 }
